@@ -23,6 +23,12 @@ All notable changes to Waggle are documented here. The format follows
 - When a slow pull finishes, the startup phase gets a fresh convergence window
   instead of being failed because the pull consumed the original timeout.
 
+## [1.0.31] - 2026-12-13
+
+### Security
+
+- Update Django to 5.2.20 to include the upstream fix for CVE-2026-132092.
+
 ## [1.0.30] - 2026-12-13
 
 ### Added
