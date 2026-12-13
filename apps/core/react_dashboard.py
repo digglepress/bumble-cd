@@ -11,8 +11,8 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
 
-from apps.deployments import git_oauth, git_views
 from apps.core.access import has_permission, is_owner
+from apps.deployments import git_oauth, git_views
 from apps.deployments.models import Application, Deployment, Environment, Project
 from apps.servers.models import Server
 

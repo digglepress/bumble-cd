@@ -92,13 +92,17 @@ test('service creation, configuration, routing and administration use React pane
   await expect(page.getByRole('heading', { name: 'Volumes', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Environment variables', exact: true })).toBeVisible();
   await page.getByLabel('Health check command').fill('true');
-  await page.getByLabel('Environment variables').fill('APP_MODE=staging');
+  await page.getByRole('button', { name: 'Add variable', exact: true }).click();
+  const variableDialog = page.getByRole('dialog');
+  await variableDialog.getByLabel('Name').fill('APP_MODE');
+  await variableDialog.getByRole('textbox', { name: 'Value', exact: true }).fill('staging');
+  await page.getByRole('button', { name: 'Add variable', exact: true }).last().click();
   await page.getByRole('button', { name: 'Add mount', exact: true }).click();
   await page.getByLabel('Volume name', { exact: true }).fill('data');
   await page.getByRole('textbox', { name: /Container path/ }).fill('/data');
   await page.getByRole('button', { name: 'Save service' }).click();
   await expect(page.getByRole('heading', { name: 'Environment variables', exact: true })).toBeVisible();
-  await expect(page.getByLabel('Environment variables')).toHaveValue('APP_MODE=staging');
+  await expect(page.getByText('APP_MODE', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Health checks', exact: true }).click();
   await expect(page.getByLabel('Health check command')).toHaveValue('true');
   await page.getByRole('link', { name: 'Volumes', exact: true }).click();
@@ -126,7 +130,7 @@ test('service creation, configuration, routing and administration use React pane
   await expect(page.getByRole('link', { name: 'preview.example.org', exact: true })).toBeVisible();
 
   for (const [path, heading] of [
-    ['/team/', 'Team'], ['/audit/', 'Audit log'], ['/keys/', 'SSH keys'],
+    ['/team/', 'Team access'], ['/audit/', 'Audit log'], ['/keys/', 'SSH keys'],
     ['/keys/add/', 'Add SSH key'], ['/upgrade/', 'Control plane'], ['/apps/notifications/', 'Notifications'],
   ] as const) {
     await page.goto(path);

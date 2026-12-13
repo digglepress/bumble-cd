@@ -23,6 +23,17 @@ All notable changes to Waggle are documented here. The format follows
 - When a slow pull finishes, the startup phase gets a fresh convergence window
   instead of being failed because the pull consumed the original timeout.
 
+## [1.0.33] - 2026-12-14
+
+### Fixed
+
+- Clear stale repositories, branches, and revisions when switching Git
+  connections so private repository choices cannot leak between providers.
+- Prevent environment-variable editor inputs from crashing the React panel by
+  capturing browser event values before asynchronous state updates.
+- Keep the end-to-end management checks aligned with the React team-access
+  heading and environment-variable modal workflow.
+
 ## [1.0.32] - 2026-12-14
 
 ### Added

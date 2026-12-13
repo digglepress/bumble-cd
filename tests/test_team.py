@@ -3,7 +3,6 @@ from django.test import TestCase
 from django.urls import reverse
 
 
-
 class TeamTests(TestCase):
     def test_owners_can_add_and_disable_members(self):
         users = get_user_model().objects

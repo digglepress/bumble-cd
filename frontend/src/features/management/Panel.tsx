@@ -198,6 +198,14 @@ function RepoPicker({ account, currentRepo, currentBranch, update }: {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    setRepos([]);
+    setRepoCursor('');
+    setRepoBusy(true);
+    setRepoProblem(false);
+    setRepoRequest({ cursor: '' });
+  }, [account]);
+
+  useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams({ cursor: repoRequest.cursor });
     fetch('/apps/connections/' + account + '/git/repositories/?' + query, {
@@ -388,15 +396,15 @@ function EnvironmentEditor({ value, change, changeMeta }: {
       <WaggleModal size="lg" opened={modalOpen} onClose={() => setModalOpen(false)} title={editing === null ? 'New environment variable' : 'Edit environment variable'}>
         <WaggleStack gap="md">
           {formError && <WaggleAlert color="red">{formError}</WaggleAlert>}
-          <WaggleTextInput label="Name" description="Unique variable name, such as APP_MODE." required value={draft.name} placeholder="APP_MODE" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, name: event.currentTarget.value }))} />
-          <WaggleTextInput label="Value" description="The value is encrypted before it is stored." required value={draft.value} placeholder="production" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, value: event.currentTarget.value }))} />
+          <WaggleTextInput label="Name" description="Unique variable name, such as APP_MODE." required value={draft.name} placeholder="APP_MODE" onPaste={pasteMultiple} onChange={(event) => { const name = event.currentTarget.value; setDraft((current) => ({ ...current, name })); }} />
+          <WaggleTextInput label="Value" description="The value is encrypted before it is stored." required value={draft.value} placeholder="production" onPaste={pasteMultiple} onChange={(event) => { const value = event.currentTarget.value; setDraft((current) => ({ ...current, value })); }} />
           <div className="wg-grid wg-grid-2">
-            <WaggleNativeSelect label="Value type" description="Use multiline for values that contain line breaks." value={draft.value_type} data={[{ value: 'single', label: 'Single line' }, { value: 'multiline', label: 'Multiline' }]} onChange={(event) => setDraft((current) => ({ ...current, value_type: event.currentTarget.value as NewVariable['value_type'] }))} />
-            <WaggleNativeSelect label="Interpolation" description="Choose whether $VARIABLE references are expanded." value={draft.interpolation} data={[{ value: 'interpolate', label: 'Interpolate $VARIABLES' }, { value: 'literal', label: 'Literal value' }]} onChange={(event) => setDraft((current) => ({ ...current, interpolation: event.currentTarget.value as NewVariable['interpolation'] }))} />
+            <WaggleNativeSelect label="Value type" description="Use multiline for values that contain line breaks." value={draft.value_type} data={[{ value: 'single', label: 'Single line' }, { value: 'multiline', label: 'Multiline' }]} onChange={(event) => { const value_type = event.currentTarget.value as NewVariable['value_type']; setDraft((current) => ({ ...current, value_type })); }} />
+            <WaggleNativeSelect label="Interpolation" description="Choose whether $VARIABLE references are expanded." value={draft.interpolation} data={[{ value: 'interpolate', label: 'Interpolate $VARIABLES' }, { value: 'literal', label: 'Literal value' }]} onChange={(event) => { const interpolation = event.currentTarget.value as NewVariable['interpolation']; setDraft((current) => ({ ...current, interpolation })); }} />
           </div>
           <div className="wg-grid wg-grid-2">
-            <WaggleCheckbox label="Available during build" description="Expose this variable while the image is built." checked={draft.buildtime} onChange={(event) => setDraft((current) => ({ ...current, buildtime: event.currentTarget.checked }))} />
-            <WaggleCheckbox label="Available in the container" description="Expose this variable at runtime." checked={draft.runtime} onChange={(event) => setDraft((current) => ({ ...current, runtime: event.currentTarget.checked }))} />
+            <WaggleCheckbox label="Available during build" description="Expose this variable while the image is built." checked={draft.buildtime} onChange={(event) => { const buildtime = event.currentTarget.checked; setDraft((current) => ({ ...current, buildtime })); }} />
+            <WaggleCheckbox label="Available in the container" description="Expose this variable at runtime." checked={draft.runtime} onChange={(event) => { const runtime = event.currentTarget.checked; setDraft((current) => ({ ...current, runtime })); }} />
           </div>
           <WaggleGroup justify="flex-end">
             <WaggleButton variant="default" onClick={() => setModalOpen(false)}>Cancel</WaggleButton>
@@ -454,7 +462,15 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
         key={item.name}
         item={item}
         value={fieldValue(item)}
-        change={(value) => update(item.name, value)}
+        change={(value) => {
+          update(item.name, value);
+          if (item.name === 'connection') {
+            const oauthConnection = accounts.includes(Number(value));
+            update('repository', oauthConnection ? '' : values.repository ?? '');
+            update('git_branch', oauthConnection ? '' : values.git_branch ?? '');
+            update('revision', oauthConnection ? 'HEAD' : values.revision ?? '');
+          }
+        }}
       />
     );
   }
@@ -770,7 +786,7 @@ function TeamAccessPanel({ team, csrf, onChanged }: {
                   <div><WaggleText fw={700}>{member.username}</WaggleText><WaggleText size="xs" c="dimmed">{member.email || 'No email'}{member.owner ? ' · Owner' : ''}</WaggleText></div>
                   <WaggleNativeSelect label="Role" value={memberRoles[member.id] ?? ''} disabled={member.owner}
                     data={[{ value: '', label: 'No role' }, ...team.roles.map((role) => ({ value: String(role.id), label: role.name }))]}
-                    onChange={(event) => setMemberRoles((all) => ({ ...all, [member.id]: event.currentTarget.value }))} />
+                    onChange={(event) => { const role = event.currentTarget.value; setMemberRoles((all) => ({ ...all, [member.id]: role })); }} />
                 </WaggleGroup>
                 {!member.owner && Object.entries(groupedPermissions(team.permissions)).map(([group, permissions]) => (
                   <WaggleStack key={group} gap="xs">
@@ -780,7 +796,7 @@ function TeamAccessPanel({ team, csrf, onChanged }: {
                         <WaggleNativeSelect key={permission.codename} label={permission.label}
                           value={memberOverrides[member.id]?.[permission.codename] ?? 'inherit'}
                           data={[{ value: 'inherit', label: 'Inherit role' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Deny' }]}
-                          onChange={(event) => setMemberOverrides((all) => ({ ...all, [member.id]: { ...(all[member.id] ?? {}), [permission.codename]: event.currentTarget.value } }))} />
+                          onChange={(event) => { const override = event.currentTarget.value; setMemberOverrides((all) => ({ ...all, [member.id]: { ...(all[member.id] ?? {}), [permission.codename]: override } })); }} />
                       ))}
                     </WaggleGroup>
                   </WaggleStack>

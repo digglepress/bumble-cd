@@ -16,8 +16,8 @@ from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from apps.core.management_panels import form_schema, panel_response
 from apps.core.access import has_permission
+from apps.core.management_panels import form_schema, panel_response
 from apps.deployments.domains import DomainError, normalize_hostname
 
 from . import audit

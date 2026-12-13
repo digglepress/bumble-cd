@@ -7,7 +7,6 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-
 TEAM_PERMISSIONS = (
     # Bundled permissions remain available for backwards compatibility. The
     # granular entries below are what new roles should normally select.
