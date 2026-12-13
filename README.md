@@ -285,9 +285,10 @@ The installer allows inbound TCP 80 and 443 in supported host firewalls and chec
 
 Release images include the React dashboard and use it by default. For local
 development, run `npm ci` and `npm run build` in `frontend/` before starting
-Django. Django serves the Vite bundle through staticfiles. Set
-`WAGGLE_REACT_DASHBOARD=0` in the control-plane environment to use the Django
-dashboard.
+Django. Django serves the Vite bundle through staticfiles. React is the only
+supported dashboard and management UI; the old Django page
+templates are no longer shipped. Keep the compiled Vite bundle available when
+starting Django.
 
 React covers database backups, runtime
 variables and volumes, Git and registry integrations, server onboarding,

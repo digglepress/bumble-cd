@@ -14,13 +14,9 @@ from apps.core.setup import initial_setup, setup_available
 def login_view(request):
     if setup_available():
         return redirect("initial_setup")
-    if settings.REACT_DASHBOARD:
-        from apps.core.react_dashboard import react_login_view
+    from apps.core.react_dashboard import react_login_view
 
-        response = react_login_view(request)
-        if response is not None:
-            return response
-    return auth_views.LoginView.as_view()(request)
+    return react_login_view(request)
 
 
 @login_required

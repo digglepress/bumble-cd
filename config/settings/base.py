@@ -72,7 +72,10 @@ ALLOWED_HOSTS = env_list("WAGGLE_ALLOWED_HOSTS", ("*",) if DEBUG else ())
 CSRF_TRUSTED_ORIGINS = env_list("WAGGLE_CSRF_TRUSTED_ORIGINS")
 
 APP_VERSION = VERSION
-REACT_DASHBOARD = env_bool("WAGGLE_REACT_DASHBOARD", True)
+# React is the only supported dashboard and management UI. The setting name is
+# retained for compatibility with older deployments, but legacy template
+# rendering is no longer available.
+REACT_DASHBOARD = True
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -81,7 +84,6 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    "django_cotton",
     "rest_framework",
     "apps.core",
     "apps.servers",

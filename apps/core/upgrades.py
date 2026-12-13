@@ -126,7 +126,23 @@ def upgrade(request):
     phase, target = upgrade_status()
     busy = phase in {"queued", "running"}
     current_settings = host_settings()
-    settings_form = ControlPlaneSettingsForm(initial=current_settings) if current_settings else None
+    settings_form = ControlPlaneSettingsForm(initial=current_settings or {
+        "domain": "",
+        "public": False,
+        "web_memory": 384,
+    })
+    settings_available = current_settings is not None
+    if not settings_available:
+        # Keep the settings section visible in the React control plane even
+        # while the host-side upgrade agent is unavailable.  The fields are
+        # intentionally read-only until the bridge has been refreshed so the
+        # UI cannot suggest that a change was accepted when there is nowhere
+        # to queue it.
+        for field in settings_form.fields.values():
+            field.disabled = True
+        settings_form.fields["domain"].help_text = (
+            "Refresh the installation on the manager to load the current host settings."
+        )
     policy = DeploymentPolicy.current()
     policy_form = DeploymentPolicyForm(initial={name: getattr(policy, name) for name in DeploymentPolicyForm.base_fields})
     installed = release_order(BUILD_TAG)
@@ -145,7 +161,7 @@ def upgrade(request):
                 messages.success(request, "Deployment policy saved.")
                 return redirect("core:upgrade")
         elif action == "settings":
-            if busy or phase == "unavailable" or settings_form is None:
+            if busy or phase == "unavailable" or not settings_available:
                 messages.error(request, "The host service cannot apply settings right now.")
                 return redirect("core:upgrade")
             settings_form = ControlPlaneSettingsForm(request.POST)
@@ -176,12 +192,15 @@ def upgrade(request):
             return redirect("core:upgrade")
 
     if getattr(request, "management_panel", False):
+        note = f"Installed version {BUILD_TAG}" if installed else "Development build"
+        if not settings_available:
+            note += " Host settings are unavailable until the manager installation is refreshed."
         return panel_response("Control plane", sections=[
             form_schema(settings_form, submit="Save control-plane settings", fixed={"action": "settings"}),
             form_schema(policy_form, submit="Save deployment policy", fixed={"action": "deployment_policy"}),
         ], rows=[{"title": "Upgrade status", "detail": f"{phase} {target or ''}".strip()}],
             links=[{"label": "Release notes", "href": f"{RELEASES}/tag/{available}" if available else RELEASES}],
-            extra={"note": f"Installed version {BUILD_TAG}" if installed else "Development build",
+            extra={"note": note,
                    "action": {"label": f"Upgrade to {available}", "fields": {"version": available}}
                    if can_upgrade else None},
             invalid=bool(request.method == "POST"))
@@ -195,5 +214,6 @@ def upgrade(request):
         "target": target,
         "busy": busy,
         "settings_form": settings_form,
+        "settings_available": settings_available,
         "policy_form": policy_form,
     })

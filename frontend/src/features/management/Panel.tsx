@@ -268,6 +268,7 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
   const account = String(values.connection ?? section.fields.find((item) => item.name === 'connection')?.value ?? '');
   const repo = String(values.repository ?? section.fields.find((item) => item.name === 'repository')?.value ?? '');
   const longForm = section.fields.length >= 6 || !!mountFields;
+  const formDisabled = section.fields.length > 0 && section.fields.every((item) => item.disabled);
   const groups = section.groups ?? [];
   const groupedNames = new Set(groups.flatMap((group) => group.names));
 
@@ -392,13 +393,13 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
           )}
           {longForm && dirty ? (
             <StickyActionBar dirty={dirty} hint="Unsaved form changes">
-              <WaggleButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy}>
+              <WaggleButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy || formDisabled}>
                 {section.submit}
               </WaggleButton>
             </StickyActionBar>
           ) : (
             <FormActions>
-              <WaggleButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy}>
+              <WaggleButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy || formDisabled}>
                 {section.submit}
               </WaggleButton>
             </FormActions>

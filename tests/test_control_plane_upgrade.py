@@ -31,10 +31,13 @@ class ControlPlaneUpgradeTests(TestCase):
 
     def test_owner_queues_the_displayed_version_once(self):
         self.client.force_login(self.owner)
-        self.assertContains(self.client.get(self.url), "Upgrade to v1.0.2")
-        self.assertRedirects(self.client.post(self.url, {"version": "v1.0.2"}), self.url)
-        self.assertContains(self.client.get(self.url), "Host change queued")
-        self.client.post(self.url, {"version": "v1.0.2"})
+        panel_url = "/api/ui/v1/panels/upgrade/"
+        self.assertEqual(self.client.get(panel_url).json()["action"]["label"], "Upgrade to v1.0.2")
+        response = self.client.post(panel_url, {"version": "v1.0.2"}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"url": self.url})
+        self.assertEqual(self.client.get(panel_url).json()["rows"][0]["detail"], "queued")
+        self.client.post(panel_url, {"version": "v1.0.2"}, content_type="application/json")
         self.assertEqual((self.bridge / "requests" / "pending").read_text(), "v1.0.2\n")
         self.assertEqual(AuditEvent.objects.filter(action="control_plane.upgrade_requested").count(), 1)
 
@@ -53,9 +56,36 @@ class ControlPlaneUpgradeTests(TestCase):
     def test_missing_host_service_disables_upgrade(self):
         self.client.force_login(self.owner)
         (self.bridge / "status" / "state").unlink()
-        self.assertContains(self.client.get(self.url), "Host service unavailable")
-        self.client.post(self.url, {"version": "v1.0.2"})
+        panel_url = "/api/ui/v1/panels/upgrade/"
+        response = self.client.get(panel_url)
+        self.assertEqual(response.json()["rows"][0]["detail"], "unavailable")
+        self.assertIn("Host settings are unavailable", response.json()["note"])
+        self.client.post(panel_url, {"version": "v1.0.2"}, content_type="application/json")
         self.assertFalse((self.bridge / "requests" / "pending").exists())
+
+    def test_react_panel_keeps_dashboard_settings_visible_without_host_status(self):
+        self.client.force_login(self.owner)
+        response = self.client.get("/api/ui/v1/panels/upgrade/")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(len(payload["sections"]), 2)
+        settings = payload["sections"][0]
+        self.assertEqual(settings["submit"], "Save control-plane settings")
+        self.assertEqual([field["name"] for field in settings["fields"]], ["domain", "public", "web_memory"])
+        self.assertTrue(all(field["disabled"] for field in settings["fields"]))
+        self.assertIn("Host settings are unavailable", payload["note"])
+
+    def test_react_panel_exposes_editable_dashboard_settings_from_host_status(self):
+        self.client.force_login(self.owner)
+        (self.bridge / "status" / "settings").write_text("waggle.example.org 1 512m\n")
+        response = self.client.get("/api/ui/v1/panels/upgrade/")
+        self.assertEqual(response.status_code, 200)
+        settings = response.json()["sections"][0]
+        values = {field["name"]: field for field in settings["fields"]}
+        self.assertEqual(values["domain"]["value"], "waggle.example.org")
+        self.assertTrue(values["public"]["value"])
+        self.assertEqual(values["web_memory"]["value"], "512")
+        self.assertFalse(any(field["disabled"] for field in settings["fields"]))
 
     def test_queue_is_exclusive_even_without_a_prior_status_check(self):
         upgrades.queue_upgrade("v1.0.2")
@@ -66,14 +96,17 @@ class ControlPlaneUpgradeTests(TestCase):
     def test_owner_can_queue_settings_but_cannot_inject_shell_arguments(self):
         self.client.force_login(self.owner)
         (self.bridge / "status" / "settings").write_text("waggle.example.org 0 384m\n")
+        panel_url = "/api/ui/v1/panels/upgrade/"
         form = {"action": "settings", "domain": "new.example.org", "public": "on", "web_memory": "512"}
-        response = self.client.post(self.url, {**form, "domain": "new.example.org; echo test"})
-        self.assertContains(response, "Enter DNS hostnames")
+        response = self.client.post(panel_url, {**form, "domain": "new.example.org; echo test"}, content_type="application/json")
+        self.assertIn("Enter DNS hostnames", response.content.decode())
         pending = self.bridge / "requests" / "pending"
         self.assertFalse(pending.exists())
-        self.assertRedirects(self.client.post(self.url, form), self.url)
+        response = self.client.post(panel_url, form, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"url": self.url})
         self.assertEqual(pending.read_text(), "settings new.example.org 1 512\n")
-        self.assertContains(self.client.get(self.url), "Host change queued")
+        self.assertEqual(self.client.get(panel_url).json()["rows"][0]["detail"], "queued")
 
     def test_deployment_policy_updates_without_queuing_a_host_restart(self):
         self.client.force_login(self.owner)

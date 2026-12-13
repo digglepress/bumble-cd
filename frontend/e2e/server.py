@@ -10,7 +10,6 @@ os.chdir(ROOT)
 
 def main():
     with TemporaryDirectory(prefix="waggle-browser-") as directory:
-        os.environ.pop("WAGGLE_REACT_DASHBOARD", None)
         os.environ.update(
             DJANGO_SETTINGS_MODULE="config.settings.dev",
             WAGGLE_DATA_DIR=directory,

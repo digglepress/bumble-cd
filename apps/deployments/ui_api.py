@@ -1,5 +1,6 @@
 """Session-authenticated endpoints used by the Waggle dashboard."""
 from django.db import IntegrityError
+from django.db.models import Count
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from rest_framework import serializers
@@ -32,6 +33,15 @@ class SessionView(APIView):
 class Overview(SessionView):
     def get(self, request):
         cluster = cluster_status(include_services=True)
+        recent_projects = Project.objects.annotate(environment_count=Count("environments")).order_by(
+            "-updated_at", "-id",
+        )[:6]
+        recent_services = Application.objects.select_related("scope__project").order_by(
+            "-updated_at", "-id",
+        )[:6]
+        recent_databases = Application.objects.filter(database_engine__gt="").select_related(
+            "scope__project",
+        ).order_by("-updated_at", "-id")[:6]
         return Response({
             "cluster_ready": cluster.ok,
             "projects": Project.objects.count(),
@@ -43,6 +53,30 @@ class Overview(SessionView):
                 {**api._deployment(job), "service": job.application.slug, "service_id": job.application_id}
                 for job in Deployment.objects.select_related("application").defer("spec")[:8]
             ],
+            "recent_projects": [{
+                "id": project.pk,
+                "name": project.name,
+                "slug": project.slug,
+                "environment_count": project.environment_count,
+                "updated_at": project.updated_at.isoformat(),
+            } for project in recent_projects],
+            "recent_services": [{
+                "id": service.pk,
+                "slug": service.slug,
+                "project": service.scope.project.name,
+                "environment": service.scope.name,
+                "image": service.image,
+                "database": bool(service.database_engine),
+                "updated_at": service.updated_at.isoformat(),
+            } for service in recent_services],
+            "recent_databases": [{
+                "id": database.pk,
+                "slug": database.slug,
+                "project": database.scope.project.name,
+                "environment": database.scope.name,
+                "engine": database.database_engine,
+                "updated_at": database.updated_at.isoformat(),
+            } for database in recent_databases],
         })
 
 

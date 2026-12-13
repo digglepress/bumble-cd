@@ -3958,6 +3958,27 @@ html[data-theme="dark"] .wg-dashboard .wg-band {
   gap: 18px;
 }
 
+.wg-dashboard-recent-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.wg-dashboard-recent-projects {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.wg-dashboard-recent-databases {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.wg-dashboard-recent-services {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
 .wg-dashboard .wg-section {
   gap: 12px;
 }
@@ -4007,6 +4028,17 @@ html[data-theme="dark"] .wg-dashboard .wg-rows-panel {
 
   .wg-dashboard .wg-sidebar-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wg-dashboard-recent-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wg-dashboard-recent-projects,
+  .wg-dashboard-recent-databases,
+  .wg-dashboard-recent-services {
+    grid-column: 1;
+    grid-row: auto;
   }
 }
 

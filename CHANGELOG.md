@@ -23,6 +23,20 @@ All notable changes to Waggle are documented here. The format follows
 - When a slow pull finishes, the startup phase gets a fresh convergence window
   instead of being failed because the pull consumed the original timeout.
 
+## [1.0.30] - 2026-12-13
+
+### Added
+
+- Recent projects, services, and databases on the dashboard, with direct links
+  to each resource.
+
+### Changed
+
+- React is now the only supported management interface; legacy server-rendered
+  management templates and their Cotton dependency are no longer shipped.
+- Dashboard resource cards use a compact two-row layout so short sections do
+  not leave large empty gaps beside longer lists.
+
 ## [0.2.0] - 2026-11-23
 
 ### Added

@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib.auth import views as auth_views
 from django.contrib.messages import get_messages
 from django.contrib.staticfiles import finders
+from django.core.exceptions import ImproperlyConfigured
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
@@ -116,9 +117,9 @@ class ReactLoginView(auth_views.LoginView):
 
 
 def react_login_view(request):
-    """Render the React login shell when the compiled entry is available."""
+    """Render the React login shell; the compiled entry is required."""
     if _react_assets() is None:
-        return None
+        raise ImproperlyConfigured("React assets are missing; run `npm run build` in frontend/.")
     return ReactLoginView.as_view()(request)
 
 SERVICE_TABS = [
@@ -344,7 +345,7 @@ class ReactDashboardMiddleware:
         return self.get_response(request)
 
     def process_view(self, request, view, args, kwargs):
-        if not settings.REACT_DASHBOARD or request.method not in {"GET", "HEAD"}:
+        if request.method not in {"GET", "HEAD"}:
             return None
         if not request.user.is_authenticated:
             return None
@@ -377,7 +378,7 @@ class ReactDashboardMiddleware:
             return None
         assets = _react_assets()
         if assets is None:
-            return None
+            raise ImproperlyConfigured("React assets are missing; run `npm run build` in frontend/.")
         screen, model = page
         pk = kwargs.get("pk") or kwargs.get("env_id") or kwargs.get("project_id")
         if model is not None:

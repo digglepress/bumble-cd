@@ -25,6 +25,25 @@ class DashboardApiTests(TestCase):
         self.assertNotContains(response, "private-value")
         self.assertEqual(response["Cache-Control"], "no-store")
 
+    def test_overview_lists_recent_projects_services_and_databases(self):
+        from unittest.mock import patch
+
+        from apps.core.orchestration import ClusterStatus
+
+        database = Application.objects.create(
+            scope=self.app.scope, slug="primary-db", image="postgres:17", database_engine="postgres",
+        )
+        self.client.force_login(self.reader)
+        with patch("apps.deployments.ui_api.cluster_status", return_value=ClusterStatus(ok=False)):
+            response = self.client.get("/api/ui/v1/overview/")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["recent_projects"][0]["name"], "Example")
+        services = {item["id"]: item for item in payload["recent_services"]}
+        self.assertEqual(services[self.app.pk]["database"], False)
+        self.assertEqual(services[database.pk]["database"], True)
+        self.assertEqual([item["id"] for item in payload["recent_databases"]], [database.pk])
+
     def test_creation_requires_staff_and_valid_masked_csrf_token(self):
         url = "/api/ui/v1/projects/"
         self.client.force_login(self.staff)
@@ -39,9 +58,9 @@ class DashboardApiTests(TestCase):
         self.assertTrue(Project.objects.filter(slug="another-project").exists())
 
     @override_settings(REACT_DASHBOARD=False)
-    def test_legacy_page_is_available_with_dashboard_disabled(self):
+    def test_react_dashboard_remains_the_only_management_ui(self):
         self.client.force_login(self.staff)
-        self.assertNotContains(self.client.get("/apps/"), "waggle-bootstrap")
+        self.assertContains(self.client.get("/apps/"), "waggle-bootstrap")
 
     def test_management_read_endpoints_require_staff(self):
         self.client.force_login(self.reader)

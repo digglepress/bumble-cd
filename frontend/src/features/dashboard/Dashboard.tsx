@@ -1,4 +1,4 @@
-import { Activity, Boxes, FolderKanban, Plus, Rocket, Server } from 'lucide-react';
+import { Activity, Boxes, Database, FolderKanban, Plus, Rocket, Server } from 'lucide-react';
 import { z } from 'zod';
 
 import { errorDescription, useResource } from '@/lib/api/client';
@@ -17,6 +17,16 @@ const overviewSchema = z.object({
   nodes_total: z.number(),
   servers: z.array(z.object({ id: z.number(), name: z.string(), status: z.string(), is_local: z.boolean() })),
   deployments: z.array(deploymentSchema.extend({ service_id: z.number(), service: z.string() })),
+  recent_projects: z.array(z.object({
+    id: z.number(), name: z.string(), slug: z.string(), environment_count: z.number(), updated_at: z.string(),
+  })),
+  recent_services: z.array(z.object({
+    id: z.number(), slug: z.string(), project: z.string(), environment: z.string(), image: z.string(),
+    database: z.boolean(), updated_at: z.string(),
+  })),
+  recent_databases: z.array(z.object({
+    id: z.number(), slug: z.string(), project: z.string(), environment: z.string(), engine: z.string(), updated_at: z.string(),
+  })),
 });
 
 export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
@@ -102,6 +112,80 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
               },
             ]}
           />
+
+          <div className="wg-grid wg-grid-3 wg-dashboard-recent-grid">
+            <div className="wg-dashboard-recent-projects">
+              <Section
+              title="Recent projects"
+              hint="Projects updated most recently."
+              actions={<WaggleButton component="a" href="/apps/" variant="default" size="xs">All projects</WaggleButton>}
+              >
+              {data.recent_projects.length === 0 ? (
+                <EmptyState icon={<FolderKanban size={20} strokeWidth={1.75} />} title="No projects yet" description="Create a project to group environments and workloads." />
+              ) : (
+                <div className="wg-rows-panel">
+                  {data.recent_projects.map((project) => (
+                    <ResourceRow
+                      key={project.id}
+                      title={project.name}
+                      href={'/apps/projects/' + project.id + '/'}
+                      detail={`${project.environment_count} ${project.environment_count === 1 ? 'environment' : 'environments'}`}
+                      meta={<span className="wg-mono">/{project.slug}</span>}
+                    />
+                  ))}
+                </div>
+              )}
+              </Section>
+            </div>
+
+            <div className="wg-dashboard-recent-services">
+              <Section
+              title="Recent services"
+              hint="Applications and databases updated most recently."
+              actions={<WaggleButton component="a" href="/apps/" variant="default" size="xs">All services</WaggleButton>}
+              >
+              {data.recent_services.length === 0 ? (
+                <EmptyState icon={<Rocket size={20} strokeWidth={1.75} />} title="No services yet" description="Deploy an application or database to see it here." />
+              ) : (
+                <div className="wg-rows-panel">
+                  {data.recent_services.map((service) => (
+                    <ResourceRow
+                      key={service.id}
+                      title={service.slug}
+                      href={'/apps/' + service.id + '/'}
+                      detail={`${service.project} · ${service.environment}`}
+                      trailing={<StatusBadge state={service.database ? 'database' : 'service'} label={service.database ? 'Database' : 'Service'} />}
+                    />
+                  ))}
+                </div>
+              )}
+              </Section>
+            </div>
+
+            <div className="wg-dashboard-recent-databases">
+              <Section
+              title="Recent databases"
+              hint="Database resources ready to inspect."
+              actions={<WaggleButton component="a" href="/apps/" variant="default" size="xs">All databases</WaggleButton>}
+              >
+              {data.recent_databases.length === 0 ? (
+                <EmptyState icon={<Database size={20} strokeWidth={1.75} />} title="No databases yet" description="Database resources will appear here after creation." />
+              ) : (
+                <div className="wg-rows-panel">
+                  {data.recent_databases.map((database) => (
+                    <ResourceRow
+                      key={database.id}
+                      title={database.slug}
+                      href={'/apps/' + database.id + '/'}
+                      detail={`${database.engine} · ${database.project} / ${database.environment}`}
+                      monoTitle
+                    />
+                  ))}
+                </div>
+              )}
+              </Section>
+            </div>
+          </div>
 
           <div className="wg-sidebar-grid wg-dashboard-grid">
             <Section
