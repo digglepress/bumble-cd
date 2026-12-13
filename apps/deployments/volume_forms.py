@@ -19,7 +19,8 @@ def absolute_path(value):
 
 
 class MountForm(StyledForm, forms.Form):
-    type = forms.ChoiceField(label="Mount type", choices=MOUNT_TYPES, initial="volume")
+    type = forms.ChoiceField(label="Mount type", choices=MOUNT_TYPES, initial="volume",
+                             help_text="Choose a named volume, host bind mount, or temporary memory mount.")
     target = forms.CharField(label="Container path", max_length=300, help_text="Absolute path, such as /data.")
     name = forms.CharField(label="Volume name", max_length=36, required=False,
                            help_text="Waggle prefixes this name with the service name.")
@@ -29,7 +30,8 @@ class MountForm(StyledForm, forms.Form):
                              help_text="This path must exist on each eligible Swarm node.")
     size_mb = forms.IntegerField(label="Size (MiB)", required=False, min_value=1, max_value=1048576,
                                  help_text="Optional size limit for the in-memory filesystem.")
-    read_only = forms.BooleanField(label="Read-only", required=False)
+    read_only = forms.BooleanField(label="Read-only", required=False,
+                                   help_text="Prevent the container from writing to this mount.")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -38,7 +40,7 @@ class MountForm(StyledForm, forms.Form):
     def clean_target(self):
         value = self.cleaned_data["target"]
         if not absolute_path(value) or value == "/" or value.startswith("/run/secrets"):
-            raise forms.ValidationError("Use an absolute container path outside /run/secrets and /.")
+            raise forms.ValidationError("Use an absolute container path outside reserved runtime paths and /.")
         return value
 
     def clean(self):

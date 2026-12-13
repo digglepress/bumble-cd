@@ -1,6 +1,7 @@
 import re
 
 from django import forms
+from django.db import transaction
 from django.db.models import Q
 from django.utils.text import slugify
 
@@ -36,6 +37,12 @@ HEALTH_LABELS = {
     "health_retries": "Retries",
 }
 HEALTH_HELP = {"healthcheck": "Optional shell command run inside the container. Exit code 0 means healthy."}
+HEALTH_HELP.update({
+    "health_interval": "How often Waggle runs the health check, in seconds.",
+    "health_timeout": "How long each health check may run before it is marked failed.",
+    "health_start_period": "Grace period after startup before health failures count.",
+    "health_retries": "Consecutive failures required before the replica is unhealthy.",
+})
 
 
 class HealthcheckFields:
@@ -83,7 +90,13 @@ class NameForm(StyledForm, forms.Form):
         values = {"name": self.cleaned_data["name"], "slug": self.slug}
         if self.project:
             return Environment.objects.create(project=self.project, **values)
-        return Project.objects.create(**values)
+        with transaction.atomic():
+            project = Project.objects.create(**values)
+            Environment.objects.bulk_create([
+                Environment(project=project, name=name, slug=slugify(name))
+                for name in ("Production", "Staging", "Testing")
+            ])
+        return project
 
 
 class ConnectionForm(StyledForm, forms.ModelForm):
@@ -183,10 +196,15 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
             **HEALTH_LABELS,
         }
         help_texts = {
+            "slug": "Lowercase service name used in URLs and the Docker Swarm service name.",
+            "connection": "Choose the Git provider or Docker registry used by this service.",
             "image": "Image reference such as nginx:1.27 or ghcr.io/org/api:latest.",
             "repository": "HTTPS Git URL ending in .git.",
-            "revision": "Full 40-character Git commit.",
+            "revision": "Use HEAD for the latest commit on the selected branch, or enter a full 40-character Git commit.",
+            "git_branch": "Branch to build. Waggle resolves it to the latest commit.",
             "build_registry": "Registry where Waggle pushes this service’s built image.",
+            "port": "Container port that receives routed traffic.",
+            "replicas": "Number of identical container replicas to keep running.",
             "build_context": "Path from the repository root. Blank uses the root.",
             "dockerfile": "Path from the build directory. Blank uses Dockerfile.",
             "container_workdir": "Absolute runtime directory, such as /app. Blank uses the image default.",

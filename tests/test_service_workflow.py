@@ -20,9 +20,13 @@ class ServiceWorkflowTests(TestCase):
         response = self.client.post(reverse("deployments:new_project"), {"name": "Facebook"})
         project = Project.objects.get(name="Facebook")
         self.assertRedirects(response, reverse("deployments:project", args=[project.pk]))
+        self.assertSetEqual(
+            set(project.environments.values_list("name", flat=True)),
+            {"Production", "Staging", "Testing"},
+        )
         response = self.client.post(reverse("deployments:new_environment", args=[project.pk]),
-                                    {"name": "Production"})
-        env = Environment.objects.get(project=project)
+                                    {"name": "QA"})
+        env = Environment.objects.get(project=project, name="QA")
         self.assertRedirects(response, reverse("deployments:environment", args=[env.pk]))
         self.assertContains(self.client.get(reverse("deployments:choose_source", args=[env.pk])),
                             "Use Git repository")

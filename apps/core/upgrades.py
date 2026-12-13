@@ -17,6 +17,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from apps.core.management_panels import form_schema, panel_response
+from apps.core.access import has_permission
 from apps.deployments.domains import DomainError, normalize_hostname
 
 from . import audit
@@ -121,7 +122,7 @@ def queue_upgrade(tag):
 @never_cache
 @require_http_methods(["GET", "POST"])
 def upgrade(request):
-    if not request.user.is_superuser:
+    if not has_permission(request.user, "control_plane.manage"):
         raise PermissionDenied
     phase, target = upgrade_status()
     busy = phase in {"queued", "running"}

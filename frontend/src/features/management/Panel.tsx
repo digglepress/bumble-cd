@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState } from 'react';
-import { Check, Copy, SearchX } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Copy, Pencil, Plus, SearchX, Trash2 } from 'lucide-react';
 import { z } from 'zod';
 
 import type { Bootstrap } from '@/lib/api/contracts';
@@ -8,7 +8,7 @@ import {
   ConfirmDialog, EmptyState, ErrorState, FilterChips, FormActions, FormSection, LoadingState,
   MissingState, PageHeader, PaginationControls, ResourceRow, SearchField, Section, StatusBadge,
   StickyActionBar, UnavailableState, WaggleAlert, WaggleButton, WaggleCard, WaggleCheckbox,
-  WaggleGroup, WaggleNativeSelect, WagglePasswordInput, WaggleStack, WaggleText, WaggleTextarea,
+  WaggleGroup, WaggleModal, WaggleNativeSelect, WagglePasswordInput, WaggleStack, WaggleText, WaggleTextarea,
   WaggleTextInput,
 } from '@/ui';
 
@@ -30,6 +30,17 @@ const action = z.object({
   fields: z.record(z.string(), z.string()),
   endpoint: z.string().optional(),
 });
+const teamPermission = z.object({ codename: z.string(), label: z.string(), description: z.string(), group: z.string() });
+const teamRole = z.object({
+  id: z.number(), name: z.string(), slug: z.string(), description: z.string(),
+  permissions: z.array(z.string()), system: z.boolean(), members: z.number().optional(),
+});
+const teamMember = z.object({
+  id: z.number(), username: z.string(), email: z.string(), active: z.boolean(), staff: z.boolean(),
+  owner: z.boolean(), role_id: z.number().nullable(), role_name: z.string(),
+  overrides: z.record(z.string(), z.boolean()), effective: z.array(z.string()),
+});
+const teamSchema = z.object({ permissions: z.array(teamPermission), roles: z.array(teamRole), members: z.array(teamMember) });
 const panelSchema = z.object({
   title: z.string(),
   sections: z.array(z.object({
@@ -46,7 +57,7 @@ const panelSchema = z.object({
     actions: z.array(action).optional(),
   })),
   links: z.array(z.object({ label: z.string(), href: z.string() })),
-  note: z.string().optional(),
+  note: z.string().nullish(),
   secret: z.string().optional(),
   action: action.nullish(),
   secondary_action: action.nullish(),
@@ -56,6 +67,7 @@ const panelSchema = z.object({
   git_accounts: z.array(z.number()).optional(),
   mount_fields: z.array(field).optional(),
   mounts: z.array(z.array(field)).optional(),
+  team: teamSchema.optional(),
 });
 type Panel = z.infer<typeof panelSchema>;
 type Field = z.infer<typeof field>;
@@ -66,9 +78,38 @@ const picker = z.object({ items: z.array(z.unknown()), next: z.string() });
 const repository = z.object({ url: z.string(), name: z.string(), default_branch: z.string().optional() });
 
 const MONO_FIELD_NAMES = new Set([
-  'variables', 'inline_env', 'secret_names', 'private_key', 'public_key', 'image',
+  'variables', 'inline_env', 'private_key', 'public_key', 'image',
   'hostname', 'path_prefix', 'healthcheck', 'command', 'labels', 'domain',
 ]);
+
+type NewVariable = {
+  name: string;
+  value: string;
+  value_type: 'single' | 'multiline';
+  interpolation: 'literal' | 'interpolate';
+  buildtime: boolean;
+  runtime: boolean;
+};
+
+const emptyNewVariable: NewVariable = {
+  name: '', value: '', value_type: 'single', interpolation: 'interpolate', buildtime: true, runtime: true,
+};
+
+function parseNewVariables(text: string): NewVariable[] {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
+    .map((line) => {
+      const separator = line.indexOf('=');
+      if (separator < 1) return undefined;
+      const name = line.slice(0, separator).trim();
+      let value = line.slice(separator + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      return { ...emptyNewVariable, name, value };
+    }).filter((item): item is NewVariable => item !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(item.name));
+}
+
+function formatNewVariables(items: NewVariable[]) {
+  return items.map((item) => `${item.name}=${/^[^\s#'"\\]*$/.test(item.value) ? item.value : JSON.stringify(item.value)}`).join('\n');
+}
 
 function panelEyebrow(base: string) {
   if (base.includes('audit')) return 'Operate / Audit';
@@ -140,8 +181,11 @@ function Control({ item, value, change }: {
   }
 }
 
-function RepoPicker({ account, currentRepo, update }: {
-  account: string; currentRepo: string; update: (name: string, value: string) => void;
+function RepoPicker({ account, currentRepo, currentBranch, update }: {
+  account: string;
+  currentRepo: string;
+  currentBranch: string;
+  update: (name: string, value: string) => void;
 }) {
   const [repos, setRepos] = useState<z.infer<typeof repository>[]>([]);
   const [branches, setBranches] = useState<string[]>([]);
@@ -178,8 +222,7 @@ function RepoPicker({ account, currentRepo, update }: {
     setRepoRequest({ cursor });
   }
 
-  async function loadBranches(cursor: string) {
-    if (busy) return;
+  const loadBranches = useCallback(async (cursor: string) => {
     setProblem('');
     setBusy(true);
     try {
@@ -195,7 +238,18 @@ function RepoPicker({ account, currentRepo, update }: {
     } finally {
       setBusy(false);
     }
-  }
+  }, [account, currentRepo]);
+
+  useEffect(() => {
+    if (!currentRepo) {
+      setBranches([]);
+      setBranchCursor('');
+      return;
+    }
+    setBranches([]);
+    setBranchCursor('');
+    void loadBranches('');
+  }, [currentRepo, loadBranches]);
 
   return (
     <WaggleCard>
@@ -216,9 +270,10 @@ function RepoPicker({ account, currentRepo, update }: {
             ]}
             onChange={(event) => {
               const url = event.currentTarget.value;
-              update('repository', url);
-              update('git_branch', repos.find((item) => item.url === url)?.default_branch ?? '');
-              update('revision', '');
+                const selected = repos.find((item) => item.url === url);
+                update('repository', url);
+                update('git_branch', selected?.default_branch ?? '');
+                update('revision', 'HEAD');
               setBranchCursor('');
               setBranches([]);
             }}
@@ -233,20 +288,123 @@ function RepoPicker({ account, currentRepo, update }: {
           )}
           {currentRepo && (
             <WaggleButton variant="default" size="xs" disabled={busy} onClick={() => void loadBranches(branchCursor)}>
-              {branchCursor ? 'Load more branches' : 'Find branches'}
+              {branchCursor ? 'Load more branches' : 'Refresh branches'}
             </WaggleButton>
           )}
         </WaggleGroup>
         {branches.length > 0 && (
           <WaggleNativeSelect
             label="Choose branch"
-            defaultValue=""
-            data={['', ...branches]}
-            onChange={(event) => { update('git_branch', event.currentTarget.value); update('revision', ''); }}
+            description="Select the branch to deploy. Waggle resolves it to the latest commit at deployment time."
+            value={currentBranch}
+            data={['', ...(currentBranch && !branches.includes(currentBranch) ? [currentBranch] : []), ...branches]}
+            onChange={(event) => { update('git_branch', event.currentTarget.value); update('revision', 'HEAD'); }}
           />
         )}
       </WaggleStack>
     </WaggleCard>
+  );
+}
+
+function EnvironmentEditor({ value, change, changeMeta }: {
+  value: string; change: (value: string) => void; changeMeta: (value: string) => void;
+}) {
+  const [items, setItems] = useState<NewVariable[]>(() => parseNewVariables(value));
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState<NewVariable>(emptyNewVariable);
+  const [formError, setFormError] = useState('');
+
+  function updateItems(next: NewVariable[]) {
+    setItems(next);
+    change(formatNewVariables(next));
+    changeMeta(JSON.stringify(next));
+  }
+
+  function openAdd() {
+    setEditing(null); setDraft({ ...emptyNewVariable }); setFormError(''); setModalOpen(true);
+  }
+
+  function openEdit(index: number) {
+    const item = items[index];
+    if (!item) return;
+    setEditing(index); setDraft({ ...item }); setFormError(''); setModalOpen(true);
+  }
+
+  function saveDraft() {
+    const valueLines = draft.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const looksLikePasted = valueLines.length > 1 || (!draft.name.trim() && /^[A-Za-z_][A-Za-z0-9_]*=/.test(valueLines[0] ?? ''));
+    const pastedText = draft.name.includes('=') ? draft.name
+      : draft.value_type !== 'multiline' && looksLikePasted ? draft.value : '';
+    const pasted = pastedText ? parseNewVariables(pastedText) : [{ ...draft, name: draft.name.trim() }];
+    if (!pasted.length || pasted.some((item) => !item.name)) {
+      setFormError('Enter a valid variable name and value.'); return;
+    }
+    const next = [...items];
+    if (editing !== null) next.splice(editing, 1, pasted[0]!);
+    else next.push(...pasted);
+    if (new Set(next.map((item) => item.name)).size !== next.length) {
+      setFormError('Each variable name must be unique.'); return;
+    }
+    updateItems(next); setModalOpen(false);
+  }
+
+  function pasteMultiple(event: React.ClipboardEvent<HTMLInputElement>) {
+    const parsed = parseNewVariables(event.clipboardData.getData('text'));
+    if (parsed.length < 2 || editing !== null) return;
+    if (new Set([...items, ...parsed].map((item) => item.name)).size !== items.length + parsed.length) {
+      setFormError('Each variable name must be unique.');
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    updateItems([...items, ...parsed]); setModalOpen(false);
+  }
+
+  return (
+    <WaggleStack gap="sm">
+      <WaggleGroup justify="space-between" align="center">
+        <WaggleText size="sm" c="dimmed">Add runtime and build variables as individual entries.</WaggleText>
+        <WaggleButton variant="default" size="xs" leftSection={<Plus size={14} />} onClick={openAdd}>Add variable</WaggleButton>
+      </WaggleGroup>
+      {items.length === 0 ? <WaggleText size="sm" c="dimmed">No environment variables configured.</WaggleText> : (
+        <div className="wg-table-wrap">
+          <table className="wg-table">
+            <thead><tr><th>Key</th><th>Value</th><th>Scope</th><th aria-label="Actions" /></tr></thead>
+            <tbody>{items.map((item, index) => (
+              <tr key={item.name}>
+                <td><code>{item.name}</code></td>
+                <td><code>{item.value}</code></td>
+                <td><WaggleText size="xs" c="dimmed">{item.buildtime ? 'build' : ''}{item.buildtime && item.runtime ? ' · ' : ''}{item.runtime ? 'runtime' : ''}</WaggleText></td>
+                <td><WaggleGroup gap="xs" justify="flex-end" wrap="nowrap">
+                  <WaggleButton variant="subtle" size="xs" aria-label="Edit variable" onClick={() => openEdit(index)}><Pencil size={14} /></WaggleButton>
+                  <WaggleButton variant="subtle" size="xs" color="red" aria-label="Delete variable" onClick={() => updateItems(items.filter((_, row) => row !== index))}><Trash2 size={14} /></WaggleButton>
+                </WaggleGroup></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      <WaggleModal size="lg" opened={modalOpen} onClose={() => setModalOpen(false)} title={editing === null ? 'New environment variable' : 'Edit environment variable'}>
+        <WaggleStack gap="md">
+          {formError && <WaggleAlert color="red">{formError}</WaggleAlert>}
+          <WaggleTextInput label="Name" description="Unique variable name, such as APP_MODE." required value={draft.name} placeholder="APP_MODE" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, name: event.currentTarget.value }))} />
+          <WaggleTextInput label="Value" description="The value is encrypted before it is stored." required value={draft.value} placeholder="production" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, value: event.currentTarget.value }))} />
+          <div className="wg-grid wg-grid-2">
+            <WaggleNativeSelect label="Value type" description="Use multiline for values that contain line breaks." value={draft.value_type} data={[{ value: 'single', label: 'Single line' }, { value: 'multiline', label: 'Multiline' }]} onChange={(event) => setDraft((current) => ({ ...current, value_type: event.currentTarget.value as NewVariable['value_type'] }))} />
+            <WaggleNativeSelect label="Interpolation" description="Choose whether $VARIABLE references are expanded." value={draft.interpolation} data={[{ value: 'interpolate', label: 'Interpolate $VARIABLES' }, { value: 'literal', label: 'Literal value' }]} onChange={(event) => setDraft((current) => ({ ...current, interpolation: event.currentTarget.value as NewVariable['interpolation'] }))} />
+          </div>
+          <div className="wg-grid wg-grid-2">
+            <WaggleCheckbox label="Available during build" description="Expose this variable while the image is built." checked={draft.buildtime} onChange={(event) => setDraft((current) => ({ ...current, buildtime: event.currentTarget.checked }))} />
+            <WaggleCheckbox label="Available in the container" description="Expose this variable at runtime." checked={draft.runtime} onChange={(event) => setDraft((current) => ({ ...current, runtime: event.currentTarget.checked }))} />
+          </div>
+          <WaggleGroup justify="flex-end">
+            <WaggleButton variant="default" onClick={() => setModalOpen(false)}>Cancel</WaggleButton>
+            <WaggleButton onClick={saveDraft}>{editing === null ? 'Add variable' : 'Save variable'}</WaggleButton>
+          </WaggleGroup>
+        </WaggleStack>
+      </WaggleModal>
+    </WaggleStack>
   );
 }
 
@@ -267,14 +425,27 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
 
   const account = String(values.connection ?? section.fields.find((item) => item.name === 'connection')?.value ?? '');
   const repo = String(values.repository ?? section.fields.find((item) => item.name === 'repository')?.value ?? '');
+  const branch = String(values.git_branch ?? section.fields.find((item) => item.name === 'git_branch')?.value ?? '');
   const longForm = section.fields.length >= 6 || !!mountFields;
   const formDisabled = section.fields.length > 0 && section.fields.every((item) => item.disabled);
   const groups = section.groups ?? [];
   const groupedNames = new Set(groups.flatMap((group) => group.names));
+  const environmentField = section.fields.find((item) => item.name === 'variables');
+  const pickerActive = accounts.includes(Number(account));
+  const ungroupedFields = section.fields.filter((item) =>
+    !groupedNames.has(item.name) && item.name !== 'variables' && !(pickerActive && item.name === 'git_branch')
+  );
 
   function update(name: string, value: z.infer<typeof inputValue>) {
     setDirty(true);
     setValues((current) => ({ ...current, [name]: value }));
+  }
+
+  function fieldValue(item: Field): z.infer<typeof inputValue> {
+    const current = values[item.name];
+    if (current !== undefined) return current;
+    if (item.name === 'revision' && pickerActive && !item.value) return 'HEAD';
+    return item.value;
   }
 
   function renderField(item: Field) {
@@ -282,7 +453,7 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
       <Control
         key={item.name}
         item={item}
-        value={values[item.name] ?? item.value}
+        value={fieldValue(item)}
         change={(value) => update(item.name, value)}
       />
     );
@@ -307,9 +478,9 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
           const data: Values = { ...section.fixed };
           for (const item of section.fields) {
             if (item.disabled) continue;
-            const value = values[item.name] ?? item.value;
+            const value = fieldValue(item);
             if (value === false) continue;
-            data[item.name] = value === true ? 'on' : value;
+            data[item.name] = value === true ? 'on' : value as string | string[];
           }
           if (mountFields) {
             data['mounts-TOTAL_FORMS'] = String(mounts.length);
@@ -321,24 +492,32 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
               }
             }));
           }
+          if (typeof values.variables_items === 'string') data.variables_items = values.variables_items;
           setDirty(false);
           submit(data);
         }}
       >
         <WaggleStack gap="md">
           {section.errors.map((message) => <WaggleAlert key={message} color="red">{message}</WaggleAlert>)}
-          {section.fields.filter((item) => !groupedNames.has(item.name)).map((item) => (
-            <Fragment key={item.name}>
-              {renderField(item)}
-              {item.name === 'connection' && accounts.includes(Number(account)) && (
-                <RepoPicker key={account} account={account} currentRepo={repo} update={update} />
-              )}
-            </Fragment>
-          ))}
+          <div className={longForm ? 'wg-grid wg-grid-3' : undefined}>
+            {ungroupedFields.map(renderField)}
+          </div>
+          {ungroupedFields.some((item) => item.name === 'connection') && pickerActive && (
+            <RepoPicker account={account} currentRepo={repo} currentBranch={branch} update={update} />
+          )}
           {groups.map(({ title, names }) => (
             <FormSection key={title} title={title}>
               <WaggleStack gap="sm">
-                {section.fields.filter((item) => names.includes(item.name)).map(renderField)}
+                {names.includes('variables') && environmentField && (
+                  <EnvironmentEditor
+                    value={String(values.variables ?? environmentField.value)}
+                    change={(value) => update('variables', value)}
+                    changeMeta={(value) => update('variables_items', value)}
+                  />
+                )}
+                <div className="wg-grid wg-grid-3">
+                  {section.fields.filter((item) => names.includes(item.name) && item.name !== 'variables').map(renderField)}
+                </div>
               </WaggleStack>
             </FormSection>
           ))}
@@ -367,12 +546,14 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
                 {mounts.map(({ key, items }, index) => (
                   <WaggleCard key={key}>
                     <WaggleStack gap="sm">
-                      {visibleMountFields(items).map((item) => {
-                        const errors = initialMounts?.[index]?.find((submitted) =>
-                          submitted.name.replace(/^mounts-\d+-/, '') === item.name.replace(/^mounts-\d+-/, '')
-                        )?.errors;
-                        return renderField({ ...item, errors: errors ?? item.errors });
-                      })}
+                      <div className="wg-grid wg-grid-3">
+                        {visibleMountFields(items).map((item) => {
+                          const errors = initialMounts?.[index]?.find((submitted) =>
+                            submitted.name.replace(/^mounts-\d+-/, '') === item.name.replace(/^mounts-\d+-/, '')
+                          )?.errors;
+                          return renderField({ ...item, errors: errors ?? item.errors });
+                        })}
+                      </div>
                       <div>
                         <WaggleButton
                           variant="default"
@@ -448,6 +629,170 @@ function SecretBox({ value }: { value: string }) {
         </WaggleGroup>
       </WaggleStack>
     </WaggleAlert>
+  );
+}
+
+type TeamData = z.infer<typeof teamSchema>;
+
+function groupedPermissions(permissions: TeamData['permissions']) {
+  return permissions.reduce<Record<string, TeamData['permissions']>>((groups, permission) => {
+    (groups[permission.group] ??= []).push(permission);
+    return groups;
+  }, {});
+}
+
+function TeamAccessPanel({ team, csrf, onChanged }: {
+  team: TeamData;
+  csrf: string;
+  onChanged: () => void;
+}) {
+  const [rolePermissions, setRolePermissions] = useState<Record<number, string[]>>(
+    () => Object.fromEntries(team.roles.map((role) => [role.id, role.permissions])),
+  );
+  const [memberRoles, setMemberRoles] = useState<Record<number, string>>(
+    () => Object.fromEntries(team.members.map((member) => [member.id, member.role_id ? String(member.role_id) : ''])),
+  );
+  const [memberOverrides, setMemberOverrides] = useState<Record<number, Record<string, string>>>(() =>
+    Object.fromEntries(team.members.map((member) => [member.id, Object.fromEntries(
+      Object.entries(member.overrides).map(([code, value]) => [code, value ? 'allow' : 'deny']),
+    )])),
+  );
+  const [roleName, setRoleName] = useState('');
+  const [roleDescription, setRoleDescription] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  async function request(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) {
+    const response = await fetch('/api/ui/v1/' + path, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(typeof payload.error === 'string' ? payload.error : 'Could not save access settings.');
+    }
+  }
+
+  async function saveRole(role: z.infer<typeof teamRole>) {
+    setBusy('role-' + role.id); setError('');
+    try {
+      await request('team/roles/' + role.id + '/', 'PATCH', {
+        name: role.name, description: role.description, permissions: rolePermissions[role.id] ?? role.permissions,
+      });
+      onChanged();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not save role.'); }
+    finally { setBusy(''); }
+  }
+
+  async function createRole(event: React.FormEvent) {
+    event.preventDefault();
+    if (!roleName.trim()) return;
+    setBusy('create-role'); setError('');
+    try {
+      await request('team/roles/', 'POST', { name: roleName, description: roleDescription, permissions: [] });
+      setRoleName(''); setRoleDescription(''); onChanged();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not create role.'); }
+    finally { setBusy(''); }
+  }
+
+  async function saveMember(member: z.infer<typeof teamMember>) {
+    setBusy('member-' + member.id); setError('');
+    const overrides = Object.fromEntries(Object.entries(memberOverrides[member.id] ?? {})
+      .filter(([, value]) => value !== 'inherit')
+      .map(([code, value]) => [code, value === 'allow']));
+    try {
+      await request('team/members/' + member.id + '/access/', 'PATCH', {
+        role: memberRoles[member.id] ? Number(memberRoles[member.id]) : null, overrides,
+      });
+      onChanged();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not save member access.'); }
+    finally { setBusy(''); }
+  }
+
+  function toggleRolePermission(role: z.infer<typeof teamRole>, code: string) {
+    const current = rolePermissions[role.id] ?? role.permissions;
+    setRolePermissions((all) => ({ ...all, [role.id]: current.includes(code) ? current.filter((item) => item !== code) : [...current, code] }));
+  }
+
+  return (
+    <WaggleStack gap="lg">
+      <Section title="Roles" hint="Create reusable permission sets. Owners always retain full access.">
+        <WaggleStack gap="sm">
+          {team.roles.map((role) => (
+            <WaggleCard key={role.id}>
+              <WaggleStack gap="sm">
+                <WaggleGroup justify="space-between" align="center">
+                  <div><WaggleText fw={700}>{role.name}</WaggleText><WaggleText size="xs" c="dimmed">{role.description || 'No description'} · {role.members ?? 0} member{role.members === 1 ? '' : 's'}</WaggleText></div>
+                  {role.system && <StatusBadge state="ready" label="System" />}
+                </WaggleGroup>
+                {role.system ? <WaggleText size="sm" c="dimmed">The Owner role has every permission and cannot be edited.</WaggleText> : (
+                  <>
+                    {Object.entries(groupedPermissions(team.permissions)).map(([group, permissions]) => (
+                      <WaggleStack key={group} gap="xs">
+                        <WaggleText size="xs" fw={700}>{group}</WaggleText>
+                        <WaggleGroup gap="md" wrap="wrap">
+                          {permissions.map((permission) => (
+                            <WaggleCheckbox key={permission.codename} label={permission.label}
+                              checked={(rolePermissions[role.id] ?? role.permissions).includes(permission.codename)}
+                              onChange={() => toggleRolePermission(role, permission.codename)} />
+                          ))}
+                        </WaggleGroup>
+                      </WaggleStack>
+                    ))}
+                    <WaggleButton size="xs" loading={busy === 'role-' + role.id} onClick={() => void saveRole(role)}>Save role permissions</WaggleButton>
+                  </>
+                )}
+              </WaggleStack>
+            </WaggleCard>
+          ))}
+          <form onSubmit={(event) => void createRole(event)}>
+            <WaggleCard>
+              <WaggleStack gap="sm">
+                <WaggleText fw={700}>Create a role</WaggleText>
+                <WaggleGroup grow align="end">
+                  <WaggleTextInput label="Role name" value={roleName} onChange={(event) => setRoleName(event.currentTarget.value)} placeholder="Deploy operator" />
+                  <WaggleTextInput label="Description" value={roleDescription} onChange={(event) => setRoleDescription(event.currentTarget.value)} placeholder="Can deploy services" />
+                  <WaggleButton type="submit" loading={busy === 'create-role'}>Create role</WaggleButton>
+                </WaggleGroup>
+              </WaggleStack>
+            </WaggleCard>
+          </form>
+        </WaggleStack>
+      </Section>
+      <Section title="Member access" hint="Overrides apply to one member only, even when members share a role.">
+        <WaggleStack gap="sm">
+          {team.members.map((member) => (
+            <WaggleCard key={member.id}>
+              <WaggleStack gap="sm">
+                <WaggleGroup justify="space-between" align="center">
+                  <div><WaggleText fw={700}>{member.username}</WaggleText><WaggleText size="xs" c="dimmed">{member.email || 'No email'}{member.owner ? ' · Owner' : ''}</WaggleText></div>
+                  <WaggleNativeSelect label="Role" value={memberRoles[member.id] ?? ''} disabled={member.owner}
+                    data={[{ value: '', label: 'No role' }, ...team.roles.map((role) => ({ value: String(role.id), label: role.name }))]}
+                    onChange={(event) => setMemberRoles((all) => ({ ...all, [member.id]: event.currentTarget.value }))} />
+                </WaggleGroup>
+                {!member.owner && Object.entries(groupedPermissions(team.permissions)).map(([group, permissions]) => (
+                  <WaggleStack key={group} gap="xs">
+                    <WaggleText size="xs" fw={700}>{group}</WaggleText>
+                    <WaggleGroup gap="sm" wrap="wrap">
+                      {permissions.map((permission) => (
+                        <WaggleNativeSelect key={permission.codename} label={permission.label}
+                          value={memberOverrides[member.id]?.[permission.codename] ?? 'inherit'}
+                          data={[{ value: 'inherit', label: 'Inherit role' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Deny' }]}
+                          onChange={(event) => setMemberOverrides((all) => ({ ...all, [member.id]: { ...(all[member.id] ?? {}), [permission.codename]: event.currentTarget.value } }))} />
+                      ))}
+                    </WaggleGroup>
+                  </WaggleStack>
+                ))}
+                {!member.owner && <WaggleButton size="xs" loading={busy === 'member-' + member.id} onClick={() => void saveMember(member)}>Save member access</WaggleButton>}
+              </WaggleStack>
+            </WaggleCard>
+          ))}
+        </WaggleStack>
+      </Section>
+      {error && <WaggleAlert color="red">{error}</WaggleAlert>}
+    </WaggleStack>
   );
 }
 
@@ -604,6 +949,10 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         />
       ))}
 
+      {isTeam && data?.team && (
+        <TeamAccessPanel team={data.team} csrf={bootstrap.csrf} onChanged={() => window.location.reload()} />
+      )}
+
       {data?.delete_domain && (
         <section className="wg-card wg-card--danger">
           <h2 className="wg-card-title">Danger zone</h2>
@@ -612,7 +961,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         </section>
       )}
 
-      {data && data.rows.length > 0 && (
+      {data && data.rows.length > 0 && !isTeam && (
         <Section title={isTeam ? 'Team roster' : data.sections.length > 0 ? 'Entries' : undefined}>
           {showFilter && (
             <div className="wg-toolbar">

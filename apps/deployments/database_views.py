@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django import forms
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -15,6 +16,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core import audit
+from apps.core.access import has_permission
 from apps.core.management_panels import form_schema, panel_response
 from apps.core.orchestration import get_orchestrator
 from apps.deployments.database_backups import SUPPORTED, TARGET, archive_path, enqueue
@@ -192,6 +194,8 @@ def backups(request, pk):
 @never_cache
 @require_GET
 def download_backup(request, pk, run_id):
+    if not has_permission(request.user, "backups.download"):
+        raise PermissionDenied
     run = get_object_or_404(DatabaseBackupRun, pk=run_id, application_id=pk,
                            state=DatabaseBackupRun.State.READY, source__isnull=True)
     try:

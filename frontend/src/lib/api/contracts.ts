@@ -22,6 +22,7 @@ export const bootstrapSchema = z.object({
   username: z.string(),
   staff: z.boolean(),
   superuser: z.boolean(),
+  owner: z.boolean().default(false),
   version: z.string(),
   messages: z.array(z.object({ text: z.string(), level: z.string() })).default([]),
   breadcrumbs: z.array(breadcrumbSchema).default([]),

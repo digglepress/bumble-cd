@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core import audit
+from apps.core.access import has_permission
 from apps.core.orchestration import cluster_status
 from apps.deployments import api
 from apps.deployments.database_templates import DATABASE_TEMPLATES
@@ -86,7 +87,8 @@ class NameInput(serializers.Serializer):
 
 class Projects(SessionView):
     def post(self, request, pk=None):
-        if not request.user.is_staff:
+        required = "environments.create" if pk is not None else "projects.create"
+        if not has_permission(request.user, required):
             self.permission_denied(request)
         parent = get_object_or_404(Project, pk=pk) if pk is not None else None
         serializer = NameInput(data=request.data)
@@ -103,6 +105,8 @@ class Projects(SessionView):
                                         kwargs={"pk": item.pk})}, status=201)
 
     def get(self, request, pk=None):
+        if not has_permission(request.user, "projects.view"):
+            self.permission_denied(request)
         projects = Project.objects.prefetch_related("environments")
         if pk is not None:
             projects = [get_object_or_404(projects, pk=pk)]
@@ -114,6 +118,8 @@ class Projects(SessionView):
 
 class EnvironmentDetail(SessionView):
     def get(self, request, pk):
+        if not has_permission(request.user, "projects.view"):
+            self.permission_denied(request)
         scope = get_object_or_404(Environment.objects.select_related("project"), pk=pk)
         cluster = cluster_status(include_services=True)
         live_by_app = {
@@ -150,6 +156,8 @@ class EnvironmentDetail(SessionView):
 
 class ServiceDetail(SessionView):
     def get(self, request, pk):
+        if not has_permission(request.user, "services.view"):
+            self.permission_denied(request)
         app = get_object_or_404(Application.objects.select_related("scope__project"), pk=pk)
         detail = api._service(app)
         cluster = cluster_status(include_services=True)
@@ -174,7 +182,14 @@ class ServiceActionInput(serializers.Serializer):
 
 class ServiceAction(SessionView):
     def post(self, request, pk):
-        if not request.user.is_staff:
+        operation = request.data.get("operation")
+        required = {
+            Deployment.Operation.DEPLOY: "services.add_deployment",
+            Deployment.Operation.STOP: "services.stop_deployment",
+            Deployment.Operation.RESTART: "services.restart_deployment",
+            Deployment.Operation.NO_CACHE: "services.redeploy_without_cache",
+        }.get(operation, "services.redeploy")
+        if not has_permission(request.user, required):
             self.permission_denied(request)
         app = get_object_or_404(Application, pk=pk)
         serializer = ServiceActionInput(data=request.data)
@@ -187,7 +202,7 @@ class ServiceAction(SessionView):
 
 class ResourceCatalog(SessionView):
     def get(self, request, pk):
-        if not request.user.is_staff:
+        if not has_permission(request.user, "databases.create"):
             self.permission_denied(request)
         scope = get_object_or_404(Environment.objects.select_related("project"), pk=pk)
         return Response({
@@ -199,7 +214,7 @@ class ResourceCatalog(SessionView):
 
 class DeploymentDetail(SessionView):
     def get(self, request, pk, job_id):
-        if not request.user.is_staff:
+        if not has_permission(request.user, "services.view"):
             self.permission_denied(request)
         job = get_object_or_404(Deployment.objects.select_related("application").defer("spec"),
                                 pk=job_id, application_id=pk)

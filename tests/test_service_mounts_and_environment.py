@@ -24,7 +24,7 @@ class ServiceMountsAndEnvironmentTests(TestCase):
         self.service = {"slug": "web", "connection": self.registry.pk, "image": "nginx:stable",
                         "port": 8080, "replicas": 1}
 
-    def test_create_service_with_mount_types_environment_and_swarm_secrets(self):
+    def test_create_service_with_mount_types_and_environment(self):
         response = self.client.get(self.new)
         self.assertContains(response, "<legend>Volumes</legend>", html=True)
         self.assertContains(response, "<legend>Environment variables</legend>", html=True)
@@ -38,7 +38,6 @@ class ServiceMountsAndEnvironmentTests(TestCase):
             ]),
             "variables-TOTAL_FORMS": 1, "variables-INITIAL_FORMS": 0,
             "variables-0-name": "MODE", "variables-0-value": "literal $VALUE",
-            "secrets-names": "db-password\napi-key\n",
         })
         self.assertEqual(response.status_code, 302)
         app = Application.objects.get()
@@ -50,7 +49,7 @@ class ServiceMountsAndEnvironmentTests(TestCase):
         self.assertEqual(temporary["TmpfsOptions"]["SizeBytes"], 64 * 1024 * 1024)
         self.assertNotIn("Source", temporary)
         self.assertEqual(payload["Env"], ["MODE=literal $VALUE"])
-        self.assertEqual([secret["SecretName"] for secret in payload["Secrets"]], ["db-password", "api-key"])
+        self.assertEqual(payload["Secrets"], [])
 
     def test_manage_existing_volume_and_remove_it_without_changing_history(self):
         app = Application.objects.create(scope=self.scope, connection=self.registry, slug="web", image="nginx:stable",
@@ -90,17 +89,15 @@ class ServiceMountsAndEnvironmentTests(TestCase):
         self.assertContains(response, "Enter an absolute path on the host.")
         self.assertFalse(Application.objects.exists())
 
-    def test_variables_tab_manages_swarm_secret_names_and_keeps_existing_values(self):
+    def test_variables_tab_keeps_existing_values(self):
         app = Application.objects.create(scope=self.scope, connection=self.registry, slug="web", image="nginx:stable",
-                                         environment={"MODE": "current"}, secret_names=["old-secret"])
+                                         environment={"MODE": "current"})
         url = reverse("deployments:variables", args=[app.pk]) + "?mode=text"
-        self.assertContains(self.client.get(url), "old-secret")
         self.assertEqual(self.client.post(url, {
-            "variables": "MODE=current", "secrets-names": "new-secret",
+            "variables": "MODE=current",
         }).status_code, 302)
         app.refresh_from_db()
         self.assertEqual(app.environment, {"MODE": "current"})
-        self.assertEqual(app.secret_names, ["new-secret"])
         self.client.post(url, {"variables": "MODE=updated"})
         app.refresh_from_db()
-        self.assertEqual(app.secret_names, ["new-secret"])
+        self.assertEqual(app.environment, {"MODE": "updated"})

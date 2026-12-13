@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.middleware.csrf import _get_new_csrf_string, _mask_cipher_secret
 from django.test import Client, TestCase, override_settings
 
@@ -55,7 +56,11 @@ class DashboardApiTests(TestCase):
         self.assertEqual(self.client.post(url, {"name": "Another project"}, headers=headers).status_code, 403)
         self.client.force_login(self.staff)
         self.assertEqual(self.client.post(url, {"name": "Another project"}, headers=headers).status_code, 201)
-        self.assertTrue(Project.objects.filter(slug="another-project").exists())
+        project = Project.objects.get(slug="another-project")
+        self.assertSetEqual(
+            set(project.environments.values_list("slug", flat=True)),
+            {"production", "staging", "testing"},
+        )
 
     @override_settings(REACT_DASHBOARD=False)
     def test_react_dashboard_remains_the_only_management_ui(self):
@@ -119,19 +124,37 @@ class DashboardApiTests(TestCase):
         base = f"/api/ui/v1/services/{self.app.pk}/"
         variable_view = self.client.get(base + "variables/")
         self.assertEqual(variable_view["Cache-Control"], "no-store")
+        self.assertEqual(variable_view.json()["items"][0]["name"], "SECRET")
         version = variable_view.json()["version"]
         saved = self.client.post(base + "variables/", {
-            "variables": "TOKEN=example-token", "names": "db-password", "version": version,
+            "variables": "TOKEN=example-token", "version": version,
         }, headers=headers, content_type="application/json")
         self.assertEqual(saved.status_code, 200)
         self.app.refresh_from_db()
         self.assertEqual(self.app.environment, {"TOKEN": "example-token"})
-        self.assertEqual(self.app.secret_names, ["db-password"])
+        structured_version = saved.json()["version"]
+        structured = self.client.post(base + "variables/", {
+            "items": [{
+                "name": "TOKEN", "value": "rotated-token",
+                "value_type": "single", "interpolation": "literal", "buildtime": False, "runtime": True,
+            }, {
+                "name": "APP_MODE", "value": "production",
+            }],
+            "version": structured_version,
+        }, headers=headers, content_type="application/json")
+        self.assertEqual(structured.status_code, 200)
+        self.app.refresh_from_db()
+        self.assertEqual(self.app.environment, {"TOKEN": "rotated-token", "APP_MODE": "production"})
+        self.assertEqual(self.app.environment_meta["TOKEN"]["interpolation"], "literal")
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT environment FROM deployments_application WHERE id = %s", [self.app.pk])
+            raw_environment = cursor.fetchone()[0]
+        self.assertTrue(str(raw_environment).startswith("enc:v1:"))
         self.assertEqual(self.client.post(base + "volumes/", {
             "mounts": [], "version": version,
         }, headers=headers, content_type="application/json").status_code, 409)
         self.assertEqual(self.client.post(base + "volumes/", {
-            "mounts": [], "version": saved.json()["version"],
+            "mounts": [], "version": structured.json()["version"],
         }, headers=headers, content_type="application/json").status_code, 400)
 
     def test_oauth_handoff_returns_to_react_service_creation_without_leaking_tokens(self):

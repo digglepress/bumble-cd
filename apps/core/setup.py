@@ -16,6 +16,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from . import audit
+from .access import ensure_owner_access
 
 User = get_user_model()
 
@@ -80,6 +81,7 @@ def initial_setup(request):
                     email=form.cleaned_data["email"],
                     password=form.cleaned_data["password"],
                 )
+                ensure_owner_access(user)
         except IntegrityError:
             return redirect("login")
 

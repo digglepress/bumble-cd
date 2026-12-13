@@ -26,7 +26,7 @@ export function isNavigationActive(href: string, path: string) {
   return path === href || path.startsWith(href);
 }
 
-export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser'>): NavGroup[] {
+export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner'>): NavGroup[] {
   const groups: NavGroup[] = [{
     label: 'Platform',
     items: [
@@ -48,7 +48,7 @@ export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser'>)
       ],
     });
   }
-  if (bootstrap.superuser) {
+  if (bootstrap.superuser || bootstrap.owner) {
     groups.push({
       label: 'Admin',
       items: [
@@ -60,7 +60,7 @@ export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser'>)
   return groups;
 }
 
-export function roleLabel(bootstrap: Pick<Bootstrap, 'staff' | 'superuser'>) {
+export function roleLabel(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner'>) {
   if (bootstrap.superuser) return 'Administrator';
   if (bootstrap.staff) return 'Operator';
   return 'Viewer';

@@ -16,6 +16,8 @@ class CreateAdminTests(TestCase):
         user = get_user_model().objects.get(username="new-admin")
         self.assertTrue(user.is_superuser)
         self.assertTrue(user.check_password(password))
+        from apps.core.models import TeamMemberAccess
+        self.assertEqual(TeamMemberAccess.objects.get(user=user).role.slug, "owner")
         output = StringIO()
         call_command("create_admin", "--generate", username="new-admin", stdout=output)
         user.refresh_from_db()

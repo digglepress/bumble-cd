@@ -9,15 +9,20 @@ from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from django.utils import timezone
 from rest_framework import serializers
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
 from apps.core import audit
+from apps.core.access import WagglePermission, has_permission
 from apps.core.orchestration import get_orchestrator
 from apps.deployments import api, git_oauth, git_views, terminal_views
 from apps.deployments.database_backups import SUPPORTED, enqueue
 from apps.deployments.database_views import BackupScheduleForm, RestoreForm
-from apps.deployments.envvars import SwarmSecretsForm, TextVariablesForm, format_dotenv
+from apps.deployments.envvars import (
+    TextVariablesForm,
+    format_dotenv,
+    parse_dotenv,
+    parse_variable_items,
+)
 from apps.deployments.forms import HEALTH_FIELDS, ConnectionForm, HealthcheckForm
 from apps.deployments.live_logs import runtime_tail
 from apps.deployments.models import (
@@ -37,7 +42,7 @@ from orchestrator.errors import OrchestratorError
 
 
 class StaffView(SessionView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [WagglePermission]
 
 
 class ReplicaInput(serializers.Serializer):
@@ -54,6 +59,10 @@ class BrowseInput(ReplicaInput):
 
 
 class ContainerAccess(StaffView):
+    @staticmethod
+    def permission_for_request(request):
+        mode = request.parser_context.get("kwargs", {}).get("mode") if request.parser_context else "terminal"
+        return "services.browse_files" if mode == "files" else "services.use_terminal"
     def get(self, request, pk, mode):
         app = get_object_or_404(Application, pk=pk)
         rows, error = terminal_views.replica_rows(app)
@@ -71,6 +80,14 @@ class ContainerAccess(StaffView):
 
 
 class Backups(StaffView):
+    @staticmethod
+    def permission_for_request(request):
+        if request.method == "GET":
+            return "backups.view"
+        action = request.data.get("action")
+        return {"backup": "backups.create", "restore": "backups.restore", "schedule": "backups.change_schedule"}.get(
+            action, "backups.manage",
+        )
     def get(self, request, pk):
         app = get_object_or_404(Application.objects.exclude(database_engine=""), pk=pk)
         schedule = DatabaseBackupSchedule.objects.filter(application=app).first()
@@ -126,6 +143,7 @@ class Backups(StaffView):
 
 
 class ServerOnboarding(StaffView):
+    permission_code = "servers.manage"
     def get(self, request):
         return Response({"keys": list(SSHKey.objects.values("id", "name")),
                          "roles": list(Server.Role.choices)})
@@ -141,6 +159,7 @@ class ServerOnboarding(StaffView):
 
 
 class ServerDetail(StaffView):
+    permission_code = {"GET": "servers.view", "default": "servers.manage"}
     def get(self, request, pk):
         server = get_object_or_404(Server, pk=pk)
         return Response({
@@ -155,8 +174,9 @@ class ServerDetail(StaffView):
 
 
 class OAuthSettings(StaffView):
+    permission_code = "integrations.manage"
     def get(self, request, provider):
-        if not request.user.is_superuser:
+        if not has_permission(request.user, "integrations.manage"):
             self.permission_denied(request)
         config = git_oauth.PROVIDERS.get(provider)
         if config is None:
@@ -169,6 +189,7 @@ class OAuthSettings(StaffView):
 
 
 class Integrations(StaffView):
+    permission_code = "integrations.manage"
     def get(self, request):
         accounts = SourceConnection.objects.filter(kind=SourceConnection.Kind.GIT).exclude(
             oauth_provider="",
@@ -181,6 +202,7 @@ class Integrations(StaffView):
 
 
 class Registries(StaffView):
+    permission_code = "integrations.manage"
     def get(self, request, pk=None):
         items = SourceConnection.objects.filter(kind=SourceConnection.Kind.REGISTRY)
         fields = ("id", "name", "host", "username", "registry_namespace")
@@ -202,6 +224,11 @@ class Registries(StaffView):
 
 
 class ServiceInspection(StaffView):
+    @staticmethod
+    def permission_for_request(request):
+        if request.method == "GET":
+            return "services.view"
+        return "services.change_configuration"
     def get(self, request, pk, section):
         app = get_object_or_404(Application, pk=pk)
         if section == "history":
@@ -228,6 +255,10 @@ class ServiceInspection(StaffView):
 
 
 class HealthChecks(ServiceInspection):
+    @staticmethod
+    def permission_for_request(request):
+        return "services.view" if request.method == "GET" else "services.change_healthcheck"
+
     def post(self, request, pk, section):
         app = get_object_or_404(Application, pk=pk)
         form = HealthcheckForm(request.data, instance=app)
@@ -239,30 +270,85 @@ class HealthChecks(ServiceInspection):
 
 
 class Variables(StaffView):
+    @staticmethod
+    def permission_for_request(request):
+        if request.method == "GET":
+            return "services.view"
+        pk = request.parser_context.get("kwargs", {}).get("pk") if request.parser_context else None
+        app = Application.objects.filter(pk=pk).only("environment").first()
+        if app is None:
+            return "services.change_environment_variable"
+        old_names = set(app.environment)
+        if isinstance(request.data, dict) and isinstance(request.data.get("items"), list):
+            new_names = {
+                str(item.get("name", "")).strip()
+                for item in request.data["items"] if isinstance(item, dict)
+            }
+        else:
+            try:
+                new_names = set(parse_dotenv(request.data.get("variables", "")))
+            except (AttributeError, TypeError, ValueError):
+                new_names = old_names
+        required = set()
+        if new_names - old_names:
+            required.add("services.add_environment_variable")
+        if old_names - new_names:
+            required.add("services.delete_environment_variable")
+        if old_names & new_names:
+            required.add("services.change_environment_variable")
+        return tuple(sorted(required or {"services.change_environment_variable"}))
+
     def get(self, request, pk):
         app = get_object_or_404(Application, pk=pk)
+        metadata = app.environment_meta or {}
+        items = [
+            {
+                "name": name,
+                "value": value,
+                "value_type": metadata.get(name, {}).get("value_type", "single"),
+                "interpolation": metadata.get(name, {}).get("interpolation", "interpolate"),
+                "buildtime": metadata.get(name, {}).get("buildtime", True),
+                "runtime": metadata.get(name, {}).get("runtime", True),
+            }
+            for name, value in app.environment.items()
+        ]
         return Response({"name": app.slug, "variables": format_dotenv(app.environment),
-                         "names": "\n".join(app.secret_names), "version": app.updated_at.isoformat()})
+                         "items": items, "version": app.updated_at.isoformat()})
 
     def post(self, request, pk):
         app = get_object_or_404(Application, pk=pk)
         if not isinstance(request.data, dict) or request.data.get("version") != app.updated_at.isoformat():
             return Response({"error": "The service changed. Reload and review the latest variables."}, status=409)
-        form = TextVariablesForm(request.data)
-        secrets = SwarmSecretsForm(request.data)
-        if not form.is_valid() or not secrets.is_valid():
-            return Response({"errors": {**form.errors.get_json_data(), **secrets.errors.get_json_data()}}, status=400)
-        values = form.cleaned_data["variables"]
+        structured = "items" in request.data
+        metadata = app.environment_meta or {}
+        if structured:
+            try:
+                values, metadata = parse_variable_items(request.data.get("items"))
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=400)
+            form = None
+        else:
+            form = TextVariablesForm(request.data)
+        if form is not None and not form.is_valid():
+            errors = {}
+            if form is not None:
+                errors.update(form.errors.get_json_data())
+            return Response({"errors": errors}, status=400)
+        if form is not None:
+            values = form.cleaned_data["variables"]
+            metadata = {key: metadata[key] for key in values if key in metadata}
         now = timezone.now()
         if not Application.objects.filter(pk=pk, updated_at=app.updated_at).update(
-            environment=values, secret_names=secrets.cleaned_data["names"], updated_at=now,
+            environment=values, environment_meta=metadata, updated_at=now,
         ):
             return Response({"error": "The service changed. Reload and review the latest variables."}, status=409)
-        audit.record(request, "service.variables", target=app, detail={"mode": "text", "keys": sorted(values)})
+        audit.record(request, "service.variables", target=app,
+                     detail={"mode": "list" if structured else "text", "keys": sorted(values)})
         return Response({"version": now.isoformat(), "message": "Variables saved. Redeploy to apply them."})
 
 
 class Volumes(StaffView):
+    permission_code = {"GET": "services.view", "default": "services.change_volume"}
     def get(self, request, pk):
         app = get_object_or_404(Application, pk=pk)
         return Response({"name": app.slug, "mounts": mount_initial(app.volumes),

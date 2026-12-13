@@ -133,8 +133,8 @@ class Application(TimeStampedModel):
     health_start_period = models.PositiveIntegerField(default=10)
     health_retries = models.PositiveIntegerField(default=3, validators=[MinValueValidator(1)])
     environment = EncryptedJSONField(default=dict, blank=True)
+    environment_meta = EncryptedJSONField(default=dict, blank=True)
     volumes = models.JSONField(default=list, blank=True)
-    secret_names = models.JSONField(default=list, blank=True)
     tags = models.ManyToManyField(Tag, blank=True)
 
     class Meta:

@@ -2703,6 +2703,10 @@ html[data-theme="dark"] .mantine-Button-root[data-variant="filled"][data-color="
   .wg-explorer-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .wg-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 767px) {

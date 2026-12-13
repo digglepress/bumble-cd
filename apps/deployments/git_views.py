@@ -17,6 +17,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core import audit
+from apps.core.access import has_permission, is_owner
 from apps.core.fields import PREFIX
 from apps.core.middleware import CSP
 from apps.deployments import git_oauth
@@ -93,7 +94,7 @@ class OAuthClientForm(StyledForm, forms.Form):
 @require_http_methods(["GET", "POST"])
 @sensitive_post_parameters("client_secret")
 def setup(request, provider):
-    if not request.user.is_superuser:
+    if not has_permission(request.user, "integrations.manage"):
         raise PermissionDenied
     config = git_oauth.PROVIDERS.get(provider)
     if config is None:
@@ -129,7 +130,7 @@ def connect(request, provider):
         raise Http404
     environment = _environment(request.POST.get("environment", ""))
     if not all(git_oauth.client(provider)):
-        if request.user.is_superuser:
+        if is_owner(request.user):
             query = {"environment": environment} if environment else None
             return redirect(reverse("deployments:git_setup", args=[provider], query=query))
         messages.error(request, "Ask a Waggle owner to set up this provider’s OAuth client.")

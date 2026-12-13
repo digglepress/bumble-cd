@@ -8,6 +8,66 @@ from django.db import models
 from django.utils import timezone
 
 
+TEAM_PERMISSIONS = (
+    # Bundled permissions remain available for backwards compatibility. The
+    # granular entries below are what new roles should normally select.
+    ("projects.view", "View projects and services", "Read project, environment, and service status."),
+    ("projects.manage", "Manage projects and services", "Create, edit, deploy, and remove workloads."),
+    ("projects.create", "Create projects", "Create a new project workspace."),
+    ("projects.change", "Change projects", "Rename and update project settings."),
+    ("projects.delete", "Delete projects", "Remove a project and its environments."),
+    ("environments.create", "Create environments", "Create deployment environments."),
+    ("environments.change", "Change environments", "Update environment settings."),
+    ("environments.delete", "Delete environments", "Remove deployment environments."),
+    ("services.view", "View services", "Inspect service status and configuration."),
+    ("services.change_configuration", "Change service configuration", "Edit image, build, runtime, and resource settings."),
+    ("services.add_deployment", "Add deployment", "Deploy a service from its current configuration."),
+    ("services.stop_deployment", "Stop service", "Stop a running service."),
+    ("services.restart_deployment", "Restart service", "Restart a running service."),
+    ("services.redeploy", "Redeploy service", "Redeploy a service."),
+    ("services.redeploy_without_cache", "Redeploy without cache", "Build and redeploy without using the build cache."),
+    ("services.delete", "Delete service", "Remove a service and its deployment history."),
+    ("services.add_environment_variable", "Add environment variable", "Add a runtime environment variable."),
+    ("services.change_environment_variable", "Change environment variable", "Change an existing runtime environment variable."),
+    ("services.delete_environment_variable", "Delete environment variable", "Remove a runtime environment variable."),
+    ("services.add_domain", "Add domain", "Attach a hostname to a service."),
+    ("services.change_domain", "Change domain", "Update a service hostname or route."),
+    ("services.delete_domain", "Delete domain", "Remove a service hostname or route."),
+    ("services.add_volume", "Add volume", "Add a persistent or temporary mount."),
+    ("services.change_volume", "Change volume", "Update a service mount."),
+    ("services.delete_volume", "Delete volume", "Remove a service mount."),
+    ("services.change_healthcheck", "Change health check", "Configure service health checks."),
+    ("services.use_terminal", "Use service terminal", "Run commands in service containers."),
+    ("services.browse_files", "Browse service files", "Browse files in service containers."),
+    ("databases.view", "View databases", "Inspect database resources and settings."),
+    ("databases.create", "Create databases", "Create a database resource from a template."),
+    ("databases.change", "Change databases", "Update database settings and webhooks."),
+    ("databases.delete", "Delete databases", "Remove a database resource."),
+    ("servers.view", "View servers and cluster", "Inspect nodes, servers, and cluster status."),
+    ("servers.add", "Add servers", "Onboard a Swarm server."),
+    ("servers.change", "Change servers", "Update server settings and memory limits."),
+    ("servers.delete", "Delete servers", "Remove a server from Waggle."),
+    ("servers.manage", "Manage servers", "Onboard, configure, and remove Swarm servers."),
+    ("integrations.view", "View integrations", "View connected Git providers and registries."),
+    ("integrations.add", "Add integrations", "Connect a Git provider or registry."),
+    ("integrations.change", "Change integrations", "Update integration settings."),
+    ("integrations.delete", "Delete integrations", "Disconnect or remove an integration."),
+    ("integrations.manage", "Manage integrations", "Connect Git providers and container registries."),
+    ("backups.view", "View backups", "View backup schedules and runs."),
+    ("backups.create", "Create backups", "Start an on-demand database backup."),
+    ("backups.restore", "Restore backups", "Restore a database from a backup."),
+    ("backups.change_schedule", "Change backup schedule", "Change or disable scheduled backups."),
+    ("backups.download", "Download backups", "Download completed backup archives."),
+    ("databases.manage", "Manage databases", "Create database resources and change database settings."),
+    ("backups.manage", "Manage backups", "Schedule, create, and restore database backups."),
+    ("terminal.execute", "Use terminal and files", "Run commands and browse files in service containers."),
+    ("audit.view", "View audit log", "Inspect the control-plane audit history."),
+    ("control_plane.manage", "Manage control plane", "Change Waggle control-plane settings and upgrades."),
+    ("team.manage", "Manage team access", "Create roles and assign role or member permissions."),
+)
+TEAM_PERMISSION_CODES = tuple(code for code, _label, _description in TEAM_PERMISSIONS)
+
+
 class TimeStampedModel(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -120,4 +180,42 @@ class APIToken(models.Model):
 
     def allows(self, scope: str) -> bool:
         return scope in (self.scopes or [])
+
+
+class TeamRole(TimeStampedModel):
+    """Named permission bundle used by Waggle members."""
+
+    name = models.CharField(max_length=80, unique=True)
+    slug = models.SlugField(max_length=90, unique=True)
+    description = models.CharField(max_length=240, blank=True)
+    permissions = models.JSONField(default=list, blank=True)
+    is_system = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def allows(self, codename: str) -> bool:
+        return "*" in (self.permissions or []) or codename in (self.permissions or [])
+
+
+class TeamMemberAccess(TimeStampedModel):
+    """A member's role plus explicit allow/deny overrides.
+
+    ``overrides`` maps permission codenames to booleans.  This lets two
+    members sharing one role have different effective permissions without
+    mutating the role itself.
+    """
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="waggle_access")
+    role = models.ForeignKey(TeamRole, null=True, blank=True, on_delete=models.PROTECT, related_name="members")
+    overrides = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["user__username", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.user} access"
 

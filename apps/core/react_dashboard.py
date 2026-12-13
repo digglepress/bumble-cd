@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils.cache import add_never_cache_headers
 
 from apps.deployments import git_oauth, git_views
+from apps.core.access import has_permission, is_owner
 from apps.deployments.models import Application, Deployment, Environment, Project
 from apps.servers.models import Server
 
@@ -47,6 +48,16 @@ STAFF_PAGES = {
     "deployments:git_setup": ("oauthSetup", None),
     "servers:detail": ("serverDetail", Server),
     "servers:add": ("onboarding", None),
+}
+
+STAFF_ROUTE_PERMISSIONS = {
+    "deployments:history": "services.view", "deployments:logs": "services.view", "deployments:tasks": "services.view",
+    "deployments:variables": "services.view", "deployments:volumes": "services.view",
+    "deployments:health_checks": "services.view", "deployments:terminal": "services.use_terminal",
+    "deployments:files": "services.browse_files", "deployments:database_backups": "backups.view",
+    "deployments:git_integrations": "integrations.manage", "deployments:connections": "integrations.manage",
+    "deployments:edit_connection": "integrations.manage", "deployments:new_connection": "integrations.manage",
+        "deployments:git_setup": "integrations.manage", "servers:detail": "servers.view", "servers:add": "servers.add",
 }
 
 PANEL_ROUTES = {
@@ -102,6 +113,7 @@ class ReactLoginView(auth_views.LoginView):
                 "username": "",
                 "staff": False,
                 "superuser": False,
+                "owner": False,
                 "version": settings.APP_VERSION,
                 "messages": [],
                 "breadcrumbs": [],
@@ -183,17 +195,23 @@ def _service_crumbs(application):
     ]
 
 
-def _service_tabs(application, active, staff):
-    if not staff:
+def _service_tabs(application, active, user):
+    if not user.is_staff:
         return []
     database = bool(application.database_engine)
     tabs = []
+    required = {
+        "deployments": "services.view", "logs": "services.view", "configuration": "services.change_configuration",
+        "variables": "services.view", "volumes": "services.view", "health": "services.view",
+        "domains": "services.view", "backups": "backups.view", "webhooks": "databases.view",
+        "terminal": "services.use_terminal", "files": "services.browse_files", "containers": "services.view",
+    }
     for key, label, suffix in SERVICE_TABS:
         if key in {"backups", "webhooks"} and not database:
             continue
         if key == "domains" and database:
             continue
-        if key in {"terminal", "files", "containers"} and not staff:
+        if key in required and not has_permission(user, required[key]):
             continue
         tabs.append({
             "label": label,
@@ -328,13 +346,13 @@ def _breadcrumbs(route, kwargs, screen):
     return [_crumb(labels.get(screen, "Waggle"))]
 
 
-def _resource_tabs(route, kwargs, staff):
-    if not staff or route not in SERVICE_ROUTE_TAB:
+def _resource_tabs(route, kwargs, user):
+    if not user.is_staff or route not in SERVICE_ROUTE_TAB:
         return []
     application = get_object_or_404(
         Application.objects.select_related("scope__project"), pk=kwargs.get("pk"),
     )
-    return _service_tabs(application, SERVICE_ROUTE_TAB[route], staff)
+    return _service_tabs(application, SERVICE_ROUTE_TAB[route], user)
 
 
 class ReactDashboardMiddleware:
@@ -352,15 +370,19 @@ class ReactDashboardMiddleware:
         route = request.resolver_match.view_name
         panel = PANEL_ROUTES.get(route)
         if panel:
-            if route in {"core:team", "core:upgrade"} and not request.user.is_superuser:
+            if route == "core:team" and not is_owner(request.user):
+                return None
+            if route == "core:upgrade" and not has_permission(request.user, "control_plane.manage"):
                 return None
             if route != "deployments:notifications" and not request.user.is_staff:
                 return None
         page = PAGES.get(route) or STAFF_PAGES.get(route) or (("panel", None) if panel else None)
         if route in STAFF_PAGES and (not request.user.is_staff or not request.user.is_active):
             return None
+        if route in STAFF_ROUTE_PERMISSIONS and not has_permission(request.user, STAFF_ROUTE_PERMISSIONS[route]):
+            return None
         if route == "deployments:git_setup" and (
-            not request.user.is_superuser or kwargs.get("provider") not in git_oauth.PROVIDERS
+            not has_permission(request.user, "integrations.manage") or kwargs.get("provider") not in git_oauth.PROVIDERS
         ):
             return None
         if route == "deployments:new_connection" and kwargs.get("kind") != "registry":
@@ -395,10 +417,10 @@ class ReactDashboardMiddleware:
                 "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
                 "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),
                 "username": request.user.get_username(), "staff": request.user.is_staff,
-                "superuser": request.user.is_superuser, "version": settings.APP_VERSION,
+                "superuser": request.user.is_superuser, "owner": is_owner(request.user), "version": settings.APP_VERSION,
                 "messages": [{"text": str(message), "level": message.level_tag} for message in get_messages(request)],
                 "breadcrumbs": _breadcrumbs(route, kwargs, screen),
-                "tabs": _resource_tabs(route, kwargs, request.user.is_staff),
+                "tabs": _resource_tabs(route, kwargs, request.user),
                 "route_tls": settings.ROUTE_TLS,
                 "login": reverse("login"), "logout": reverse("logout"),
             },

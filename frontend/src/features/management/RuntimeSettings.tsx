@@ -1,16 +1,26 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
+import { Copy, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
 import { request, useResource } from '@/lib/api/client';
 import { useUnsavedChanges } from '@/lib/hooks';
 import type { Bootstrap } from '@/lib/api/contracts';
 import {
   ErrorState, FormSection, LoadingState, PageHeader, StickyActionBar, WaggleAlert, WaggleButton,
-  WaggleCard, WaggleCheckbox, WaggleGroup, WaggleNativeSelect, WaggleStack, WaggleTextarea,
-  WaggleText, WaggleTextInput,
+  WaggleCard, WaggleCheckbox, WaggleGroup, WaggleModal, WaggleNativeSelect, WaggleStack,
+  WaggleTable, WaggleTextarea, WaggleText, WaggleTextInput,
 } from '@/ui';
 
 const versioned = z.object({ name: z.string(), version: z.string() });
-const variablesSchema = versioned.extend({ variables: z.string(), names: z.string() });
+const variableItem = z.object({
+  name: z.string(),
+  value: z.string(),
+  value_type: z.enum(['single', 'multiline']).default('single'),
+  interpolation: z.enum(['literal', 'interpolate']).default('interpolate'),
+  buildtime: z.boolean().default(true),
+  runtime: z.boolean().default(true),
+});
+type VariableItem = z.output<typeof variableItem>;
+const variablesSchema = versioned.extend({ variables: z.string(), items: z.array(variableItem).default([]) });
 const mount = z.object({
   type: z.enum(['volume', 'bind', 'tmpfs']),
   target: z.string(),
@@ -47,8 +57,30 @@ function useSave(path: string, csrf: string, initial: string) {
   return { save, busy, message, error };
 }
 
-function countNonEmptyLines(value: string) {
-  return value.split('\n').filter((line) => line.trim() && !line.trim().startsWith('#')).length;
+const emptyVariable: VariableItem = {
+  name: '', value: '', value_type: 'single', interpolation: 'interpolate',
+  buildtime: true, runtime: true,
+};
+
+function parsePastedVariables(text: string): VariableItem[] {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
+    .map((line) => {
+      const separator = line.indexOf('=');
+      if (separator < 1) return undefined;
+      const name = line.slice(0, separator).trim();
+      let value = line.slice(separator + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      }
+      return { ...emptyVariable, name, value };
+    }).filter((item): item is VariableItem => item !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(item.name));
+}
+
+function formatVariableText(items: VariableItem[]) {
+  return items.map((item) => {
+    const value = /^[^\s#'"\\]*$/.test(item.value) ? item.value : JSON.stringify(item.value);
+    return `${item.name}=${value}`;
+  }).join('\n');
 }
 
 function VariablesForm({ data, path, csrf }: {
@@ -56,57 +88,158 @@ function VariablesForm({ data, path, csrf }: {
 }) {
   const { save, busy, message, error } = useSave(path, csrf, data.version);
   const [dirty, setDirty] = useState(false);
+  const [mode, setMode] = useState<'list' | 'editor'>('list');
+  const [items, setItems] = useState<VariableItem[]>(() => data.items.length ? data.items : parsePastedVariables(data.variables));
   const [varsText, setVarsText] = useState(data.variables);
-  const [secretsText, setSecretsText] = useState(data.names);
+  const [visible, setVisible] = useState<Record<string, boolean>>({});
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState<VariableItem>(emptyVariable);
+  const [formError, setFormError] = useState('');
   useUnsavedChanges(dirty);
   useEffect(() => { if (message) setDirty(false); }, [message]);
 
+  function openAdd() {
+    setEditing(null);
+    setDraft({ ...emptyVariable });
+    setFormError('');
+    setModalOpen(true);
+  }
+
+  function openEdit(index: number) {
+    const item = items[index];
+    if (!item) return;
+    setEditing(index);
+    setDraft({ ...item });
+    setFormError('');
+    setModalOpen(true);
+  }
+
+  function submitDraft() {
+    const valueLines = draft.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const looksLikePasted = valueLines.length > 1
+      || (!draft.name.trim() && /^[A-Za-z_][A-Za-z0-9_]*=/.test(valueLines[0] ?? ''));
+    const pastedText = draft.name.includes('=') ? draft.name
+      : draft.value_type !== 'multiline' && looksLikePasted ? draft.value : '';
+    const pasted = pastedText
+      ? parsePastedVariables(pastedText)
+      : [{ ...draft, name: draft.name.trim() }];
+    if (!pasted.length || pasted.some((item) => !item.name)) {
+      setFormError('Enter a valid variable name and value.');
+      return;
+    }
+    const first = pasted[0];
+    if (!first) {
+      setFormError('Enter a valid variable name and value.');
+      return;
+    }
+    const next = [...items];
+    if (editing !== null) next.splice(editing, 1, first);
+    else next.push(...pasted);
+    const names = next.map((item) => item.name);
+    if (new Set(names).size !== names.length) {
+      setFormError('Each variable name must be unique.');
+      return;
+    }
+    setItems(next);
+    setVarsText(formatVariableText(next));
+    setDirty(true);
+    setModalOpen(false);
+  }
+
+  function pasteMultiple(event: React.ClipboardEvent<HTMLInputElement>) {
+    const parsed = parsePastedVariables(event.clipboardData.getData('text'));
+    if (parsed.length < 2 || editing !== null) return;
+    if (new Set([...items, ...parsed].map((item) => item.name)).size !== items.length + parsed.length) {
+      setFormError('Each variable name must be unique.');
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    const next = [...items, ...parsed];
+    setItems(next); setVarsText(formatVariableText(next)); setDirty(true); setModalOpen(false);
+  }
+
   return (
     <FormSection
-      title="Environment and Swarm secrets"
-      description={`${countNonEmptyLines(varsText)} variables · ${countNonEmptyLines(secretsText)} Swarm secrets · applied on next rollout`}
+      title="Environment variables"
+      description={`${items.length} variables · applied on next rollout`}
     >
-      <form
-        className="wg-form wg-form-wide"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const parsed = z.object({ variables: z.string().max(250000), names: z.string().max(16384) })
-            .safeParse(Object.fromEntries(new FormData(event.currentTarget)));
-          if (parsed.success) void save(parsed.data);
-        }}
-      >
-        <WaggleStack gap="md">
-          {error && <WaggleAlert color="red">{error}</WaggleAlert>}
-          {message && <WaggleAlert color="green">{message}</WaggleAlert>}
+      <WaggleStack gap="md">
+        {error && <WaggleAlert color="red">{error}</WaggleAlert>}
+        {message && <WaggleAlert color="green">{message}</WaggleAlert>}
+        <WaggleGroup justify="space-between" align="center" wrap="wrap">
+          <WaggleText size="sm" c="dimmed">Values stay masked, or switch to the editor for a .env-style view.</WaggleText>
+          <WaggleNativeSelect
+            aria-label="Environment variable view"
+            value={mode}
+            data={[{ value: 'list', label: 'List view' }, { value: 'editor', label: '.env editor' }]}
+            onChange={(event) => setMode(event.currentTarget.value as 'list' | 'editor')}
+          />
+        </WaggleGroup>
+        {mode === 'list' ? (
+          <WaggleStack gap="sm">
+            <WaggleGroup justify="flex-end">
+              <WaggleButton leftSection={<Plus size={15} />} onClick={openAdd}>Add variable</WaggleButton>
+            </WaggleGroup>
+            {items.length === 0 ? <WaggleText c="dimmed" size="sm">No environment variables configured.</WaggleText> : (
+              <div className="wg-table-wrap">
+                <WaggleTable className="wg-table" striped highlightOnHover>
+                  <thead><tr><th>Key</th><th>Value</th><th>Scope</th><th aria-label="Actions" /></tr></thead>
+                  <tbody>{items.map((item, index) => (
+                    <tr key={item.name}>
+                      <td><code>{item.name}</code></td>
+                      <td><code>{visible[item.name] ? item.value : '•'.repeat(Math.min(24, Math.max(8, item.value.length)))}</code></td>
+                      <td><WaggleText size="xs" c="dimmed">{item.buildtime ? 'build' : ''}{item.buildtime && item.runtime ? ' · ' : ''}{item.runtime ? 'runtime' : ''}</WaggleText></td>
+                      <td><WaggleGroup gap="xs" justify="flex-end" wrap="nowrap">
+                        <WaggleButton variant="subtle" size="xs" aria-label={visible[item.name] ? 'Hide value' : 'Show value'} onClick={() => setVisible((current) => ({ ...current, [item.name]: !current[item.name] }))}>{visible[item.name] ? <EyeOff size={15} /> : <Eye size={15} />}</WaggleButton>
+                        <WaggleButton variant="subtle" size="xs" aria-label="Copy value" onClick={() => void navigator.clipboard?.writeText(item.value)}><Copy size={15} /></WaggleButton>
+                        <WaggleButton variant="subtle" size="xs" aria-label="Edit variable" onClick={() => openEdit(index)}><Pencil size={15} /></WaggleButton>
+                        <WaggleButton variant="subtle" size="xs" color="red" aria-label="Delete variable" onClick={() => { setItems((current) => current.filter((_, row) => row !== index)); setDirty(true); }}><Trash2 size={15} /></WaggleButton>
+                      </WaggleGroup></td>
+                    </tr>
+                  ))}</tbody>
+                </WaggleTable>
+              </div>
+            )}
+          </WaggleStack>
+        ) : (
           <WaggleTextarea
-            name="variables"
-            label="Environment variables"
-            description="Enter one NAME=value per line. Existing values remain masked in logs and exports."
+            label=".env editor"
+            description="Paste or edit one NAME=value entry per line. Pasting several entries into the add form creates separate variables."
             value={varsText}
-            onChange={(event) => { setVarsText(event.currentTarget.value); setDirty(true); }}
+            onChange={(event) => { setVarsText(event.currentTarget.value); setItems(parsePastedVariables(event.currentTarget.value)); setDirty(true); }}
             maxLength={250000}
-            minRows={10}
+            minRows={12}
             autosize
             spellCheck={false}
             autoComplete="off"
             styles={{ input: { fontFamily: 'var(--wg-font-mono)', fontSize: '12px' } }}
           />
-          <WaggleTextarea
-            name="names"
-            label="Swarm secret names"
-            description="Enter one existing Swarm secret name per line. Removed names detach the secret on the next rollout."
-            value={secretsText}
-            onChange={(event) => { setSecretsText(event.currentTarget.value); setDirty(true); }}
-            maxLength={16384}
-            minRows={3}
-            spellCheck={false}
-            styles={{ input: { fontFamily: 'var(--wg-font-mono)', fontSize: '12px' } }}
-          />
-          <StickyActionBar dirty={dirty} hint="Unsaved variable changes">
-            <WaggleButton type="submit" loading={busy} disabled={busy}>Save variables</WaggleButton>
-          </StickyActionBar>
+        )}
+        <StickyActionBar dirty={dirty} hint="Unsaved variable changes">
+          <WaggleButton loading={busy} disabled={busy} onClick={() => void save(mode === 'list' ? { items } : { variables: varsText })}>Save variables</WaggleButton>
+        </StickyActionBar>
+      </WaggleStack>
+      <WaggleModal size="lg" opened={modalOpen} onClose={() => setModalOpen(false)} title={editing === null ? 'New environment variable' : 'Edit environment variable'}>
+        <WaggleStack gap="md">
+          {formError && <WaggleAlert color="red">{formError}</WaggleAlert>}
+          <WaggleTextInput label="Name" required value={draft.name} placeholder="APP_MODE" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, name: event.currentTarget.value }))} />
+          <WaggleTextInput label="Value" required value={draft.value} placeholder="production" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, value: event.currentTarget.value }))} />
+          <div className="wg-grid wg-grid-2">
+            <WaggleNativeSelect label="Value type" value={draft.value_type} data={[{ value: 'single', label: 'Single line' }, { value: 'multiline', label: 'Multiline' }]} onChange={(event) => setDraft((current) => ({ ...current, value_type: event.currentTarget.value as VariableItem['value_type'] }))} />
+            <WaggleNativeSelect label="Interpolation" value={draft.interpolation} data={[{ value: 'interpolate', label: 'Interpolate $VARIABLES' }, { value: 'literal', label: 'Literal value' }]} onChange={(event) => setDraft((current) => ({ ...current, interpolation: event.currentTarget.value as VariableItem['interpolation'] }))} />
+          </div>
+          <div className="wg-grid wg-grid-2">
+            <WaggleCheckbox label="Available during build" checked={draft.buildtime} onChange={(event) => setDraft((current) => ({ ...current, buildtime: event.currentTarget.checked }))} />
+            <WaggleCheckbox label="Available in the container" checked={draft.runtime} onChange={(event) => setDraft((current) => ({ ...current, runtime: event.currentTarget.checked }))} />
+          </div>
+          <WaggleGroup justify="flex-end">
+            <WaggleButton variant="default" onClick={() => setModalOpen(false)}>Cancel</WaggleButton>
+            <WaggleButton onClick={submitDraft}>{editing === null ? 'Add variable' : 'Save variable'}</WaggleButton>
+          </WaggleGroup>
         </WaggleStack>
-      </form>
+      </WaggleModal>
     </FormSection>
   );
 }

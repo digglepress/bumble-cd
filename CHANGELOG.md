@@ -23,6 +23,29 @@ All notable changes to Waggle are documented here. The format follows
 - When a slow pull finishes, the startup phase gets a fresh convergence window
   instead of being failed because the pull consumed the original timeout.
 
+## [1.0.32] - 2026-12-14
+
+### Added
+
+- Granular team roles and per-member permission overrides with an owner role
+  created during setup.
+- Structured environment-variable management with encrypted values, bulk paste
+  parsing, and build/runtime scope controls.
+- Git repository and branch pickers for connected providers, with `HEAD`
+  resolving to the latest commit on the selected branch at deployment time.
+
+### Changed
+
+- Service creation and volume forms use responsive three-column input layouts.
+- Management-panel inputs now include descriptions and contextual guidance.
+- Swarm secret configuration was removed from service management and deployment
+  specifications.
+
+### Fixed
+
+- Added the migration needed to remove legacy stored Swarm secret names without
+  affecting existing application data.
+
 ## [1.0.31] - 2026-12-13
 
 ### Security

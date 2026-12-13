@@ -29,7 +29,6 @@ from apps.deployments.registry_credentials import build_environment
 from apps.deployments.sources import image_host, registry_host, registry_namespace, repository_host
 from orchestrator.errors import OrchestratorError
 from orchestrator.spec import (
-    FileRef,
     Healthcheck,
     Mount,
     Placement,
@@ -40,7 +39,7 @@ from orchestrator.spec import (
 )
 
 DEPLOY_FIELDS = ("image", "repository", "revision", "git_branch", "port", "replicas",
-                 "memory_mb", "cpu_millicores", "healthcheck", "environment", "secret_names",
+                 "memory_mb", "cpu_millicores", "healthcheck", "environment",
                  "connection_id", "build_target", "volumes", "health_interval", "health_timeout",
                  "health_start_period", "health_retries", "build_context", "dockerfile",
                  "container_command", "container_entrypoint", "container_workdir",
@@ -212,7 +211,7 @@ def make_spec(deployment, image, registry_auth=None):
         init=values.get("container_init", False),
         labels=labels, networks=(settings.PROXY_NETWORK,),
         container_labels={"waggle.managed": "true"},
-        secrets=tuple(FileRef(name=secret) for secret in values["secret_names"]),
+        secrets=(),
         resources=Resources(cpus=cpu / 1000 if cpu else None, memory_mb=values.get("memory_mb")),
         healthcheck=Healthcheck(
             command=health, interval_s=values.get("health_interval", 15),
