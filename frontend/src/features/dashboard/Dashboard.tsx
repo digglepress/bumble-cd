@@ -23,11 +23,11 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
   const { data, error, loading, refreshing, reload } = useResource('overview/', overviewSchema);
 
   return (
-    <>
+    <div className="wg-dashboard">
       <PageHeader
         eyebrow="Control plane"
         title="Dashboard"
-        description="Cluster readiness, host inventory, and recent rollout activity."
+        description="Deploy, observe, and maintain your services from one workspace."
         actions={bootstrap.staff && (
           <>
             <WaggleButton component="a" href="/servers/add/" variant="default" leftSection={<Server size={15} strokeWidth={1.75} />}>
@@ -40,13 +40,6 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
         )}
         meta={data && (
           <>
-            <span className="wg-page-meta-item">
-              <StatusBadge
-                state={data.cluster_ready ? 'ready' : 'unavailable'}
-                label={data.cluster_ready ? 'Swarm ready' : 'Swarm unavailable'}
-              />
-            </span>
-            <span className="wg-page-meta-item wg-mono">{data.nodes_ready}/{data.nodes_total} nodes ready</span>
             {refreshing && <span className="wg-page-meta-item">Refreshing…</span>}
           </>
         )}
@@ -63,6 +56,21 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
               The control plane is running, but it cannot read cluster state. Node and service counts may be stale.
             </WaggleAlert>
           )}
+
+          <section className="wg-dashboard-hero" aria-label="Cluster overview">
+            <div className="wg-dashboard-hero-copy">
+              <span className="wg-dashboard-kicker">Workspace overview</span>
+              <h2>Your cluster at a glance</h2>
+              <p>Keep applications, infrastructure, and rollout activity in one focused control plane.</p>
+            </div>
+            <div className="wg-dashboard-hero-status">
+              <StatusBadge
+                state={data.cluster_ready ? 'ready' : 'unavailable'}
+                label={data.cluster_ready ? 'Swarm ready' : 'Swarm unavailable'}
+              />
+              <span className="wg-dashboard-hero-count wg-mono">{data.nodes_ready}/{data.nodes_total} nodes ready</span>
+            </div>
+          </section>
 
           <StatusBand
             label="Cluster summary"
@@ -95,7 +103,7 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
             ]}
           />
 
-          <div className="wg-sidebar-grid">
+          <div className="wg-sidebar-grid wg-dashboard-grid">
             <Section
               title="Rollout stream"
               hint="Chronological deployment activity across all projects."
@@ -162,6 +170,6 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
           </div>
         </>
       )}
-    </>
+    </div>
   );
 }

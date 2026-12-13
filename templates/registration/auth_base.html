@@ -1,5 +1,5 @@
 {% load static %}<!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light" data-type="software" data-radius="soft" data-buttons="solid">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="{% static 'css/auth.css' %}">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'><path d='M12 2.4 20.4 7.2 12 12 3.6 7.2 12 2.4Z' fill='%23507DBC'/><path d='M3.6 8.4 12 13.2v8.4L3.6 16.8V8.4Z' fill='%2304080F'/><path d='M12 13.2l8.4-4.8v8.4L12 21.6v-8.4Z' fill='%23A1C6EA'/></svg>">
 </head>
-<body class="auth-shell">
+<body class="{% block body_class %}auth-shell{% endblock %}" data-enter="auth-shell">
   <a class="auth-skip" href="#main-content">Skip to content</a>
   <div class="auth-layout">
     <aside class="auth-brand" aria-label="Control plane architecture">
@@ -27,10 +27,10 @@
       </div>
 
       <div class="auth-brand-copy">
-        <p class="auth-kicker">Docker Swarm control plane</p>
-        <h1 class="auth-display">Swarm orchestration without external dependencies.</h1>
+        <p class="auth-kicker">Waggle / self-hosted infrastructure</p>
+        <h1 class="auth-display">Docker Swarm control plane</h1>
         <p class="auth-brand-lede">
-          Manage Swarm nodes, build pipelines, encrypted variables, and backups from one self-hosted manager.
+          Deploy services and databases, then keep domains, logs, and backups in one self-hosted manager.
         </p>
 
         <figure class="auth-topology" aria-hidden="true">
@@ -80,7 +80,7 @@
         </div>
       </dl>
 
-      <p class="auth-brand-foot">Apache-2.0 · 1 GB manager target</p>
+      <p class="auth-brand-foot">Apache-2.0 · starts with 1 GB RAM</p>
     </aside>
 
     <main class="auth-panel" id="main-content" tabindex="-1">
@@ -88,7 +88,7 @@
         <span class="auth-node-tag">LOCAL NODE</span>
         <button type="button" class="theme-toggle-btn auth-theme-toggle" aria-label="Switch to light mode" title="Switch to light mode">
           <span class="auth-theme-dot" aria-hidden="true"></span>
-          <span class="theme-toggle-text">Light mode</span>
+          <span class="theme-toggle-text">Switch to light mode</span>
         </button>
       </div>
 

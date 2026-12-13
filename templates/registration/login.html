@@ -1,11 +1,21 @@
 {% extends "registration/auth_base.html" %}
 
 {% block title %}Sign in · {{ app_name }}{% endblock %}
+{% block body_class %}auth-shell auth-login{% endblock %}
 
 {% block auth_content %}
-<p class="auth-kicker">Authentication</p>
-<h1 class="auth-title">Sign in</h1>
-<p class="auth-lede">Enter your operator credentials to access this node.</p>
+<div class="auth-card-mark" aria-hidden="true">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 2.4 20.4 7.2 12 12 3.6 7.2 12 2.4Z" fill="currentColor"/>
+    <path d="M3.6 8.4 12 13.2v8.4L3.6 16.8V8.4Z" fill="currentColor" opacity=".42"/>
+    <path d="M12 13.2l8.4-4.8v8.4L12 21.6v-8.4Z" fill="currentColor" opacity=".68"/>
+  </svg>
+</div>
+<div class="auth-card-heading">
+  <p class="auth-kicker">Operator access</p>
+  <h1 class="auth-title">Sign in to Waggle</h1>
+  <p class="auth-lede">Use your operator account to open the control plane.</p>
+</div>
 
 {% if form.errors %}
   <div class="auth-alert" id="signin-error" role="alert">Username and password did not match.</div>
@@ -27,10 +37,15 @@
            {% if form.errors %}aria-invalid="true" aria-describedby="signin-error"{% endif %}>
   </div>
   <input type="hidden" name="next" value="{{ next }}">
-  <button class="auth-submit" type="submit">Sign in</button>
+  <button class="auth-submit" type="submit">
+    <span>Sign in to Waggle</span>
+    <span class="auth-submit-arrow" aria-hidden="true">↗</span>
+  </button>
+  <p class="auth-form-status" role="status" aria-live="polite"></p>
 </form>
 
-<p class="auth-note">
-  Session cookies stay on this host. No external identity provider is contacted.
-</p>
+<div class="auth-note auth-note--secure">
+  <span class="auth-note-mark" aria-hidden="true">↳</span>
+  <span>Session cookies stay on this host. No external identity provider is contacted.</span>
+</div>
 {% endblock %}

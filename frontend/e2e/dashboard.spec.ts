@@ -1,11 +1,16 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test('selecting a Git connection automatically shows its repositories', async ({ page }) => {
+async function signIn(page: Page) {
   await page.goto('/login/');
   await page.locator('[name=username]').fill('browser-operator');
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[name=password]').fill('local-browser-test-password');
-  await page.locator('button[type=submit]').click();
+  await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+}
+
+test('selecting a Git connection automatically shows its repositories', async ({ page }) => {
+  await signIn(page);
   await page.route('**/git/repositories/?*', async (route) => {
     const url = new URL(route.request().url());
     const github = url.pathname.includes('/connections/2/');
@@ -31,12 +36,7 @@ test('selecting a Git connection automatically shows its repositories', async ({
 });
 
 test('Django session powers React navigation and CSRF-protected writes', async ({ page }) => {
-  await page.goto('/login/');
-  await page.locator('[name=username]').fill('browser-operator');
-  await page.locator('[name=password]').fill('local-browser-test-password');
-  await page.locator('button[type=submit]').click();
-
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  await signIn(page);
   await page.getByRole('link', { name: 'Projects', exact: true }).click();
   await page.getByRole('link', { name: 'Example project' }).click();
   await page.getByRole('link', { name: 'Staging' }).click();
@@ -45,9 +45,9 @@ test('Django session powers React navigation and CSRF-protected writes', async (
 
   await page.goto('/apps/1/');
   await expect(page.getByRole('heading', { name: 'demo-service' })).toBeVisible();
-  await page.getByRole('button', { name: 'Switch to light theme' }).click();
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Toggle navigation' }).click();
@@ -59,11 +59,7 @@ test('Django session powers React navigation and CSRF-protected writes', async (
 });
 
 test('staff can open the migrated management screens', async ({ page }) => {
-  await page.goto('/login/');
-  await page.locator('[name=username]').fill('browser-operator');
-  await page.locator('[name=password]').fill('local-browser-test-password');
-  await page.locator('button[type=submit]').click();
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  await signIn(page);
 
   const routes = [
     ['/apps/1/terminal/', 'Terminal'],
@@ -86,11 +82,7 @@ test('staff can open the migrated management screens', async ({ page }) => {
 });
 
 test('service creation, configuration, routing and administration use React panels', async ({ page }) => {
-  await page.goto('/login/');
-  await page.locator('[name=username]').fill('browser-operator');
-  await page.locator('[name=password]').fill('local-browser-test-password');
-  await page.locator('button[type=submit]').click();
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
+  await signIn(page);
 
   await page.goto('/apps/environments/1/new/registry/');
   await page.getByLabel('Service name').fill('react-created');

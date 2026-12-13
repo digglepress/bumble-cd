@@ -81,13 +81,36 @@ class Projects(SessionView):
 class EnvironmentDetail(SessionView):
     def get(self, request, pk):
         scope = get_object_or_404(Environment.objects.select_related("project"), pk=pk)
+        cluster = cluster_status(include_services=True)
+        live_by_app = {
+            (item.name, item.labels.get("waggle.app-id")): item
+            for item in cluster.services
+        }
+        services = []
+        for app in scope.services.select_related("scope__project").prefetch_related("domains", "tags"):
+            item = api._service(app)
+            live = live_by_app.get((service_name(app), str(app.pk)))
+            db_template = DATABASE_TEMPLATES.get(app.database_engine)
+            item.update({
+                "database_engine": app.database_engine,
+                "database_label": db_template.name if db_template else app.database_engine,
+                "database_host": service_name(app) if app.database_engine else "",
+                "git_branch": app.git_branch,
+                "live": {"running": live.replicas_running, "desired": live.replicas_desired} if live else None,
+            })
+            services.append(item)
+        siblings = [
+            {"id": env.pk, "name": env.name, "slug": env.slug}
+            for env in scope.project.environments.all()
+        ]
         return Response({
-            "id": scope.pk, "name": scope.name,
-            "project": {"id": scope.project_id, "name": scope.project.name},
-            "services": [
-                api._service(app) for app in scope.services.select_related("scope__project")
-                .prefetch_related("domains", "tags")
-            ],
+            "id": scope.pk,
+            "name": scope.name,
+            "slug": scope.slug,
+            "project": {"id": scope.project_id, "name": scope.project.name, "slug": scope.project.slug},
+            "siblings": siblings,
+            "cluster_ready": cluster.ok,
+            "services": services,
         })
 
 

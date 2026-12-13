@@ -1,4 +1,8 @@
-# Waggle Installation Guide
+# Waggle
+
+Waggle is a self-hosted deployment platform for Docker Swarm. Use its web dashboard to deploy applications from Git repositories or existing container images, provision databases with persistent storage, and manage your own cluster. Waggle organizes services into projects and environments and gives you one place to configure domains, inspect deployment and runtime logs, and back up or restore databases.
+
+## Installation guide
 
 This guide covers self-hosting Waggle on a Linux Docker Swarm manager, upgrading an existing installation, running an air-gapped install, and starting the local three-node development lab.
 

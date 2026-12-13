@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { Catalog } from '@/features/projects/Catalog';
 import { NameForm } from '@/features/projects/NameForm';
@@ -6,6 +6,8 @@ import { Cluster, Servers } from '@/features/dashboard/Infrastructure';
 import { Dashboard } from '@/features/dashboard/Dashboard';
 import { Environment, Projects } from '@/features/projects/Projects';
 import { Deployment } from '@/features/services/Deployment';
+import { Account } from '@/features/auth/Account';
+import { SignIn } from '@/features/auth/SignIn';
 import { Service } from '@/features/services/Service';
 import type { Bootstrap } from '@/lib/api/contracts';
 import { documentTitle } from '@/lib/routes';
@@ -61,15 +63,51 @@ function Page({ bootstrap }: { bootstrap: Bootstrap }) {
 
 export function App({ bootstrap }: { bootstrap: Bootstrap }) {
   const scheme = useUiStore((state) => state.scheme);
+  const setScheme = useUiStore((state) => state.setScheme);
   const toggleScheme = useUiStore((state) => state.toggleScheme);
+  const [authScheme, setAuthScheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = localStorage.getItem('waggle_theme');
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      /* Storage may be unavailable. */
+    }
+    return 'light';
+  });
   const open = useUiStore((state) => state.navigationOpen);
   const toggleNavigation = useUiStore((state) => state.toggleNavigation);
   const closeNavigation = useUiStore((state) => state.closeNavigation);
   const path = window.location.pathname;
 
   useEffect(() => {
-    document.title = documentTitle(bootstrap.breadcrumbs);
-  }, [bootstrap.breadcrumbs]);
+    document.title = bootstrap.screen === 'login'
+      ? 'Sign in · Waggle'
+      : documentTitle(bootstrap.breadcrumbs);
+  }, [bootstrap.breadcrumbs, bootstrap.screen]);
+
+  useEffect(() => {
+    if (bootstrap.screen === 'login') setScheme(authScheme);
+  }, [authScheme, bootstrap.screen, setScheme]);
+
+  if (bootstrap.screen === 'login') {
+    return (
+      <WaggleTheme scheme={authScheme}>
+        <SignIn
+          bootstrap={bootstrap}
+          scheme={authScheme}
+          onToggleScheme={() => setAuthScheme((current) => current === 'dark' ? 'light' : 'dark')}
+        />
+      </WaggleTheme>
+    );
+  }
+
+  if (bootstrap.screen === 'account') {
+    return (
+      <WaggleTheme scheme={scheme}>
+        <Account bootstrap={bootstrap} scheme={scheme} onToggleScheme={toggleScheme} />
+      </WaggleTheme>
+    );
+  }
 
   return (
     <WaggleTheme scheme={scheme}>

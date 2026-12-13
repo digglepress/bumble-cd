@@ -219,3 +219,41 @@ class DashboardApiTests(TestCase):
         self.client.force_login(self.staff)
         for name in ("team", "upgrade"):
             self.assertEqual(self.client.get(f"/api/ui/v1/panels/{name}/").status_code, 403)
+
+    def test_environment_detail_includes_runtime_metadata_and_siblings_without_secrets(self):
+        from unittest.mock import patch
+
+        from apps.core.orchestration import ClusterStatus
+        from apps.deployments.services import service_name
+        from orchestrator.types import ServiceInfo
+
+        staging = Environment.objects.create(project=self.app.scope.project, name="Staging", slug="staging")
+        db = Application.objects.create(
+            scope=self.app.scope, slug="cache", image="redis:8", port=6379, database_engine="redis",
+        )
+        cluster = ClusterStatus(
+            ok=True,
+            services=[
+                ServiceInfo(
+                    id="svc-1", name=service_name(self.app), image="nginx:alpine", mode="replicated",
+                    replicas_running=2, replicas_desired=2,
+                    labels={"waggle.app-id": str(self.app.pk)},
+                ),
+            ],
+        )
+        self.client.force_login(self.reader)
+        with patch("apps.deployments.ui_api.cluster_status", return_value=cluster):
+            response = self.client.get(f"/api/ui/v1/environments/{self.app.scope_id}/")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["slug"], "production")
+        self.assertTrue(payload["cluster_ready"])
+        self.assertEqual([item["id"] for item in payload["siblings"]], [self.app.scope_id, staging.pk])
+        by_slug = {item["slug"]: item for item in payload["services"]}
+        self.assertEqual(by_slug["web"]["live"], {"running": 2, "desired": 2})
+        self.assertEqual(by_slug["web"]["database_host"], "")
+        self.assertEqual(by_slug["cache"]["database_engine"], "redis")
+        self.assertEqual(by_slug["cache"]["database_label"], "Redis")
+        self.assertEqual(by_slug["cache"]["database_host"], service_name(db))
+        self.assertIsNone(by_slug["cache"]["live"])
+        self.assertNotContains(response, "private-value")

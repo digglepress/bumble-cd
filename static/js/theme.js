@@ -11,7 +11,7 @@
     var buttons = document.querySelectorAll(".theme-toggle-btn");
     buttons.forEach(function (button) {
       var label = button.querySelector(".theme-toggle-text");
-      if (label) label.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+      if (label) label.textContent = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
       button.setAttribute("title", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
       button.setAttribute("aria-label", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
     });
@@ -30,7 +30,8 @@
   } catch (error) {
     saved = null;
   }
-  apply(saved === "light" || saved === "dark" ? saved : "dark");
+  var fallback = root.getAttribute("data-theme") || "dark";
+  apply(saved === "light" || saved === "dark" ? saved : fallback);
 
   document.addEventListener("DOMContentLoaded", function () {
     updateLabel(current());

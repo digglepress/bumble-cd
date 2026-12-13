@@ -2,6 +2,7 @@
 import json
 
 from django.conf import settings
+from django.contrib.auth import views as auth_views
 from django.contrib.messages import get_messages
 from django.contrib.staticfiles import finders
 from django.middleware.csrf import get_token
@@ -14,6 +15,7 @@ from apps.deployments.models import Application, Deployment, Environment, Projec
 from apps.servers.models import Server
 
 PAGES = {
+    "password_change": ("account", None),
     "core:cluster": ("cluster", None),
     "servers:list": ("servers", None),
     "core:dashboard": ("dashboard", None),
@@ -61,6 +63,63 @@ PANEL_ROUTES = {
     "core:team": "team/",
     "core:upgrade": "upgrade/",
 }
+
+
+def _react_assets():
+    """Return the Vite entry assets shared by authenticated and auth shells."""
+    manifest_path = finders.find("waggle-ui/manifest.json")
+    if manifest_path is None:
+        return None
+    with open(manifest_path, encoding="utf-8") as source:
+        entry = json.load(source)["src/main.tsx"]
+    return {
+        "entry": settings.STATIC_URL + "waggle-ui/" + entry["file"],
+        "styles": [settings.STATIC_URL + "waggle-ui/" + path for path in entry.get("css", [])],
+    }
+
+
+class ReactLoginView(auth_views.LoginView):
+    """Django's session login flow rendered through the React auth surface."""
+
+    template_name = "react/login.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        assets = _react_assets()
+        if assets is None:
+            return context
+        form = context.get("form")
+        context.update({
+            **assets,
+            "bootstrap": {
+                "screen": "login",
+                "id": None,
+                "jobId": None,
+                "provider": None,
+                "panelPath": None,
+                "csrf": get_token(self.request),
+                "username": "",
+                "staff": False,
+                "superuser": False,
+                "version": settings.APP_VERSION,
+                "messages": [],
+                "breadcrumbs": [],
+                "tabs": [],
+                "route_tls": settings.ROUTE_TLS,
+                "login": reverse("login"),
+                "logout": reverse("logout"),
+                "next": context.get("next", ""),
+                "loginError": bool(form and form.errors),
+            },
+        })
+        return context
+
+
+def react_login_view(request):
+    """Render the React login shell when the compiled entry is available."""
+    if _react_assets() is None:
+        return None
+    return ReactLoginView.as_view()(request)
 
 SERVICE_TABS = [
     ("overview", "Overview", ""),
@@ -145,6 +204,8 @@ def _service_tabs(application, active, staff):
 
 def _breadcrumbs(route, kwargs, screen):
     """Build a consistent trail for every React page, including panel routes."""
+    if route == "password_change":
+        return [_crumb("Account")]
     if route == "core:dashboard":
         return [_crumb("Dashboard")]
     if route == "core:cluster":
@@ -314,11 +375,9 @@ class ReactDashboardMiddleware:
             return None
         if page[0] == "projects" and request.GET.get("tag"):
             return None
-        manifest_path = finders.find("waggle-ui/manifest.json")
-        if manifest_path is None:
+        assets = _react_assets()
+        if assets is None:
             return None
-        with open(manifest_path, encoding="utf-8") as source:
-            entry = json.load(source)["src/main.tsx"]
         screen, model = page
         pk = kwargs.get("pk") or kwargs.get("env_id") or kwargs.get("project_id")
         if model is not None:
@@ -329,8 +388,8 @@ class ReactDashboardMiddleware:
         response = render(request, "react/dashboard.html", {
             # Vite's chunks import the original entry filename. Serving the
             # Django-hashed alias would evaluate the entry module twice.
-            "entry": settings.STATIC_URL + "waggle-ui/" + entry["file"],
-            "styles": [settings.STATIC_URL + "waggle-ui/" + path for path in entry.get("css", [])],
+            "entry": assets["entry"],
+            "styles": assets["styles"],
             "bootstrap": {
                 "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
                 "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),

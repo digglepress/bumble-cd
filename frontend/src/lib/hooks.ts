@@ -66,3 +66,22 @@ export function useDraft(key: string, initial = '') {
 
   return [value, setValue, clear] as const;
 }
+
+/** Subscribe to a CSS media query using window.matchMedia. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia(query).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const media = window.matchMedia(query);
+    setMatches(media.matches);
+    const update = (event: MediaQueryListEvent) => setMatches(event.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, [query]);
+
+  return matches;
+}

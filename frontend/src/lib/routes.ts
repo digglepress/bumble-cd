@@ -67,6 +67,8 @@ export function roleLabel(bootstrap: Pick<Bootstrap, 'staff' | 'superuser'>) {
 }
 
 const screenTitles: Record<Bootstrap['screen'], string> = {
+  login: 'Sign in',
+  account: 'Account',
   dashboard: 'Dashboard',
   projects: 'Projects',
   project: 'Project',

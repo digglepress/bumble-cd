@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ExternalLink, FileText, FolderOpen, RefreshCw, Rocket, Sliders, Square, TerminalSquare } from 'lucide-react';
+import { ExternalLink, FileText, FolderOpen, RefreshCw, Sliders, Square, TerminalSquare } from 'lucide-react';
 import { z } from 'zod';
 
 import { errorDescription, request, useResource } from '@/lib/api/client';
@@ -91,7 +91,6 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
             <WaggleButton
               disabled={!!pending}
               loading={pending === 'deploy'}
-              leftSection={<Rocket size={15} strokeWidth={1.75} />}
               onClick={() => void run('deploy')}
             >
               {data.live ? 'Redeploy' : 'Deploy'}
@@ -202,7 +201,6 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
                       disabled={!!pending}
                       loading={pending === 'deploy'}
                       onClick={() => void run('deploy')}
-                      leftSection={<Rocket size={15} strokeWidth={1.75} />}
                     >
                       {data.live ? 'Deploy fresh revision' : 'Deploy this service'}
                     </WaggleButton>

@@ -27,7 +27,7 @@ export function Cluster() {
   const healthy = data?.services.filter((service) => service.running === service.desired).length ?? 0;
 
   return (
-    <>
+    <div className="wg-infrastructure-page">
       <PageHeader
         eyebrow="Infrastructure"
         title="Cluster"
@@ -164,7 +164,7 @@ export function Cluster() {
           </Section>
         </>
       )}
-    </>
+    </div>
   );
 }
 
@@ -187,7 +187,7 @@ export function Servers({ bootstrap }: { bootstrap: Bootstrap }) {
   });
 
   return (
-    <>
+    <div className="wg-infrastructure-page">
       <PageHeader
         eyebrow="Infrastructure"
         title="Servers"
@@ -279,6 +279,6 @@ export function Servers({ bootstrap }: { bootstrap: Bootstrap }) {
           )}
         </>
       )}
-    </>
+    </div>
   );
 }
