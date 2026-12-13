@@ -170,18 +170,18 @@ function VariablesForm({ data, path, csrf }: {
         {message && <WaggleAlert color="green">{message}</WaggleAlert>}
         <WaggleGroup justify="space-between" align="center" wrap="wrap">
           <WaggleText size="sm" c="dimmed">Values stay masked, or switch to the editor for a .env-style view.</WaggleText>
-          <WaggleNativeSelect
-            aria-label="Environment variable view"
-            value={mode}
-            data={[{ value: 'list', label: 'List view' }, { value: 'editor', label: '.env editor' }]}
-            onChange={(event) => setMode(event.currentTarget.value as 'list' | 'editor')}
-          />
+          <WaggleGroup gap="sm" wrap="nowrap">
+            <WaggleNativeSelect
+              aria-label="Environment variable view"
+              value={mode}
+              data={[{ value: 'list', label: 'List view' }, { value: 'editor', label: '.env editor' }]}
+              onChange={(event) => setMode(event.currentTarget.value as 'list' | 'editor')}
+            />
+            {mode === 'list' && <WaggleButton leftSection={<Plus size={15} />} onClick={openAdd}>Add variable</WaggleButton>}
+          </WaggleGroup>
         </WaggleGroup>
         {mode === 'list' ? (
           <WaggleStack gap="sm">
-            <WaggleGroup justify="flex-end">
-              <WaggleButton leftSection={<Plus size={15} />} onClick={openAdd}>Add variable</WaggleButton>
-            </WaggleGroup>
             {items.length === 0 ? <WaggleText c="dimmed" size="sm">No environment variables configured.</WaggleText> : (
               <div className="wg-table-wrap">
                 <WaggleTable className="wg-table" striped highlightOnHover>

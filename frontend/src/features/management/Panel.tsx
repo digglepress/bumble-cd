@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Check, Copy, Pencil, Plus, SearchX, Trash2 } from 'lucide-react';
 import { z } from 'zod';
 
@@ -7,8 +8,8 @@ import { useUnsavedChanges } from '@/lib/hooks';
 import {
   ConfirmDialog, EmptyState, ErrorState, FilterChips, FormActions, FormSection, LoadingState,
   MissingState, PageHeader, PaginationControls, ResourceRow, SearchField, Section, StatusBadge,
-  StickyActionBar, UnavailableState, WaggleAlert, WaggleButton, WaggleCard, WaggleCheckbox,
-  WaggleGroup, WaggleModal, WaggleNativeSelect, WagglePasswordInput, WaggleStack, WaggleText, WaggleTextarea,
+  StickyActionBar, UnavailableState, WaggleAlert, WaggleBox, WaggleButton, WaggleCard, WaggleCheckbox,
+  WaggleGroup, WaggleModal, WaggleNativeSelect, WagglePasswordInput, WaggleSimpleGrid, WaggleStack, WaggleText, WaggleTextarea,
   WaggleTextInput,
 } from '@/ui';
 
@@ -82,6 +83,21 @@ const MONO_FIELD_NAMES = new Set([
   'hostname', 'path_prefix', 'healthcheck', 'command', 'labels', 'domain',
 ]);
 
+// Mantine controls with no text-input label still need to reserve the same
+// label/description space as their neighbouring fields in the three-column
+// service form. Keeping these values with the branded layout primitives makes
+// the alignment intentional without introducing page-specific CSS selectors.
+const CHECKBOX_FIELD_OFFSET = 39;
+const MULTIPLE_FIELD_OFFSET = 14;
+
+function ServiceFieldGrid({ children }: { children: ReactNode }) {
+  return (
+    <WaggleSimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md" verticalSpacing="md">
+      {children}
+    </WaggleSimpleGrid>
+  );
+}
+
 type NewVariable = {
   name: string;
   value: string;
@@ -147,30 +163,36 @@ function Control({ item, value, change }: {
 
   switch (item.kind) {
     case 'checkbox':
-      return <WaggleCheckbox {...props} checked={value === true} onChange={(event) => change(event.currentTarget.checked)} />;
+      return (
+        <WaggleBox pt={CHECKBOX_FIELD_OFFSET} style={{ minWidth: 0 }}>
+          <WaggleCheckbox {...props} checked={value === true} onChange={(event) => change(event.currentTarget.checked)} />
+        </WaggleBox>
+      );
     case 'select':
       return <WaggleNativeSelect {...text} data={item.choices} />;
     case 'multiple':
       return (
-        <WaggleStack gap={6}>
-          <WaggleText size="sm" fw={600}>{item.label}</WaggleText>
-          {item.choices.map((option) => (
-            <WaggleCheckbox
-              key={option.value}
-              label={option.label}
-              checked={Array.isArray(value) && value.includes(option.value)}
-              disabled={item.disabled}
-              onChange={(event) => {
-                const current = Array.isArray(value) ? value : [];
-                change(event.currentTarget.checked
-                  ? [...current, option.value]
-                  : current.filter((part) => part !== option.value));
-              }}
-            />
-          ))}
-          {item.help && <WaggleText size="xs" c="dimmed">{item.help}</WaggleText>}
-          {item.errors[0] && <WaggleText size="xs" c="red">{item.errors[0]}</WaggleText>}
-        </WaggleStack>
+        <WaggleBox pt={MULTIPLE_FIELD_OFFSET} style={{ minWidth: 0 }}>
+          <WaggleStack gap={6}>
+            <WaggleText size="sm" fw={600}>{item.label}</WaggleText>
+            {item.choices.map((option) => (
+              <WaggleCheckbox
+                key={option.value}
+                label={option.label}
+                checked={Array.isArray(value) && value.includes(option.value)}
+                disabled={item.disabled}
+                onChange={(event) => {
+                  const current = Array.isArray(value) ? value : [];
+                  change(event.currentTarget.checked
+                    ? [...current, option.value]
+                    : current.filter((part) => part !== option.value));
+                }}
+              />
+            ))}
+            {item.help && <WaggleText size="xs" c="dimmed">{item.help}</WaggleText>}
+            {item.errors[0] && <WaggleText size="xs" c="red">{item.errors[0]}</WaggleText>}
+          </WaggleStack>
+        </WaggleBox>
       );
     case 'textarea':
       return <WaggleTextarea {...text} autosize minRows={3} autoComplete="off" spellCheck={false} styles={monoStyles} />;
@@ -515,9 +537,7 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
       >
         <WaggleStack gap="md">
           {section.errors.map((message) => <WaggleAlert key={message} color="red">{message}</WaggleAlert>)}
-          <div className={longForm ? 'wg-grid wg-grid-3' : undefined}>
-            {ungroupedFields.map(renderField)}
-          </div>
+          {longForm ? <ServiceFieldGrid>{ungroupedFields.map(renderField)}</ServiceFieldGrid> : ungroupedFields.map(renderField)}
           {ungroupedFields.some((item) => item.name === 'connection') && pickerActive && (
             <RepoPicker account={account} currentRepo={repo} currentBranch={branch} update={update} />
           )}
@@ -531,9 +551,9 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
                     changeMeta={(value) => update('variables_items', value)}
                   />
                 )}
-                <div className="wg-grid wg-grid-3">
+                <ServiceFieldGrid>
                   {section.fields.filter((item) => names.includes(item.name) && item.name !== 'variables').map(renderField)}
-                </div>
+                </ServiceFieldGrid>
               </WaggleStack>
             </FormSection>
           ))}
@@ -562,14 +582,14 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
                 {mounts.map(({ key, items }, index) => (
                   <WaggleCard key={key}>
                     <WaggleStack gap="sm">
-                      <div className="wg-grid wg-grid-3">
+                      <ServiceFieldGrid>
                         {visibleMountFields(items).map((item) => {
                           const errors = initialMounts?.[index]?.find((submitted) =>
                             submitted.name.replace(/^mounts-\d+-/, '') === item.name.replace(/^mounts-\d+-/, '')
                           )?.errors;
                           return renderField({ ...item, errors: errors ?? item.errors });
                         })}
-                      </div>
+                      </ServiceFieldGrid>
                       <div>
                         <WaggleButton
                           variant="default"
