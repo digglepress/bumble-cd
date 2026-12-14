@@ -1,16 +1,20 @@
-import { Fragment, useEffect, useState } from 'react';
-import { Check, Copy, SearchX } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Check, Copy, Pencil, Plus, SearchX, Trash2 } from 'lucide-react';
 import { z } from 'zod';
 
 import type { Bootstrap } from '@/lib/api/contracts';
 import { useUnsavedChanges } from '@/lib/hooks';
 import {
-  ConfirmDialog, EmptyState, ErrorState, FilterChips, FormActions, FormSection, LoadingState,
+  ConfirmDialog, EmptyState, ErrorState, FilterChips, FormActions, FormFieldGrid, FormSection, LoadingState,
   MissingState, PageHeader, PaginationControls, ResourceRow, SearchField, Section, StatusBadge,
-  StickyActionBar, UnavailableState, WaggleAlert, WaggleButton, WaggleCard, WaggleCheckbox,
-  WaggleGroup, WaggleNativeSelect, WagglePasswordInput, WaggleStack, WaggleText, WaggleTextarea,
+  StickyActionBar, UnavailableState, WaggleAccordion, WaggleAlert, WaggleBox, WaggleButton, WaggleCard, WaggleCheckbox,
+  WaggleGroup, WaggleModal, WaggleNativeSelect, WagglePasswordInput, WaggleStack, WaggleText, WaggleTextarea,
   WaggleTextInput,
 } from '@/ui';
+
+import { GitSourceSelect, useGitSource } from './GitSourceSelect';
 
 const inputValue = z.union([z.string(), z.array(z.string()), z.boolean()]);
 const choice = z.object({ value: z.string(), label: z.string() });
@@ -30,6 +34,17 @@ const action = z.object({
   fields: z.record(z.string(), z.string()),
   endpoint: z.string().optional(),
 });
+const teamPermission = z.object({ codename: z.string(), label: z.string(), description: z.string(), group: z.string() });
+const teamRole = z.object({
+  id: z.number(), name: z.string(), slug: z.string(), description: z.string(),
+  permissions: z.array(z.string()), system: z.boolean(), members: z.number().optional(),
+});
+const teamMember = z.object({
+  id: z.number(), username: z.string(), email: z.string(), active: z.boolean(), staff: z.boolean(),
+  owner: z.boolean(), role_id: z.number().nullable(), role_name: z.string(),
+  overrides: z.record(z.string(), z.boolean()), effective: z.array(z.string()),
+});
+const teamSchema = z.object({ permissions: z.array(teamPermission), roles: z.array(teamRole), members: z.array(teamMember) });
 const panelSchema = z.object({
   title: z.string(),
   sections: z.array(z.object({
@@ -46,7 +61,7 @@ const panelSchema = z.object({
     actions: z.array(action).optional(),
   })),
   links: z.array(z.object({ label: z.string(), href: z.string() })),
-  note: z.string().optional(),
+  note: z.string().nullish(),
   secret: z.string().optional(),
   action: action.nullish(),
   secondary_action: action.nullish(),
@@ -56,19 +71,53 @@ const panelSchema = z.object({
   git_accounts: z.array(z.number()).optional(),
   mount_fields: z.array(field).optional(),
   mounts: z.array(z.array(field)).optional(),
+  team: teamSchema.optional(),
 });
 type Panel = z.infer<typeof panelSchema>;
 type Field = z.infer<typeof field>;
 type Values = Record<string, string | string[]>;
 
 const redirect = z.object({ url: z.string().startsWith('/').refine((value) => !value.startsWith('//')) });
-const picker = z.object({ items: z.array(z.unknown()), next: z.string() });
-const repository = z.object({ url: z.string(), name: z.string(), default_branch: z.string().optional() });
 
 const MONO_FIELD_NAMES = new Set([
-  'variables', 'inline_env', 'secret_names', 'private_key', 'public_key', 'image',
+  'variables', 'inline_env', 'private_key', 'public_key', 'image',
   'hostname', 'path_prefix', 'healthcheck', 'command', 'labels', 'domain',
 ]);
+
+// Mantine controls with no text-input label still need to reserve the same
+// label/description space as their neighbouring fields in the three-column
+// service form. Keeping these values with the branded layout primitives makes
+// the alignment intentional without introducing page-specific CSS selectors.
+const CHECKBOX_FIELD_OFFSET = 39;
+
+type NewVariable = {
+  name: string;
+  value: string;
+  value_type: 'single' | 'multiline';
+  interpolation: 'literal' | 'interpolate';
+  buildtime: boolean;
+  runtime: boolean;
+};
+
+const emptyNewVariable: NewVariable = {
+  name: '', value: '', value_type: 'single', interpolation: 'interpolate', buildtime: true, runtime: true,
+};
+
+function parseNewVariables(text: string): NewVariable[] {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
+    .map((line) => {
+      const separator = line.indexOf('=');
+      if (separator < 1) return undefined;
+      const name = line.slice(0, separator).trim();
+      let value = line.slice(separator + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      return { ...emptyNewVariable, name, value };
+    }).filter((item): item is NewVariable => item !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(item.name));
+}
+
+function formatNewVariables(items: NewVariable[]) {
+  return items.map((item) => `${item.name}=${/^[^\s#'"\\]*$/.test(item.value) ? item.value : JSON.stringify(item.value)}`).join('\n');
+}
 
 function panelEyebrow(base: string) {
   if (base.includes('audit')) return 'Operate / Audit';
@@ -106,30 +155,22 @@ function Control({ item, value, change }: {
 
   switch (item.kind) {
     case 'checkbox':
-      return <WaggleCheckbox {...props} checked={value === true} onChange={(event) => change(event.currentTarget.checked)} />;
+      return (
+        <WaggleBox pt={item.name === 'container_init' ? 0 : { base: 0, sm: CHECKBOX_FIELD_OFFSET }} className="wg-field-min-width">
+          <WaggleCheckbox {...props} checked={value === true} onChange={(event) => change(event.currentTarget.checked)} />
+        </WaggleBox>
+      );
     case 'select':
       return <WaggleNativeSelect {...text} data={item.choices} />;
     case 'multiple':
       return (
-        <WaggleStack gap={6}>
-          <WaggleText size="sm" fw={600}>{item.label}</WaggleText>
-          {item.choices.map((option) => (
-            <WaggleCheckbox
-              key={option.value}
-              label={option.label}
-              checked={Array.isArray(value) && value.includes(option.value)}
-              disabled={item.disabled}
-              onChange={(event) => {
-                const current = Array.isArray(value) ? value : [];
-                change(event.currentTarget.checked
-                  ? [...current, option.value]
-                  : current.filter((part) => part !== option.value));
-              }}
-            />
-          ))}
-          {item.help && <WaggleText size="xs" c="dimmed">{item.help}</WaggleText>}
-          {item.errors[0] && <WaggleText size="xs" c="red">{item.errors[0]}</WaggleText>}
-        </WaggleStack>
+        <WaggleCheckbox.Group {...props} value={Array.isArray(value) ? value : []} onChange={change}>
+          <WaggleGroup mt="xs" gap="md">
+            {item.choices.map((option) => (
+              <WaggleCheckbox key={option.value} value={option.value} label={option.label} />
+            ))}
+          </WaggleGroup>
+        </WaggleCheckbox.Group>
       );
     case 'textarea':
       return <WaggleTextarea {...text} autosize minRows={3} autoComplete="off" spellCheck={false} styles={monoStyles} />;
@@ -140,113 +181,181 @@ function Control({ item, value, change }: {
   }
 }
 
-function RepoPicker({ account, currentRepo, update }: {
-  account: string; currentRepo: string; update: (name: string, value: string) => void;
+function EnvironmentEditor({ value, change, changeMeta }: {
+  value: string; change: (value: string) => void; changeMeta: (value: string) => void;
 }) {
-  const [repos, setRepos] = useState<z.infer<typeof repository>[]>([]);
-  const [branches, setBranches] = useState<string[]>([]);
-  const [repoCursor, setRepoCursor] = useState('');
-  const [repoRequest, setRepoRequest] = useState({ cursor: '' });
-  const [repoBusy, setRepoBusy] = useState(true);
-  const [repoProblem, setRepoProblem] = useState(false);
-  const [branchCursor, setBranchCursor] = useState('');
-  const [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [items, setItems] = useState<NewVariable[]>(() => parseNewVariables(value));
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState<NewVariable>(emptyNewVariable);
+  const [formError, setFormError] = useState('');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const query = new URLSearchParams({ cursor: repoRequest.cursor });
-    fetch('/apps/connections/' + account + '/git/repositories/?' + query, {
-      credentials: 'same-origin', signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Repository request failed.');
-        const page = picker.parse(await response.json());
-        const items = z.array(repository).parse(page.items);
-        if (controller.signal.aborted) return;
-        setRepos((current) => repoRequest.cursor ? [...current, ...items] : items);
-        setRepoCursor(page.next);
-      })
-      .catch(() => { if (!controller.signal.aborted) setRepoProblem(true); })
-      .finally(() => { if (!controller.signal.aborted) setRepoBusy(false); });
-    return () => controller.abort();
-  }, [account, repoRequest]);
-
-  function requestRepositories(cursor: string) {
-    setRepoBusy(true);
-    setRepoProblem(false);
-    setRepoRequest({ cursor });
+  function updateItems(next: NewVariable[]) {
+    setItems(next);
+    change(formatNewVariables(next));
+    changeMeta(JSON.stringify(next));
   }
 
-  async function loadBranches(cursor: string) {
-    if (busy) return;
-    setProblem('');
-    setBusy(true);
-    try {
-      const query = new URLSearchParams({ cursor, repository: currentRepo });
-      const response = await fetch('/apps/connections/' + account + '/git/branches/?' + query, { credentials: 'same-origin' });
-      if (!response.ok) throw new Error('Could not load branches.');
-      const page = picker.parse(await response.json());
-      const items = z.array(z.string()).parse(page.items);
-      setBranches((current) => (cursor ? [...current, ...items] : items));
-      setBranchCursor(page.next);
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'Unable to load Git provider data.');
-    } finally {
-      setBusy(false);
+  function openAdd() {
+    setEditing(null); setDraft({ ...emptyNewVariable }); setFormError(''); setModalOpen(true);
+  }
+
+  function openEdit(index: number) {
+    const item = items[index];
+    if (!item) return;
+    setEditing(index); setDraft({ ...item }); setFormError(''); setModalOpen(true);
+  }
+
+  function saveDraft() {
+    const valueLines = draft.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const looksLikePasted = valueLines.length > 1 || (!draft.name.trim() && /^[A-Za-z_][A-Za-z0-9_]*=/.test(valueLines[0] ?? ''));
+    const pastedText = draft.name.includes('=') ? draft.name
+      : draft.value_type !== 'multiline' && looksLikePasted ? draft.value : '';
+    const pasted = pastedText ? parseNewVariables(pastedText) : [{ ...draft, name: draft.name.trim() }];
+    if (!pasted.length || pasted.some((item) => !item.name)) {
+      setFormError('Enter a valid variable name and value.'); return;
     }
+    const next = [...items];
+    if (editing !== null) next.splice(editing, 1, pasted[0]!);
+    else next.push(...pasted);
+    if (new Set(next.map((item) => item.name)).size !== next.length) {
+      setFormError('Each variable name must be unique.'); return;
+    }
+    updateItems(next); setModalOpen(false);
+  }
+
+  function pasteMultiple(event: React.ClipboardEvent<HTMLInputElement>) {
+    const parsed = parseNewVariables(event.clipboardData.getData('text'));
+    if (parsed.length < 2 || editing !== null) return;
+    if (new Set([...items, ...parsed].map((item) => item.name)).size !== items.length + parsed.length) {
+      setFormError('Each variable name must be unique.');
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    updateItems([...items, ...parsed]); setModalOpen(false);
   }
 
   return (
-    <WaggleCard>
-      <WaggleStack gap="sm">
-        {repoBusy && <WaggleText size="sm" role="status">Loading repositories…</WaggleText>}
-        {repoProblem && <WaggleAlert color="red">Could not load repositories for this connection.</WaggleAlert>}
-        {!repoBusy && !repoProblem && repos.length === 0 && (
-          <WaggleText size="sm" role="status">No repositories are available to this connection.</WaggleText>
-        )}
-        {problem && <WaggleAlert color="red">{problem}</WaggleAlert>}
-        {repos.length > 0 && (
-          <WaggleNativeSelect
-            label="Choose repository"
-            value={currentRepo}
-            data={[
-              { value: '', label: 'Select repository' },
-              ...repos.map((repo) => ({ value: repo.url, label: repo.name })),
-            ]}
-            onChange={(event) => {
-              const url = event.currentTarget.value;
-              update('repository', url);
-              update('git_branch', repos.find((item) => item.url === url)?.default_branch ?? '');
-              update('revision', '');
-              setBranchCursor('');
-              setBranches([]);
-            }}
-          />
-        )}
-        <WaggleGroup>
-          {(repoProblem || repoCursor) && (
-            <WaggleButton variant="default" size="xs" disabled={repoBusy}
-              onClick={() => requestRepositories(repoProblem ? repoRequest.cursor : repoCursor)}>
-              {repoProblem ? 'Retry repositories' : 'Load more repositories'}
-            </WaggleButton>
-          )}
-          {currentRepo && (
-            <WaggleButton variant="default" size="xs" disabled={busy} onClick={() => void loadBranches(branchCursor)}>
-              {branchCursor ? 'Load more branches' : 'Find branches'}
-            </WaggleButton>
-          )}
-        </WaggleGroup>
-        {branches.length > 0 && (
-          <WaggleNativeSelect
-            label="Choose branch"
-            defaultValue=""
-            data={['', ...branches]}
-            onChange={(event) => { update('git_branch', event.currentTarget.value); update('revision', ''); }}
-          />
-        )}
-      </WaggleStack>
-    </WaggleCard>
+    <WaggleStack gap="sm">
+      <WaggleGroup justify="space-between" align="center">
+        <WaggleText size="sm">Add runtime and build variables as individual entries.</WaggleText>
+        <WaggleButton variant="default" size="xs" leftSection={<Plus size={14} />} onClick={openAdd}>Add variable</WaggleButton>
+      </WaggleGroup>
+      {items.length === 0 ? <WaggleText size="sm">No environment variables configured.</WaggleText> : (
+        <div className="wg-table-wrap">
+          <table className="wg-table">
+            <thead><tr><th>Key</th><th>Value</th><th>Scope</th><th aria-label="Actions" /></tr></thead>
+            <tbody>{items.map((item, index) => (
+              <tr key={item.name}>
+                <td><code>{item.name}</code></td>
+                <td><code>{item.value}</code></td>
+                <td><WaggleText size="xs">{item.buildtime ? 'build' : ''}{item.buildtime && item.runtime ? ' · ' : ''}{item.runtime ? 'runtime' : ''}</WaggleText></td>
+                <td><WaggleGroup gap="xs" justify="flex-end" wrap="nowrap">
+                  <WaggleButton variant="default" size="xs" aria-label="Edit variable" onClick={() => openEdit(index)}><Pencil size={14} /></WaggleButton>
+                  <WaggleButton variant="default" size="xs" color="red" aria-label="Delete variable" onClick={() => updateItems(items.filter((_, row) => row !== index))}><Trash2 size={14} /></WaggleButton>
+                </WaggleGroup></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      <WaggleModal size="lg" opened={modalOpen} onClose={() => setModalOpen(false)} title={editing === null ? 'New environment variable' : 'Edit environment variable'}>
+        <WaggleStack gap="md">
+          {formError && <WaggleAlert color="red">{formError}</WaggleAlert>}
+          <WaggleTextInput label="Name" description="Unique variable name, such as APP_MODE." required value={draft.name} placeholder="APP_MODE" onPaste={pasteMultiple} onChange={(event) => { const name = event.currentTarget.value; setDraft((current) => ({ ...current, name })); }} />
+          <WaggleTextInput label="Value" description="The value is encrypted before it is stored." required value={draft.value} placeholder="production" onPaste={pasteMultiple} onChange={(event) => { const value = event.currentTarget.value; setDraft((current) => ({ ...current, value })); }} />
+          <div className="wg-grid wg-grid-2">
+            <WaggleNativeSelect label="Value type" description="Use multiline for values that contain line breaks." value={draft.value_type} data={[{ value: 'single', label: 'Single line' }, { value: 'multiline', label: 'Multiline' }]} onChange={(event) => { const value_type = event.currentTarget.value as NewVariable['value_type']; setDraft((current) => ({ ...current, value_type })); }} />
+            <WaggleNativeSelect label="Interpolation" description="Choose whether $VARIABLE references are expanded." value={draft.interpolation} data={[{ value: 'interpolate', label: 'Interpolate $VARIABLES' }, { value: 'literal', label: 'Literal value' }]} onChange={(event) => { const interpolation = event.currentTarget.value as NewVariable['interpolation']; setDraft((current) => ({ ...current, interpolation })); }} />
+          </div>
+          <div className="wg-grid wg-grid-2">
+            <WaggleCheckbox label="Available during build" description="Expose this variable while the image is built." checked={draft.buildtime} onChange={(event) => { const buildtime = event.currentTarget.checked; setDraft((current) => ({ ...current, buildtime })); }} />
+            <WaggleCheckbox label="Available in the container" description="Expose this variable at runtime." checked={draft.runtime} onChange={(event) => { const runtime = event.currentTarget.checked; setDraft((current) => ({ ...current, runtime })); }} />
+          </div>
+          <WaggleGroup justify="flex-end">
+            <WaggleButton variant="default" onClick={() => setModalOpen(false)}>Cancel</WaggleButton>
+            <WaggleButton onClick={saveDraft}>{editing === null ? 'Add variable' : 'Save variable'}</WaggleButton>
+          </WaggleGroup>
+        </WaggleStack>
+      </WaggleModal>
+    </WaggleStack>
+  );
+}
+
+// Mantine uses each value in the IDs linking an accordion button to its panel.
+function sectionId(title: string) {
+  return title.toLowerCase().replaceAll(' ', '-');
+}
+
+function fullWidthField(item: Field) {
+  return ['variables', 'submodule_connections', 'container_init'].includes(item.name);
+}
+
+function ServiceSections({ section, initialMounts, renderField, children }: {
+  section: Panel['sections'][number];
+  initialMounts?: Field[][];
+  renderField: (field: Field) => ReactNode;
+  children?: ReactNode;
+}) {
+  const groups = section.groups ?? [];
+  const [expanded, setExpanded] = useState<string[]>(() => groups[0] ? [sectionId(groups[0].title)] : []);
+  const fields = new Map(section.fields.map((item) => [item.name, item]));
+
+  useEffect(() => {
+    const invalid = new Set(section.fields.filter((item) => item.errors.length).map((item) => item.name));
+    const ids = section.groups?.filter((group) => group.names.some((name) => invalid.has(name)))
+      .map((group) => sectionId(group.title)) ?? [];
+    if (initialMounts?.some((row) => row.some((item) => item.errors.length))) ids.push('volumes');
+    if (ids.length) setExpanded((current) => [...new Set([...current, ...ids])]);
+  }, [section, initialMounts]);
+
+  function panel(title: string, content: ReactNode) {
+    const id = sectionId(title);
+    return (
+      <WaggleAccordion.Item
+        key={id}
+        value={id}
+        bg="var(--wg-surface)"
+        bd="1px solid var(--wg-border)"
+        onInvalidCapture={(event) => {
+          // Let the browser focus a required field even when its panel was closed.
+          if (expanded.includes(id)) return;
+          event.preventDefault();
+          setExpanded((current) => current.includes(id) ? current : [...current, id]);
+          const input = event.target as HTMLInputElement;
+          if (input === input.form?.querySelector(':invalid')) {
+            requestAnimationFrame(() => input.reportValidity());
+          }
+        }}
+      >
+        <WaggleAccordion.Control><span className="wg-card-title">{title}</span></WaggleAccordion.Control>
+        <WaggleAccordion.Panel>{content}</WaggleAccordion.Panel>
+      </WaggleAccordion.Item>
+    );
+  }
+
+  return (
+    <WaggleAccordion
+      multiple order={2} variant="separated" radius="xl" keepMountedMode="display-none"
+      value={expanded} onChange={setExpanded} transitionDuration={0}
+    >
+      {groups.map(({ title, names }) => {
+        const items = names.map((name) => fields.get(name)).filter((item): item is Field => !!item);
+        const grid = items.filter((item) => !fullWidthField(item));
+        return panel(title, (
+          <WaggleStack gap="md">
+            {grid.length > 0 && (
+              <FormFieldGrid cols={names.includes('repository') ? { base: 1, md: 3 } : undefined}>
+                {grid.map(renderField)}
+              </FormFieldGrid>
+            )}
+            {items.filter(fullWidthField).map(renderField)}
+          </WaggleStack>
+        ));
+      })}
+      {children && panel('Volumes', children)}
+    </WaggleAccordion>
   );
 }
 
@@ -267,22 +376,68 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
 
   const account = String(values.connection ?? section.fields.find((item) => item.name === 'connection')?.value ?? '');
   const repo = String(values.repository ?? section.fields.find((item) => item.name === 'repository')?.value ?? '');
+  const gitForm = section.fields.some((item) => item.name === 'repository');
+  const providerFields = gitForm && (!account || accounts.includes(Number(account)));
+  const git = useGitSource(providerFields ? account : '', repo);
   const longForm = section.fields.length >= 6 || !!mountFields;
-  const groups = section.groups ?? [];
-  const groupedNames = new Set(groups.flatMap((group) => group.names));
+  const formDisabled = section.fields.length > 0 && section.fields.every((item) => item.disabled);
+  const grouped = !!section.groups?.length;
 
   function update(name: string, value: z.infer<typeof inputValue>) {
     setDirty(true);
     setValues((current) => ({ ...current, [name]: value }));
   }
 
+  function fieldValue(item: Field): z.infer<typeof inputValue> {
+    const current = values[item.name] ?? item.value;
+    if (providerFields && item.name === 'git_branch') return current || git.defaultBranch;
+    if (providerFields && item.name === 'revision' && !current) return 'HEAD';
+    return current;
+  }
+
   function renderField(item: Field) {
+    if (item.name === 'variables') {
+      return (
+        <WaggleStack key={item.name} gap="sm">
+          {item.errors[0] && <WaggleText size="sm" c="red" role="alert">{item.errors[0]}</WaggleText>}
+          <EnvironmentEditor
+            value={String(fieldValue(item))}
+            change={(value) => update('variables', value)}
+            changeMeta={(value) => update('variables_items', value)}
+          />
+        </WaggleStack>
+      );
+    }
+    if (item.name === 'git_branch' && !providerFields) return null;
+    if (providerFields && (item.name === 'repository' || item.name === 'git_branch')) {
+      const isRepo = item.name === 'repository';
+      return (
+        <GitSourceSelect
+          key={item.name}
+          field={item}
+          source={isRepo ? git.repositories : git.branches}
+          value={String(fieldValue(item))}
+          onChange={(value) => {
+            update(item.name, value);
+            if (isRepo) update('git_branch', '');
+            update('revision', 'HEAD');
+          }}
+        />
+      );
+    }
     return (
       <Control
         key={item.name}
         item={item}
-        value={values[item.name] ?? item.value}
-        change={(value) => update(item.name, value)}
+        value={fieldValue(item)}
+        change={(value) => {
+          update(item.name, value);
+          if (gitForm && item.name === 'connection') {
+            update('repository', '');
+            update('git_branch', '');
+            update('revision', !value || accounts.includes(Number(value)) ? 'HEAD' : '');
+          }
+        }}
       />
     );
   }
@@ -295,118 +450,109 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
     return items.filter((item) => visibleFields.includes(item.name.split('-').at(-1) ?? ''));
   }
 
-  return (
-    <FormSection title={groups.length ? 'Service configuration' : section.submit}>
-      <form
-        className={longForm ? 'wg-form wg-form-wide' : 'wg-form'}
-        onChange={() => setDirty(true)}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (busy) return;
-          const data: Values = { ...section.fixed };
-          for (const item of section.fields) {
-            if (item.disabled) continue;
-            const value = values[item.name] ?? item.value;
-            if (value === false) continue;
-            data[item.name] = value === true ? 'on' : value;
-          }
-          if (mountFields) {
-            data['mounts-TOTAL_FORMS'] = String(mounts.length);
-            data['mounts-INITIAL_FORMS'] = '0';
-            mounts.forEach(({ items }, index) => visibleMountFields(items).forEach((item) => {
-              const value = values[item.name] ?? item.value;
-              if (!item.disabled && value !== false) {
-                data[item.name.replace(/^mounts-\d+-/, 'mounts-' + index + '-')] = value === true ? 'on' : value;
-              }
-            }));
-          }
-          setDirty(false);
-          submit(data);
-        }}
-      >
-        <WaggleStack gap="md">
-          {section.errors.map((message) => <WaggleAlert key={message} color="red">{message}</WaggleAlert>)}
-          {section.fields.filter((item) => !groupedNames.has(item.name)).map((item) => (
-            <Fragment key={item.name}>
-              {renderField(item)}
-              {item.name === 'connection' && accounts.includes(Number(account)) && (
-                <RepoPicker key={account} account={account} currentRepo={repo} update={update} />
-              )}
-            </Fragment>
-          ))}
-          {groups.map(({ title, names }) => (
-            <FormSection key={title} title={title}>
-              <WaggleStack gap="sm">
-                {section.fields.filter((item) => names.includes(item.name)).map(renderField)}
-              </WaggleStack>
-            </FormSection>
-          ))}
-          {mountFields && (
-            <FormSection title="Volumes" description="Mount a named volume, a host path, or temporary memory.">
-              <WaggleStack gap="sm">
-                <WaggleGroup justify="space-between" align="center">
-                  <WaggleButton
-                    variant="default"
-                    size="xs"
-                    disabled={mounts.length >= 16}
-                    onClick={() => {
-                      setDirty(true);
-                      setMounts((current) => [...current, {
-                        key: nextMount,
-                        items: mountFields
-                          .filter((item) => !item.name.endsWith('-DELETE'))
-                          .map((item) => ({ ...item, name: item.name.replace('__prefix__', String(nextMount)) })),
-                      }]);
-                      setNextMount((current) => current + 1);
-                    }}
-                  >
-                    Add mount
-                  </WaggleButton>
-                </WaggleGroup>
-                {mounts.map(({ key, items }, index) => (
-                  <WaggleCard key={key}>
-                    <WaggleStack gap="sm">
-                      {visibleMountFields(items).map((item) => {
-                        const errors = initialMounts?.[index]?.find((submitted) =>
-                          submitted.name.replace(/^mounts-\d+-/, '') === item.name.replace(/^mounts-\d+-/, '')
-                        )?.errors;
-                        return renderField({ ...item, errors: errors ?? item.errors });
-                      })}
-                      <div>
-                        <WaggleButton
-                          variant="default"
-                          size="xs"
-                          onClick={() => {
-                            setDirty(true);
-                            setMounts((current) => current.filter((part) => part.key !== key));
-                          }}
-                        >
-                          Remove mount
-                        </WaggleButton>
-                      </div>
-                    </WaggleStack>
-                  </WaggleCard>
-                ))}
-              </WaggleStack>
-            </FormSection>
-          )}
-          {longForm && dirty ? (
-            <StickyActionBar dirty={dirty} hint="Unsaved form changes">
-              <WaggleButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy}>
-                {section.submit}
+  const volumeEditor = mountFields && (
+    <WaggleStack gap="sm">
+      <WaggleGroup justify="space-between" align="center">
+        <WaggleText size="sm">Mount a named volume, a host path, or temporary memory.</WaggleText>
+        <WaggleButton
+          variant="default"
+          size="xs"
+          disabled={mounts.length >= 16}
+          onClick={() => {
+            setDirty(true);
+            setMounts((current) => [...current, {
+              key: nextMount,
+              items: mountFields
+                .filter((item) => !item.name.endsWith('-DELETE'))
+                .map((item) => ({ ...item, name: item.name.replace('__prefix__', String(nextMount)) })),
+            }]);
+            setNextMount((current) => current + 1);
+          }}
+        >
+          Add mount
+        </WaggleButton>
+      </WaggleGroup>
+      {mounts.map(({ key, items }, index) => (
+        <WaggleCard key={key}>
+          <WaggleStack gap="sm">
+            <FormFieldGrid>
+              {visibleMountFields(items).map((item) => {
+                const errors = initialMounts?.[index]?.find((submitted) =>
+                  submitted.name.replace(/^mounts-\d+-/, '') === item.name.replace(/^mounts-\d+-/, '')
+                )?.errors;
+                return renderField({ ...item, errors: errors ?? item.errors });
+              })}
+            </FormFieldGrid>
+            <div>
+              <WaggleButton
+                variant="default"
+                size="xs"
+                onClick={() => {
+                  setDirty(true);
+                  setMounts((current) => current.filter((part) => part.key !== key));
+                }}
+              >
+                Remove mount
               </WaggleButton>
-            </StickyActionBar>
-          ) : (
-            <FormActions>
-              <WaggleButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy}>
-                {section.submit}
-              </WaggleButton>
-            </FormActions>
-          )}
-        </WaggleStack>
-      </form>
-    </FormSection>
+            </div>
+          </WaggleStack>
+        </WaggleCard>
+      ))}
+    </WaggleStack>
   );
+  const submitButton = (
+    <WaggleButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy || formDisabled}>
+      {section.submit}
+    </WaggleButton>
+  );
+
+  const form = (
+    <form
+      className={longForm ? 'wg-form wg-form-wide' : 'wg-form'}
+      onChange={() => setDirty(true)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy) return;
+        const data: Values = { ...section.fixed };
+        for (const item of section.fields) {
+          if (item.disabled) continue;
+          const value = fieldValue(item);
+          if (value === false) continue;
+          data[item.name] = value === true ? 'on' : value as string | string[];
+        }
+        if (mountFields) {
+          data['mounts-TOTAL_FORMS'] = String(mounts.length);
+          data['mounts-INITIAL_FORMS'] = '0';
+          mounts.forEach(({ items }, index) => visibleMountFields(items).forEach((item) => {
+            const value = values[item.name] ?? item.value;
+            if (!item.disabled && value !== false) {
+              data[item.name.replace(/^mounts-\d+-/, 'mounts-' + index + '-')] = value === true ? 'on' : value;
+            }
+          }));
+        }
+        if (typeof values.variables_items === 'string') data.variables_items = values.variables_items;
+        setDirty(false);
+        submit(data);
+      }}
+    >
+      <WaggleStack gap="md">
+        {section.errors.map((message) => <WaggleAlert key={message} color="red">{message}</WaggleAlert>)}
+        {grouped ? (
+          <ServiceSections section={section} initialMounts={initialMounts} renderField={renderField}>
+            {volumeEditor}
+          </ServiceSections>
+        ) : longForm ? (
+          <FormFieldGrid>{section.fields.map(renderField)}</FormFieldGrid>
+        ) : section.fields.map(renderField)}
+        {longForm && dirty ? (
+          <StickyActionBar dirty={dirty} hint="Unsaved form changes">{submitButton}</StickyActionBar>
+        ) : (
+          <FormActions>{submitButton}</FormActions>
+        )}
+      </WaggleStack>
+    </form>
+  );
+  return grouped ? form : <FormSection title={section.submit}>{form}</FormSection>;
 }
 
 function SecretBox({ value }: { value: string }) {
@@ -427,7 +573,7 @@ function SecretBox({ value }: { value: string }) {
       <WaggleStack gap="xs">
         <WaggleText size="xs">Store this value now. Waggle will not display it again after you leave this page.</WaggleText>
         <WaggleGroup align="end" wrap="wrap">
-          <div style={{ flex: '1 1 260px' }}>
+          <div className="wg-secret-value">
             <WaggleTextInput
               label="Copy this credential now"
               value={value}
@@ -450,9 +596,177 @@ function SecretBox({ value }: { value: string }) {
   );
 }
 
+type TeamData = z.infer<typeof teamSchema>;
+
+function groupedPermissions(permissions: TeamData['permissions']) {
+  return permissions.reduce<Record<string, TeamData['permissions']>>((groups, permission) => {
+    (groups[permission.group] ??= []).push(permission);
+    return groups;
+  }, {});
+}
+
+function TeamAccessPanel({ team, csrf, onChanged }: {
+  team: TeamData;
+  csrf: string;
+  onChanged: () => void;
+}) {
+  const [rolePermissions, setRolePermissions] = useState<Record<number, string[]>>(
+    () => Object.fromEntries(team.roles.map((role) => [role.id, role.permissions])),
+  );
+  const [memberRoles, setMemberRoles] = useState<Record<number, string>>(
+    () => Object.fromEntries(team.members.map((member) => [member.id, member.role_id ? String(member.role_id) : ''])),
+  );
+  const [memberOverrides, setMemberOverrides] = useState<Record<number, Record<string, string>>>(() =>
+    Object.fromEntries(team.members.map((member) => [member.id, Object.fromEntries(
+      Object.entries(member.overrides).map(([code, value]) => [code, value ? 'allow' : 'deny']),
+    )])),
+  );
+  const [roleName, setRoleName] = useState('');
+  const [roleDescription, setRoleDescription] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  async function request(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown) {
+    const response = await fetch('/api/ui/v1/' + path, {
+      method,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(typeof payload.error === 'string' ? payload.error : 'Could not save access settings.');
+    }
+  }
+
+  async function saveRole(role: z.infer<typeof teamRole>) {
+    setBusy('role-' + role.id); setError('');
+    try {
+      await request('team/roles/' + role.id + '/', 'PATCH', {
+        name: role.name, description: role.description, permissions: rolePermissions[role.id] ?? role.permissions,
+      });
+      onChanged();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not save role.'); }
+    finally { setBusy(''); }
+  }
+
+  async function createRole(event: React.FormEvent) {
+    event.preventDefault();
+    if (!roleName.trim()) return;
+    setBusy('create-role'); setError('');
+    try {
+      await request('team/roles/', 'POST', { name: roleName, description: roleDescription, permissions: [] });
+      setRoleName(''); setRoleDescription(''); onChanged();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not create role.'); }
+    finally { setBusy(''); }
+  }
+
+  async function saveMember(member: z.infer<typeof teamMember>) {
+    setBusy('member-' + member.id); setError('');
+    const overrides = Object.fromEntries(Object.entries(memberOverrides[member.id] ?? {})
+      .filter(([, value]) => value !== 'inherit')
+      .map(([code, value]) => [code, value === 'allow']));
+    try {
+      await request('team/members/' + member.id + '/access/', 'PATCH', {
+        role: memberRoles[member.id] ? Number(memberRoles[member.id]) : null, overrides,
+      });
+      onChanged();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not save member access.'); }
+    finally { setBusy(''); }
+  }
+
+  function toggleRolePermission(role: z.infer<typeof teamRole>, code: string) {
+    const current = rolePermissions[role.id] ?? role.permissions;
+    setRolePermissions((all) => ({ ...all, [role.id]: current.includes(code) ? current.filter((item) => item !== code) : [...current, code] }));
+  }
+
+  return (
+    <WaggleStack gap="lg">
+      <Section title="Roles" hint="Create reusable permission sets. Owners always retain full access.">
+        <WaggleStack gap="sm">
+          {team.roles.map((role) => (
+            <WaggleCard key={role.id}>
+              <WaggleStack gap="sm">
+                <WaggleGroup justify="space-between" align="center">
+                  <div><WaggleText fw={700}>{role.name}</WaggleText><WaggleText size="xs">{role.description || 'No description'} · {role.members ?? 0} member{role.members === 1 ? '' : 's'}</WaggleText></div>
+                  {role.system && <StatusBadge state="ready" label="System" />}
+                </WaggleGroup>
+                {role.system ? <WaggleText size="sm">The Owner role has every permission and cannot be edited.</WaggleText> : (
+                  <>
+                    {Object.entries(groupedPermissions(team.permissions)).map(([group, permissions]) => (
+                      <WaggleStack key={group} gap="xs">
+                        <WaggleText size="xs" fw={700}>{group}</WaggleText>
+                        <WaggleGroup gap="md" wrap="wrap">
+                          {permissions.map((permission) => (
+                            <WaggleCheckbox key={permission.codename} label={permission.label}
+                              checked={(rolePermissions[role.id] ?? role.permissions).includes(permission.codename)}
+                              onChange={() => toggleRolePermission(role, permission.codename)} />
+                          ))}
+                        </WaggleGroup>
+                      </WaggleStack>
+                    ))}
+                    <WaggleButton size="xs" loading={busy === 'role-' + role.id} onClick={() => void saveRole(role)}>Save role permissions</WaggleButton>
+                  </>
+                )}
+              </WaggleStack>
+            </WaggleCard>
+          ))}
+          <form onSubmit={(event) => void createRole(event)}>
+            <WaggleCard>
+              <WaggleStack gap="sm">
+                <WaggleText fw={700}>Create a role</WaggleText>
+                <WaggleGroup grow align="end">
+                  <WaggleTextInput label="Role name" value={roleName} onChange={(event) => setRoleName(event.currentTarget.value)} placeholder="Deploy operator" />
+                  <WaggleTextInput label="Description" value={roleDescription} onChange={(event) => setRoleDescription(event.currentTarget.value)} placeholder="Can deploy services" />
+                  <WaggleButton type="submit" loading={busy === 'create-role'}>Create role</WaggleButton>
+                </WaggleGroup>
+              </WaggleStack>
+            </WaggleCard>
+          </form>
+        </WaggleStack>
+      </Section>
+      <Section title="Member access" hint="Overrides apply to one member only, even when members share a role.">
+        <WaggleStack gap="sm">
+          {team.members.map((member) => (
+            <WaggleCard key={member.id}>
+              <WaggleStack gap="sm">
+                <WaggleGroup justify="space-between" align="center">
+                  <div><WaggleText fw={700}>{member.username}</WaggleText><WaggleText size="xs">{member.email || 'No email'}{member.owner ? ' · Owner' : ''}</WaggleText></div>
+                  <WaggleNativeSelect label="Role" value={memberRoles[member.id] ?? ''} disabled={member.owner}
+                    data={[{ value: '', label: 'No role' }, ...team.roles.map((role) => ({ value: String(role.id), label: role.name }))]}
+                    onChange={(event) => { const role = event.currentTarget.value; setMemberRoles((all) => ({ ...all, [member.id]: role })); }} />
+                </WaggleGroup>
+                {!member.owner && Object.entries(groupedPermissions(team.permissions)).map(([group, permissions]) => (
+                  <WaggleStack key={group} gap="xs">
+                    <WaggleText size="xs" fw={700}>{group}</WaggleText>
+                    <WaggleGroup gap="sm" wrap="wrap">
+                      {permissions.map((permission) => (
+                        <WaggleNativeSelect key={permission.codename} label={permission.label}
+                          value={memberOverrides[member.id]?.[permission.codename] ?? 'inherit'}
+                          data={[{ value: 'inherit', label: 'Inherit role' }, { value: 'allow', label: 'Allow' }, { value: 'deny', label: 'Deny' }]}
+                          onChange={(event) => { const override = event.currentTarget.value; setMemberOverrides((all) => ({ ...all, [member.id]: { ...(all[member.id] ?? {}), [permission.codename]: override } })); }} />
+                      ))}
+                    </WaggleGroup>
+                  </WaggleStack>
+                ))}
+                {!member.owner && <WaggleButton size="xs" loading={busy === 'member-' + member.id} onClick={() => void saveMember(member)}>Save member access</WaggleButton>}
+              </WaggleStack>
+            </WaggleCard>
+          ))}
+        </WaggleStack>
+      </Section>
+      {error && <WaggleAlert color="red">{error}</WaggleAlert>}
+    </WaggleStack>
+  );
+}
+
 type AuditCategory = 'all' | 'deploy' | 'service' | 'team' | 'server';
 
 export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const [revision, setRevision] = useState(0);
+  const reload = () => setRevision((previous) => previous + 1);
   const base = bootstrap.panelPath ?? '';
   const [data, setData] = useState<Panel>();
   const [problem, setProblem] = useState('');
@@ -464,7 +778,9 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/ui/v1/' + base + window.location.search, { signal: controller.signal })
+    setProblem('');
+    setData(undefined);
+    fetch('/api/ui/v1/' + base + search, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           setStatusCode(response.status);
@@ -479,14 +795,14 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         }
       });
     return () => controller.abort();
-  }, [base]);
+  }, [base, search, revision]);
 
   async function save(fields: Values, endpoint?: string) {
     if (busy) return;
     setBusy(true);
     setProblem('');
     try {
-      const path = endpoint ? 'panels/' + endpoint : base + window.location.search;
+      const path = endpoint ? 'panels/' + endpoint : base + search;
       const response = await fetch('/api/ui/v1/' + path, {
         method: 'POST',
         credentials: 'same-origin',
@@ -496,8 +812,10 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
       const json: unknown = await response.json();
       const next = redirect.safeParse(json);
       if (response.ok && next.success) {
-        if (next.data.url === window.location.pathname) window.location.reload();
-        else window.location.assign(next.data.url);
+        const samePage = next.data.url === pathname + search;
+        if (samePage) reload();
+        // Fetch fresh page messages even when the Django action redirects back here.
+        void navigate(next.data.url, { replace: samePage, preventScrollReset: samePage });
         return;
       }
       const panel = panelSchema.safeParse(json);
@@ -553,7 +871,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         actions={data?.links.length ? (
           <WaggleGroup>
             {data.links.slice(0, 3).map((item) => (
-              <WaggleButton key={item.href} component="a" href={item.href} variant="default">{item.label}</WaggleButton>
+              <WaggleButton key={item.href} component={Link} to={item.href} variant="default">{item.label}</WaggleButton>
             ))}
           </WaggleGroup>
         ) : undefined}
@@ -564,7 +882,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           ? <MissingState />
           : statusCode === 403
             ? <UnavailableState />
-            : <ErrorState title="This management page could not load" description={problem} onRetry={() => window.location.reload()} />
+            : <ErrorState title="This management page could not load" description={problem} onRetry={reload} />
       )}
       {problem && data && <WaggleAlert color="red">{problem}</WaggleAlert>}
       {!data && !problem && <LoadingState label="Loading management page" rows={3} />}
@@ -603,15 +921,19 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         />
       ))}
 
+      {isTeam && data?.team && (
+        <TeamAccessPanel team={data.team} csrf={bootstrap.csrf} onChanged={reload} />
+      )}
+
       {data?.delete_domain && (
         <section className="wg-card wg-card--danger">
           <h2 className="wg-card-title">Danger zone</h2>
-          <WaggleText size="sm" c="dimmed">Deleting this domain removes its edge proxy route on the next reconciliation.</WaggleText>
+          <WaggleText size="sm">Deleting this domain removes its edge proxy route on the next reconciliation.</WaggleText>
           <div>{actionButton({ label: 'Delete domain', fields: { action: 'delete' } })}</div>
         </section>
       )}
 
-      {data && data.rows.length > 0 && (
+      {data && data.rows.length > 0 && !isTeam && (
         <Section title={isTeam ? 'Team roster' : data.sections.length > 0 ? 'Entries' : undefined}>
           {showFilter && (
             <div className="wg-toolbar">

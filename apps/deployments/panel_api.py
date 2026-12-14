@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from apps.core import team, upgrades
 from apps.core import views as core_views
+from apps.core.access import has_permission, is_owner
 from apps.deployments import database_views, views
 from apps.deployments.ui_api import SessionView
 from apps.servers.views import SSHKeyCreateView, SSHKeyListView
@@ -26,6 +27,47 @@ PANEL_VIEWS = {
     "new-key": SSHKeyCreateView.as_view(),
 }
 
+PANEL_PERMISSIONS = {
+    "service": "services.change_configuration",
+    "domain": "services.change_domain",
+    "database": "databases.create",
+    "webhooks": "databases.change",
+    "delete": "services.delete",
+    "notifications": None,
+    "team": "team.manage",
+    "member": "team.manage",
+    "audit": "audit.view",
+    "upgrade": "control_plane.manage",
+    "keys": "servers.view",
+    "new-key": "servers.add",
+}
+
+
+def panel_permission(request, panel, kwargs):
+    if panel == "domain":
+        if request.method == "GET":
+            return "services.view"
+        if request.method == "POST" and request.data.get("action") == "delete":
+            return "services.delete_domain"
+        return "services.change_domain" if kwargs.get("domain_id") else "services.add_domain"
+    if panel == "service" and request.method == "GET":
+        return "services.view"
+    if panel == "service" and request.method == "POST":
+        names = set(request.data)
+        if any(name.startswith("mounts-") for name in names):
+            return "services.change_volume"
+        if {"healthcheck", "health_interval", "health_timeout", "health_retries"} & names:
+            return "services.change_healthcheck"
+        if "variables" in names or "inline_env" in names:
+            return "services.change_environment_variable"
+    if panel == "database" and request.method == "GET":
+        return "databases.view"
+    if panel == "webhooks" and request.method == "GET":
+        return "databases.view"
+    if panel == "delete" and request.method == "GET":
+        return "services.view"
+    return PANEL_PERMISSIONS.get(panel)
+
 
 class ManagementPanel(SessionView):
     def get(self, request, panel, **kwargs):
@@ -35,6 +77,13 @@ class ManagementPanel(SessionView):
         return self.dispatch_panel(request, panel, **kwargs)
 
     def dispatch_panel(self, request, panel, **kwargs):
+        if panel in {"team", "member"}:
+            if not is_owner(request.user):
+                self.permission_denied(request)
+        else:
+            required = panel_permission(request, panel, kwargs)
+            if required and not has_permission(request.user, required):
+                self.permission_denied(request)
         incoming = request._request
         incoming.management_panel = True
         if request.method == "POST":

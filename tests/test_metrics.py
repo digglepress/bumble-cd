@@ -41,9 +41,10 @@ class MetricsTests(TestCase):
         user = get_user_model().objects.create_user("operator")
         self.client.force_login(user)
         url = reverse("core:dashboard")
-        self.assertNotContains(self.client.get(url), "Deploy your first application")
+        self.assertFalse(self.client.get(url).context["bootstrap"]["staff"])
         user.is_staff = True
         user.save(update_fields=["is_staff"])
-        self.assertContains(self.client.get(url), "Deploy your first application")
+        self.assertTrue(self.client.get(url).context["bootstrap"]["staff"])
+        self.assertEqual(self.client.get("/api/ui/v1/overview/").json()["services"], 0)
         self.make_service("demo")
-        self.assertNotContains(self.client.get(url), "Deploy your first application")
+        self.assertEqual(self.client.get("/api/ui/v1/overview/").json()["services"], 1)

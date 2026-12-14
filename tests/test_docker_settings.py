@@ -21,7 +21,7 @@ class DockerSettingsTests(TestCase):
 
     def test_image_services_save_runtime_overrides_in_the_deployment(self):
         url = reverse("deployments:new", args=[self.environment.pk, "registry"])
-        page = self.client.get(url)
+        page = self.client.get(f"/api/ui/v1/panels/environments/{self.environment.pk}/new/registry/")
         self.assertContains(page, "Docker settings")
         self.assertNotContains(page, "Build directory")
         response = self.client.post(url, {
@@ -40,6 +40,24 @@ class DockerSettingsTests(TestCase):
         self.assertEqual(payload["Dir"], "/srv/app")
         self.assertEqual(payload["User"], "1000:1000")
         self.assertTrue(payload["Init"])
+
+    def test_git_service_form_groups_every_field_once_on_create_and_edit(self):
+        app = Application.objects.create(
+            scope=self.environment, slug="worker", connection=self.git, repository="https://github.com/team/worker.git",
+        )
+        for path in (f"environments/{self.environment.pk}/new/git/", f"services/{app.pk}/edit/"):
+            with self.subTest(path=path):
+                form = self.client.get("/api/ui/v1/panels/" + path).json()["sections"][0]
+                groups = {group["title"]: group["names"] for group in form["groups"]}
+                self.assertCountEqual(
+                    [name for names in groups.values() for name in names], [field["name"] for field in form["fields"]],
+                )
+                self.assertEqual(groups["Service configuration"][:3], ["connection", "repository", "git_branch"])
+                self.assertEqual(groups["Service configuration"][-1], "submodule_connections")
+                self.assertEqual(groups["Docker settings"][-1], "container_init")
+                for field in ("build_registry", "build_context", "dockerfile", "build_target", "container_command",
+                              "container_entrypoint", "container_workdir", "container_user", "memory_mb", "cpu_millicores"):
+                    self.assertIn(field, groups["Docker settings"])
 
     @override_settings(REGISTRY_HOST="registry.example.org")
     def test_git_build_uses_the_selected_directory_and_dockerfile(self):
@@ -73,13 +91,15 @@ class DockerSettingsTests(TestCase):
                 build_image(job, self.git)
 
     def test_build_paths_and_runtime_overrides_are_validated(self):
-        url = reverse("deployments:new", args=[self.environment.pk, "git"])
+        url = f"/api/ui/v1/panels/environments/{self.environment.pk}/new/git/"
         response = self.client.post(url, {
-            "slug": "worker", "connection": self.git.pk,
+            "slug": "worker", "connection": str(self.git.pk),
             "repository": "https://github.com/team/project.git", "revision": "a" * 40,
-            "port": 8080, "replicas": 1, "build_context": "services/../outside",
+            "port": "8080", "replicas": "1", "build_context": "services/../outside",
             "dockerfile": "/etc/Dockerfile", "container_workdir": "../app", "container_command": "[42]",
-        })
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        errors = {field["name"]: field["errors"] for field in response.json()["sections"][0]["fields"]}
         for field in ("build_context", "dockerfile", "container_workdir", "container_command"):
-            self.assertIn(field, response.context["form"].errors)
+            self.assertTrue(errors[field], field)
         self.assertFalse(Application.objects.exists())

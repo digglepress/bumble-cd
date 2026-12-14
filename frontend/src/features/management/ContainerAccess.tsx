@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { ArrowUp, FileText, Folder, Play, Trash2 } from 'lucide-react';
 import { z } from 'zod';
@@ -96,7 +97,7 @@ export function ContainerAccess({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Service / Container"
         title={files ? 'Container files' : 'Terminal'}
         subtitle={data?.name}
-        actions={<WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
+        actions={<WaggleButton component={Link} to={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
       />
 
       {(problem || data?.error) && <WaggleAlert color="red">{problem || data?.error}</WaggleAlert>}
@@ -117,7 +118,7 @@ export function ContainerAccess({ bootstrap }: { bootstrap: Bootstrap }) {
       {!!data?.replicas.length && !files && (
         <WaggleStack gap="md">
           <WaggleCard>
-            <div style={{ maxWidth: 360 }}>{replicaSelect}</div>
+            <div className="wg-replica-select">{replicaSelect}</div>
           </WaggleCard>
 
           <ConsoleView
@@ -173,8 +174,8 @@ export function ContainerAccess({ bootstrap }: { bootstrap: Bootstrap }) {
           <WaggleCard>
             <form onSubmit={(event) => { event.preventDefault(); void submit(); }}>
               <WaggleGroup align="end" wrap="wrap">
-                <div style={{ flex: '0 1 260px' }}>{replicaSelect}</div>
-                <div style={{ flex: '1 1 280px' }}>
+                <div className="wg-terminal-replica">{replicaSelect}</div>
+                <div className="wg-terminal-path">
                   <WaggleTextInput
                     label="Container path"
                     value={value}

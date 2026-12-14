@@ -30,14 +30,46 @@ class SecurityHeadersTests(TestCase):
         self.assertNotIn("unsafe-inline", response["Content-Security-Policy"].split("script-src")[1])
         body = response.content.decode()
         self.assertIn("js/theme.js", body)
-        self.assertEqual(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", body), [])
+        inline_scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", body)
+        self.assertEqual(
+            [tag for tag in inline_scripts if 'type="application/json"' not in tag],
+            [],
+        )
         self.assertNotIn("fonts.googleapis.com", body)
 
     def test_branding_uses_the_project_name(self):
         body = self.client.get(reverse("login")).content.decode()
         self.assertIn("<title>Sign in · Waggle</title>", body)
-        self.assertIn('<span class="auth-wordmark">Waggle</span>', body)
+        self.assertIn('"screen": "login"', body)
+        self.assertIn('"login": "/login/"', body)
         self.assertNotIn("Taskk", body)
+
+    def test_password_change_uses_the_react_account_shell(self):
+        user = get_user_model().objects.create_user("account-user", password="current-password-123")
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("password_change"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"screen": "account"', response.content.decode())
+        self.assertNotIn("auth-card-frame", response.content.decode())
+
+    def test_password_change_api_updates_the_session_password(self):
+        user = get_user_model().objects.create_user("account-user", password="current-password-123")
+        self.client.force_login(user)
+
+        response = self.client.post(
+            "/api/ui/v1/account/password/",
+            {
+                "old_password": "current-password-123",
+                "new_password1": "new-password-456",
+                "new_password2": "new-password-456",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(get_user_model().objects.get(pk=user.pk).check_password("new-password-456"))
 
 
 class ProbeTests(TestCase):

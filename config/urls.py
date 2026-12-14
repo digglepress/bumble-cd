@@ -3,28 +3,38 @@ from __future__ import annotations
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib.auth import views as auth_views
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect
 from django.urls import include, path
 
+from apps.core import ui_api as core_ui_api
 from apps.core.setup import initial_setup, setup_available
 
 
 def login_view(request):
     if setup_available():
         return redirect("initial_setup")
-    return auth_views.LoginView.as_view()(request)
+    from apps.core.react_dashboard import react_login_view
+
+    return react_login_view(request)
+
+
+@login_required
+def account_route(request):
+    """React owns the account screen; direct non-React requests return home."""
+    return redirect("core:dashboard")
 
 
 urlpatterns = [
     path("setup/", initial_setup, name="initial_setup"),
     path("login/", login_view, name="login"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
-    path("password/change/", auth_views.PasswordChangeView.as_view(
-        template_name="registration/password_change.html", success_url="/",
-    ), name="password_change"),
+    path("password/change/", account_route, name="password_change"),
     path("", include("apps.core.urls")),
     path("", include("apps.servers.urls")),
     path("apps/", include("apps.deployments.urls")),
+    path("api/ui/v1/account/password/", core_ui_api.PasswordChange.as_view()),
+    path("api/ui/v1/", include("apps.core.access_urls")),
     path("api/ui/v1/", include("apps.deployments.ui_api")),
     path("api/ui/v1/", include("apps.deployments.management_api")),
     path("api/ui/v1/", include("apps.deployments.panel_api")),

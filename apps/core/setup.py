@@ -16,6 +16,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from . import audit
+from .access import ensure_owner_access
+from .react_dashboard import auth_context
 
 User = get_user_model()
 
@@ -80,6 +82,7 @@ def initial_setup(request):
                     email=form.cleaned_data["email"],
                     password=form.cleaned_data["password"],
                 )
+                ensure_owner_access(user)
         except IntegrityError:
             return redirect("login")
 
@@ -92,10 +95,9 @@ def initial_setup(request):
         )
         return redirect("core:dashboard")
 
-    response = render(
-        request,
-        "registration/setup.html",
-        {"form": form, "setup_token": supplied_token if expected_token else "", "token_required": bool(expected_token)},
-    )
-    response["Cache-Control"] = "no-store"
-    return response
+    return render(request, "react/dashboard.html", auth_context(request, "setup", setup={
+        "tokenRequired": bool(expected_token),
+        "username": form["username"].value() or "",
+        "email": form["email"].value() or "",
+        "errors": {name: list(errors) for name, errors in form.errors.items()},
+    }))

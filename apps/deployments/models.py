@@ -66,6 +66,25 @@ class SourceConnection(TimeStampedModel):
         return f"{self.name} ({self.host})"
 
 
+class BackupStorageConnection(TimeStampedModel):
+    """An S3-compatible object store used for database backup archives."""
+
+    name = models.CharField(max_length=100, unique=True)
+    endpoint = models.URLField(max_length=500, blank=True)
+    bucket = models.CharField(max_length=255)
+    region = models.CharField(max_length=64, default="us-east-1")
+    prefix = models.CharField(max_length=300, blank=True)
+    access_key_id = models.CharField(max_length=255)
+    secret_access_key = EncryptedTextField()
+    path_style = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
 class Tag(models.Model):
     name = models.SlugField(max_length=36, unique=True)
 
@@ -91,6 +110,10 @@ class TerminalAccess(models.Model):
 class Application(TimeStampedModel):
     scope = models.ForeignKey(Environment, on_delete=models.PROTECT, related_name="services")
     connection = models.ForeignKey(SourceConnection, null=True, blank=True, on_delete=models.PROTECT)
+    backup_storage = models.ForeignKey(
+        BackupStorageConnection, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="database_applications",
+    )
     build_registry = models.ForeignKey(
         SourceConnection, null=True, blank=True, on_delete=models.PROTECT, related_name="build_services",
     )
@@ -133,8 +156,8 @@ class Application(TimeStampedModel):
     health_start_period = models.PositiveIntegerField(default=10)
     health_retries = models.PositiveIntegerField(default=3, validators=[MinValueValidator(1)])
     environment = EncryptedJSONField(default=dict, blank=True)
+    environment_meta = EncryptedJSONField(default=dict, blank=True)
     volumes = models.JSONField(default=list, blank=True)
-    secret_names = models.JSONField(default=list, blank=True)
     tags = models.ManyToManyField(Tag, blank=True)
 
     class Meta:
@@ -228,11 +251,16 @@ class DatabaseBackupRun(TimeStampedModel):
         FAILED = "failed", "Failed"
 
     application = models.ForeignKey(Application, on_delete=models.PROTECT, related_name="backup_runs")
+    storage_connection = models.ForeignKey(
+        BackupStorageConnection, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="backup_runs",
+    )
     source = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT)
     target = models.CharField(max_length=32, blank=True)
     state = models.CharField(max_length=10, choices=State.choices, default=State.QUEUED)
     size = models.PositiveBigIntegerField(default=0)
     checksum = models.CharField(max_length=64, blank=True)
+    storage_key = models.CharField(max_length=500, blank=True)
     error = models.CharField(max_length=240, blank=True)
 
     class Meta:

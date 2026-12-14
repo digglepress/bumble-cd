@@ -19,7 +19,9 @@ class InitialSetupTests(TestCase):
 
     @override_settings(WEB_SETUP=True, SETUP_TOKEN="top-secret-token")
     def test_setup_requires_token_when_configured(self):
-        self.assertContains(self.client.get(reverse("initial_setup")), 'name="token"')
+        page = self.client.get(reverse("initial_setup"))
+        self.assertTrue(page.context["bootstrap"]["setup"]["tokenRequired"])
+        self.assertNotContains(page, "top-secret-token")
         self.assertEqual(
             self.client.get(reverse("initial_setup"), {"token": "wrong"}).status_code,
             403,
@@ -84,4 +86,4 @@ class InitialSetupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("script-src 'self'", response["Content-Security-Policy"])
         body = response.content.decode()
-        self.assertEqual(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>", body), [])
+        self.assertEqual(re.findall(r'<script(?![^>]*(?:\bsrc=|type="application/json"))[^>]*>', body), [])

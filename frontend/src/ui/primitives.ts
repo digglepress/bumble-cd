@@ -1,4 +1,5 @@
 export {
+  Accordion as WaggleAccordion,
   ActionIcon as WaggleActionIcon,
   Alert as WaggleAlert,
   Anchor as WaggleAnchor,

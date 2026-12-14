@@ -6,6 +6,24 @@ from django import forms
 from django.http import JsonResponse
 
 
+def _field_description(field):
+    """Return a useful description even when a legacy form omitted help text."""
+    text = str(field.help_text).strip()
+    if text:
+        return text
+    label = str(field.label or field.name).strip().rstrip(":").lower()
+    widget = field.field.widget
+    if getattr(widget, "allow_multiple_selected", False):
+        return f"Optional. Select one or more values for {label}."
+    if isinstance(widget, forms.CheckboxInput):
+        return f"Enable this option to {label}."
+    if isinstance(widget, forms.Select):
+        return f"Select {label}."
+    if field.field.required:
+        return f"Required. Enter {label}."
+    return f"Optional. Enter {label}."
+
+
 def form_schema(form, *, submit="Save", fixed=None):
     if form is None:
         return None
@@ -39,7 +57,7 @@ def form_schema(form, *, submit="Save", fixed=None):
         fields.append({
             "name": field.html_name, "label": str(field.label), "kind": kind, "value": value,
             "choices": choices, "required": field.field.required, "disabled": field.field.disabled,
-            "help": str(field.help_text), "errors": list(field.errors),
+            "help": _field_description(field), "errors": list(field.errors),
         })
     return {"fields": fields, "errors": list(form.non_field_errors()), "submit": submit, "fixed": fixed or {}}
 

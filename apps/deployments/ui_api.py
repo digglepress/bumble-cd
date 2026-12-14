@@ -1,5 +1,7 @@
 """Session-authenticated endpoints used by the Waggle dashboard."""
+from django.conf import settings
 from django.db import IntegrityError
+from django.db.models import Count
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from rest_framework import serializers
@@ -9,9 +11,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core import audit
+from apps.core.access import has_permission
 from apps.core.orchestration import cluster_status
 from apps.deployments import api
 from apps.deployments.database_templates import DATABASE_TEMPLATES
+from apps.deployments.domains import service_hostnames, service_tls_enabled
 from apps.deployments.forms import NameForm
 from apps.deployments.models import Application, Deployment, Environment, Project
 from apps.deployments.services import service_name
@@ -32,10 +36,20 @@ class SessionView(APIView):
 class Overview(SessionView):
     def get(self, request):
         cluster = cluster_status(include_services=True)
+        recent_projects = Project.objects.annotate(environment_count=Count("environments")).order_by(
+            "-updated_at", "-id",
+        )[:6]
+        recent_services = Application.objects.select_related("scope__project").order_by(
+            "-updated_at", "-id",
+        )[:6]
+        recent_databases = Application.objects.filter(database_engine__gt="").select_related(
+            "scope__project",
+        ).order_by("-updated_at", "-id")[:6]
         return Response({
             "cluster_ready": cluster.ok,
             "projects": Project.objects.count(),
             "services": Application.objects.count(),
+            "active_services": sum(item.replicas_running > 0 for item in cluster.services),
             "nodes_ready": len(cluster.ready_nodes),
             "nodes_total": len(cluster.nodes),
             "servers": list(Server.objects.values("id", "name", "status", "is_local").order_by("name")[:20]),
@@ -43,6 +57,30 @@ class Overview(SessionView):
                 {**api._deployment(job), "service": job.application.slug, "service_id": job.application_id}
                 for job in Deployment.objects.select_related("application").defer("spec")[:8]
             ],
+            "recent_projects": [{
+                "id": project.pk,
+                "name": project.name,
+                "slug": project.slug,
+                "environment_count": project.environment_count,
+                "updated_at": project.updated_at.isoformat(),
+            } for project in recent_projects],
+            "recent_services": [{
+                "id": service.pk,
+                "slug": service.slug,
+                "project": service.scope.project.name,
+                "environment": service.scope.name,
+                "image": service.image,
+                "database": bool(service.database_engine),
+                "updated_at": service.updated_at.isoformat(),
+            } for service in recent_services],
+            "recent_databases": [{
+                "id": database.pk,
+                "slug": database.slug,
+                "project": database.scope.project.name,
+                "environment": database.scope.name,
+                "engine": database.database_engine,
+                "updated_at": database.updated_at.isoformat(),
+            } for database in recent_databases],
         })
 
 
@@ -52,7 +90,8 @@ class NameInput(serializers.Serializer):
 
 class Projects(SessionView):
     def post(self, request, pk=None):
-        if not request.user.is_staff:
+        required = "environments.create" if pk is not None else "projects.create"
+        if not has_permission(request.user, required):
             self.permission_denied(request)
         parent = get_object_or_404(Project, pk=pk) if pk is not None else None
         serializer = NameInput(data=request.data)
@@ -69,9 +108,13 @@ class Projects(SessionView):
                                         kwargs={"pk": item.pk})}, status=201)
 
     def get(self, request, pk=None):
+        if not has_permission(request.user, "projects.view"):
+            self.permission_denied(request)
         projects = Project.objects.prefetch_related("environments")
         if pk is not None:
             projects = [get_object_or_404(projects, pk=pk)]
+        elif tag := request.query_params.get("tag", "").strip().lower()[:36]:
+            projects = projects.filter(environments__services__tags__name=tag).distinct()
         return Response([{
             "id": project.pk, "name": project.name, "slug": project.slug,
             "environments": [{"id": env.pk, "name": env.name} for env in project.environments.all()],
@@ -80,25 +123,54 @@ class Projects(SessionView):
 
 class EnvironmentDetail(SessionView):
     def get(self, request, pk):
+        if not has_permission(request.user, "projects.view"):
+            self.permission_denied(request)
         scope = get_object_or_404(Environment.objects.select_related("project"), pk=pk)
+        cluster = cluster_status(include_services=True)
+        live_by_app = {
+            (item.name, item.labels.get("waggle.app-id")): item
+            for item in cluster.services
+        }
+        services = []
+        for app in scope.services.select_related("scope__project").prefetch_related("domains", "tags"):
+            item = api._service(app)
+            live = live_by_app.get((service_name(app), str(app.pk)))
+            db_template = DATABASE_TEMPLATES.get(app.database_engine)
+            item.update({
+                "database_engine": app.database_engine,
+                "database_label": db_template.name if db_template else app.database_engine,
+                "database_host": service_name(app) if app.database_engine else "",
+                "git_branch": app.git_branch,
+                "live": {"running": live.replicas_running, "desired": live.replicas_desired} if live else None,
+            })
+            services.append(item)
+        siblings = [
+            {"id": env.pk, "name": env.name, "slug": env.slug}
+            for env in scope.project.environments.all()
+        ]
         return Response({
-            "id": scope.pk, "name": scope.name,
-            "project": {"id": scope.project_id, "name": scope.project.name},
-            "services": [
-                api._service(app) for app in scope.services.select_related("scope__project")
-                .prefetch_related("domains", "tags")
-            ],
+            "id": scope.pk,
+            "name": scope.name,
+            "slug": scope.slug,
+            "project": {"id": scope.project_id, "name": scope.project.name, "slug": scope.project.slug},
+            "siblings": siblings,
+            "cluster_ready": cluster.ok,
+            "services": services,
         })
 
 
 class ServiceDetail(SessionView):
     def get(self, request, pk):
+        if not has_permission(request.user, "services.view"):
+            self.permission_denied(request)
         app = get_object_or_404(Application.objects.select_related("scope__project"), pk=pk)
         detail = api._service(app)
         cluster = cluster_status(include_services=True)
         live = next((item for item in cluster.services
                      if item.name == service_name(app) and item.labels.get("waggle.app-id") == str(app.pk)), None)
         detail.update({
+            "domains": sorted(service_hostnames(live.labels)) if live else [],
+            "route_tls": bool(live and (settings.CADDY_EDGE or service_tls_enabled(live.labels))),
             "database_engine": app.database_engine,
             "scope_id": app.scope_id,
             "database_host": service_name(app) if app.database_engine else "",
@@ -117,12 +189,18 @@ class ServiceActionInput(serializers.Serializer):
 
 class ServiceAction(SessionView):
     def post(self, request, pk):
-        if not request.user.is_staff:
-            self.permission_denied(request)
-        app = get_object_or_404(Application, pk=pk)
         serializer = ServiceActionInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         operation = serializer.validated_data["operation"]
+        required = {
+            Deployment.Operation.DEPLOY: "services.add_deployment",
+            Deployment.Operation.STOP: "services.stop_deployment",
+            Deployment.Operation.RESTART: "services.restart_deployment",
+            Deployment.Operation.NO_CACHE: "services.redeploy_without_cache",
+        }.get(operation, "services.redeploy")
+        if not has_permission(request.user, required):
+            self.permission_denied(request)
+        app = get_object_or_404(Application, pk=pk)
         if operation == Deployment.Operation.NO_CACHE and not app.repository:
             raise serializers.ValidationError({"operation": "Build caching only applies to Git services."})
         return api._enqueue(request, app, operation)
@@ -130,7 +208,7 @@ class ServiceAction(SessionView):
 
 class ResourceCatalog(SessionView):
     def get(self, request, pk):
-        if not request.user.is_staff:
+        if not has_permission(request.user, "databases.create"):
             self.permission_denied(request)
         scope = get_object_or_404(Environment.objects.select_related("project"), pk=pk)
         return Response({
@@ -142,7 +220,7 @@ class ResourceCatalog(SessionView):
 
 class DeploymentDetail(SessionView):
     def get(self, request, pk, job_id):
-        if not request.user.is_staff:
+        if not has_permission(request.user, "services.view"):
             self.permission_denied(request)
         job = get_object_or_404(Deployment.objects.select_related("application").defer("spec"),
                                 pk=job_id, application_id=pk)

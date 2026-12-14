@@ -23,6 +23,95 @@ All notable changes to Waggle are documented here. The format follows
 - When a slow pull finishes, the startup phase gets a fresh convergence window
   instead of being failed because the pull consumed the original timeout.
 
+## [1.0.36] - 2026-12-14
+
+### Changed
+
+- Git accounts, container registries, and S3 connections now share one
+  **Integrations** page. Existing bookmarks open the corresponding section.
+- The S3 connection forms use three columns on desktop, two on tablets,
+  and one on phones.
+- The new Waggle icon appears in the sidebar, on authentication screens,
+  and in browser tabs.
+
+### Fixed
+
+- Only Owners can open or change Git OAuth client settings, including
+  through direct URLs and the API.
+- Git provider names remain visible on narrow screens.
+
+## [1.0.35] - 2026-12-14
+
+### Added
+
+- Manage S3-compatible storage connections and choose a backup destination
+  for each database. Restores can fetch a missing local archive from S3.
+- Schedule hourly, daily, or weekly backups of Waggle's own database from
+  the control plane. Keep archives on the manager and optionally copy them to S3.
+
+### Changed
+
+- Select a Git connection, repository, and branch in one row. Repository
+  and branch lists load automatically. Select **Load more** in the repository
+  list to fetch the next page.
+- Service forms now have collapsible sections with Service configuration
+  open by default. Docker settings are grouped separately, and submodule
+  connections have their own row.
+
+## [1.0.33] - 2026-12-14
+
+### Fixed
+
+- Clear stale repositories, branches, and revisions when switching Git
+  connections so private repository choices cannot leak between providers.
+- Prevent environment-variable editor inputs from crashing the React panel by
+  capturing browser event values before asynchronous state updates.
+- Keep the end-to-end management checks aligned with the React team-access
+  heading and environment-variable modal workflow.
+
+## [1.0.32] - 2026-12-14
+
+### Added
+
+- Granular team roles and per-member permission overrides with an owner role
+  created during setup.
+- Structured environment-variable management with encrypted values, bulk paste
+  parsing, and build/runtime scope controls.
+- Git repository and branch pickers for connected providers, with `HEAD`
+  resolving to the latest commit on the selected branch at deployment time.
+
+### Changed
+
+- Service creation and volume forms use responsive three-column input layouts.
+- Management-panel inputs now include descriptions and contextual guidance.
+- Swarm secret configuration was removed from service management and deployment
+  specifications.
+
+### Fixed
+
+- Added the migration needed to remove legacy stored Swarm secret names without
+  affecting existing application data.
+
+## [1.0.31] - 2026-12-13
+
+### Security
+
+- Update Django to 5.2.20 to include the upstream fix for CVE-2026-132092.
+
+## [1.0.30] - 2026-12-13
+
+### Added
+
+- Recent projects, services, and databases on the dashboard, with direct links
+  to each resource.
+
+### Changed
+
+- React is now the only supported management interface; legacy server-rendered
+  management templates and their Cotton dependency are no longer shipped.
+- Dashboard resource cards use a compact two-row layout so short sections do
+  not leave large empty gaps beside longer lists.
+
 ## [0.2.0] - 2026-11-23
 
 ### Added

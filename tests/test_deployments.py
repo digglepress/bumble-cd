@@ -24,7 +24,7 @@ class DeploymentTests(TestCase):
         self.app = Application.objects.create(
             slug="demo", scope=self.scope, connection=self.registry, legacy_service_name=True,
             image="traefik/whoami:latest",
-            port=80, environment={"MODE": "test"}, secret_names=["db-password"],
+            port=80, environment={"MODE": "test"},
         )
         self.app.domains.create(hostname="demo.example.org")
         self.staff = get_user_model().objects.create_user(username="operator", is_staff=True)
@@ -32,7 +32,7 @@ class DeploymentTests(TestCase):
     def test_form_validates_service_sources(self):
         data = {
             "slug": "other", "image": "alpine:3",
-            "port": 80, "replicas": 1, "connection": self.registry.pk, "secret_names": "[]",
+            "port": 80, "replicas": 1, "connection": self.registry.pk,
         }
         form = ApplicationForm(data, scope=self.scope, kind="registry")
         self.assertTrue(form.is_valid(), form.errors)
@@ -69,7 +69,7 @@ class DeploymentTests(TestCase):
         self.assertEqual(spec.resources.memory_mb, 128)
         self.assertEqual(spec.resources.cpus, 0.25)
         self.assertEqual(spec.healthcheck.command, "true")
-        self.assertEqual(spec.secrets[0].name, "db-password")
+        self.assertEqual(spec.secrets, ())
         self.assertEqual(spec.labels["traefik.http.routers.waggle-app-demo.rule"],
                          "Host(`demo.example.org`)")
         self.assertEqual(spec.labels["traefik.http.routers.waggle-app-demo.tls"], "true")

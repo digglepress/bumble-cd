@@ -1,6 +1,7 @@
 import re
 
 from django import forms
+from django.db import transaction
 from django.db.models import Q
 from django.utils.text import slugify
 
@@ -14,7 +15,14 @@ from apps.deployments.docker_settings import (
     relative_path,
     runtime_directory,
 )
-from apps.deployments.models import Application, Environment, Project, SourceConnection, Tag
+from apps.deployments.models import (
+    Application,
+    BackupStorageConnection,
+    Environment,
+    Project,
+    SourceConnection,
+    Tag,
+)
 from apps.deployments.sources import (
     image_host,
     registry_host,
@@ -35,7 +43,13 @@ HEALTH_LABELS = {
     "health_start_period": "Startup grace period (seconds)",
     "health_retries": "Retries",
 }
-HEALTH_HELP = {"healthcheck": "Optional shell command run inside the container. Exit code 0 means healthy."}
+HEALTH_HELP = {"healthcheck": "Container shell command. Exit code 0 means healthy."}
+HEALTH_HELP.update({
+    "health_interval": "How often Waggle runs the health check, in seconds.",
+    "health_timeout": "Time allowed for each check to finish.",
+    "health_start_period": "Grace period after startup before health failures count.",
+    "health_retries": "Failures in a row before marking a replica unhealthy.",
+})
 
 
 class HealthcheckFields:
@@ -83,7 +97,13 @@ class NameForm(StyledForm, forms.Form):
         values = {"name": self.cleaned_data["name"], "slug": self.slug}
         if self.project:
             return Environment.objects.create(project=self.project, **values)
-        return Project.objects.create(**values)
+        with transaction.atomic():
+            project = Project.objects.create(**values)
+            Environment.objects.bulk_create([
+                Environment(project=project, name=name, slug=slugify(name))
+                for name in ("Production", "Staging", "Testing")
+            ])
+        return project
 
 
 class ConnectionForm(StyledForm, forms.ModelForm):
@@ -149,6 +169,62 @@ class ConnectionForm(StyledForm, forms.ModelForm):
         return values
 
 
+class BackupStorageForm(StyledForm, forms.ModelForm):
+    secret_access_key = forms.CharField(
+        required=False, strip=False, max_length=4096,
+        widget=forms.PasswordInput(render_value=False),
+    )
+
+    class Meta:
+        model = BackupStorageConnection
+        fields = (
+            "name", "endpoint", "bucket", "region", "prefix", "access_key_id",
+            "secret_access_key", "path_style",
+        )
+        labels = {
+            "endpoint": "S3 endpoint",
+            "bucket": "Bucket",
+            "region": "Region",
+            "prefix": "Object key prefix",
+            "access_key_id": "Access key ID",
+            "secret_access_key": "Secret access key",
+            "path_style": "Use path-style addressing",
+        }
+        help_texts = {
+            "endpoint": "Leave blank for Amazon S3, or enter an S3-compatible endpoint URL.",
+            "bucket": "The bucket where Waggle writes backup archives.",
+            "region": "S3 region, such as us-east-1.",
+            "prefix": "Optional folder-like prefix for backup object keys.",
+            "access_key_id": "The access key used only for this backup destination.",
+            "secret_access_key": "Stored encrypted. Leave blank when editing to keep the current secret.",
+            "path_style": "Enable for providers that require path-style bucket URLs.",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["secret_access_key"].required = not bool(self.instance.pk)
+
+    def clean_endpoint(self):
+        return self.cleaned_data["endpoint"].rstrip("/")
+
+    def clean_prefix(self):
+        return self.cleaned_data["prefix"].strip().strip("/")
+
+    def clean_secret_access_key(self):
+        value = self.cleaned_data["secret_access_key"]
+        if not value and self.instance.pk:
+            return self.instance.secret_access_key
+        if any(char in value for char in ("\0", "\r", "\n")):
+            raise forms.ValidationError("Enter a single-line secret access key.")
+        return value
+
+    def clean(self):
+        values = super().clean()
+        if values.get("access_key_id") and not values.get("secret_access_key") and not self.instance.pk:
+            self.add_error("secret_access_key", "Enter the secret access key.")
+        return values
+
+
 class HealthcheckForm(StyledForm, HealthcheckFields, forms.ModelForm):
     class Meta:
         model = Application
@@ -161,11 +237,11 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
     tags = forms.CharField(required=False, max_length=800, help_text="Comma-separated tags.")
     container_command = ArgumentField(
         label="Command", required=False,
-        help_text="Overrides image CMD. Example: npm start or [\"npm\", \"start\"].",
+        help_text="Overrides the image command, such as npm start.",
     )
     container_entrypoint = ArgumentField(
         label="Entrypoint", required=False,
-        help_text="Overrides image ENTRYPOINT. Example: /usr/local/bin/entrypoint.sh.",
+        help_text="Overrides the image entrypoint, such as /start.sh.",
     )
 
     class Meta:
@@ -183,13 +259,18 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
             **HEALTH_LABELS,
         }
         help_texts = {
+            "slug": "Lowercase name for URLs and Docker Swarm.",
+            "connection": "Git provider or registry for this service.",
             "image": "Image reference such as nginx:1.27 or ghcr.io/org/api:latest.",
             "repository": "HTTPS Git URL ending in .git.",
-            "revision": "Full 40-character Git commit.",
-            "build_registry": "Registry where Waggle pushes this service’s built image.",
+            "revision": "Use HEAD for the latest commit or a 40-character SHA.",
+            "git_branch": "Branch to build. Waggle resolves it to the latest commit.",
+            "build_registry": "Registry for the built image.",
+            "port": "Container port that receives routed traffic.",
+            "replicas": "Number of identical container replicas to keep running.",
             "build_context": "Path from the repository root. Blank uses the root.",
             "dockerfile": "Path from the build directory. Blank uses Dockerfile.",
-            "container_workdir": "Absolute runtime directory, such as /app. Blank uses the image default.",
+            "container_workdir": "Absolute path inside the container, such as /app.",
             "container_user": "Optional user or user:group, such as 1000:1000.",
             "container_init": "Forward signals and reap child processes inside the container.",
             "build_target": "Optional Dockerfile stage name (buildx --target).",

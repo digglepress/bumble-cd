@@ -6,9 +6,10 @@ import re
 from django import forms
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-SECRET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 PLAIN_VALUE = re.compile(r"""[^\s#'"\\]*""")
 MAX_VARIABLES = 200
+VALUE_TYPES = {"single", "multiline"}
+INTERPOLATIONS = {"literal", "interpolate"}
 
 
 def add_variable(values, name, value):
@@ -60,6 +61,47 @@ def format_dotenv(values):
     )
 
 
+def parse_variable_items(items):
+    """Validate the structured environment-variable editor payload.
+
+    Values are kept separate from presentation metadata so callers can persist
+    the sensitive values in the encrypted JSON field while still retaining the
+    editor's type/runtime metadata.
+    """
+    if not isinstance(items, list):
+        raise ValueError("Enter a list of environment variables.")
+    values = {}
+    metadata = {}
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            raise ValueError(f"Variable {index}: enter an object.")
+        name = str(item.get("name", "")).strip()
+        value = item.get("value", "")
+        if not isinstance(value, str):
+            value = str(value)
+        try:
+            add_variable(values, name, value)
+        except ValueError as exc:
+            raise ValueError(f"Variable {index}: {exc}") from exc
+        value_type = item.get("value_type", "single")
+        interpolation = item.get("interpolation", "interpolate")
+        if value_type not in VALUE_TYPES:
+            raise ValueError(f"Variable {index}: choose a valid value type.")
+        if interpolation not in INTERPOLATIONS:
+            raise ValueError(f"Variable {index}: choose a valid interpolation mode.")
+        buildtime = item.get("buildtime", True)
+        runtime = item.get("runtime", True)
+        if not isinstance(buildtime, bool) or not isinstance(runtime, bool):
+            raise ValueError(f"Variable {index}: build and runtime flags must be boolean.")
+        metadata[name] = {
+            "value_type": value_type,
+            "interpolation": interpolation,
+            "buildtime": buildtime,
+            "runtime": runtime,
+        }
+    return values, metadata
+
+
 class TextVariablesForm(forms.Form):
     variables = forms.CharField(
         label="Environment variables", required=False, strip=False, max_length=250_000,
@@ -71,20 +113,6 @@ class TextVariablesForm(forms.Form):
             return parse_dotenv(self.cleaned_data["variables"])
         except ValueError as exc:
             raise forms.ValidationError(str(exc)) from exc
-
-
-class SwarmSecretsForm(forms.Form):
-    names = forms.CharField(
-        label="Swarm secrets", required=False, max_length=16384,
-        help_text="Enter existing Swarm secret names, one per line. Waggle mounts them as files under /run/secrets.",
-        widget=forms.Textarea(attrs={"class": "input mono", "rows": 3, "placeholder": "db-password"}),
-    )
-
-    def clean_names(self):
-        names = list(dict.fromkeys(self.cleaned_data["names"].split()))
-        if any(not SECRET_NAME.fullmatch(name) for name in names):
-            raise forms.ValidationError("Enter existing secret names using letters, numbers, periods, underscores or hyphens.")
-        return names
 
 
 class VariableForm(forms.Form):

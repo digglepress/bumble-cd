@@ -7,9 +7,22 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from django.db import connections
+
 
 class BackupError(RuntimeError):
     pass
+
+
+def dump_database(destination: Path) -> None:
+    """Create an online backup using the configured Waggle database backend."""
+    db = connections["default"]
+    if db.vendor == "postgresql":
+        dump_postgres(db.settings_dict, destination)
+    elif db.vendor == "sqlite":
+        copy_database(Path(db.settings_dict["NAME"]), destination)
+    else:
+        raise BackupError("Unsupported database backend.")
 
 
 def dump_postgres(config, destination: Path) -> None:

@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core import signing
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
@@ -17,6 +18,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core import audit
+from apps.core.access import has_permission
 from apps.core.logs import deployment_log_path
 from apps.core.management_panels import form_schema, panel_response
 from apps.core.orchestration import get_orchestrator
@@ -29,10 +31,10 @@ from apps.deployments.domains import (
     service_tls_enabled,
 )
 from apps.deployments.envvars import (
-    SwarmSecretsForm,
     TextVariablesForm,
     VariablesFormSet,
     format_dotenv,
+    parse_variable_items,
 )
 from apps.deployments.forms import (
     HEALTH_FIELDS,
@@ -142,10 +144,12 @@ def choose_source(request, env_id):
 
 
 @staff_required
-def connections(request):
-    return render(request, "deployments/connections.html", {
-        "connections": SourceConnection.objects.filter(kind=SourceConnection.Kind.REGISTRY).defer("credential"),
-    })
+@require_GET
+def integrations(request, section=None):
+    # ReactDashboardMiddleware serves the canonical page for authorized users.
+    if section is None:
+        raise PermissionDenied
+    return redirect(reverse("deployments:integrations", query=request.GET, fragment=section))
 
 
 @staff_required
@@ -153,7 +157,7 @@ def connections(request):
 def new_connection(request, kind):
     label = _kind_label(kind)
     if kind == SourceConnection.Kind.GIT and request.method == "GET" and not request.GET.get("manual"):
-        return redirect(reverse("deployments:git_integrations", query={"environment": request.GET.get("environment", "")}))
+        return redirect(reverse("deployments:integrations", query={"environment": request.GET.get("environment", "")}))
     form = ConnectionForm(request.POST if request.method == "POST" else None, kind=kind)
     if request.method == "POST" and form.is_valid():
         item = form.save()
@@ -164,7 +168,7 @@ def new_connection(request, kind):
             if kind == SourceConnection.Kind.REGISTRY and request.GET.get("for") == "build":
                 return redirect(reverse("deployments:new", args=[env, "git"], query={"build_registry": item.pk}))
             return redirect("deployments:new", env_id=env, kind=kind)
-        return redirect("deployments:git_integrations" if kind == SourceConnection.Kind.GIT else "deployments:connections")
+        return redirect(reverse("deployments:integrations", fragment="git" if kind == SourceConnection.Kind.GIT else "registries"))
     return _connection_form(request, form, f"Connect {label}")
 
 
@@ -173,7 +177,7 @@ def new_connection(request, kind):
 def edit_connection(request, pk):
     item = get_object_or_404(SourceConnection, pk=pk)
     if item.oauth_provider:
-        return redirect("deployments:git_integrations")
+        return redirect("deployments:integrations")
     form = ConnectionForm(
         request.POST if request.method == "POST" else None, kind=item.kind, instance=item,
     )
@@ -182,9 +186,7 @@ def edit_connection(request, pk):
         audit.record(request, "connection.update", target=item,
                      detail={"kind": item.kind, "host": item.host})
         messages.success(request, "Source connection saved.")
-        return redirect(
-            "deployments:git_integrations" if item.kind == SourceConnection.Kind.GIT else "deployments:connections",
-        )
+        return redirect(reverse("deployments:integrations", fragment="git" if item.kind == SourceConnection.Kind.GIT else "registries"))
     return _connection_form(request, form, f"Edit {item.get_kind_display()}")
 
 
@@ -200,7 +202,7 @@ def remove_registry(request, pk):
         messages.error(request, "This registry is used by a service. Choose another registry on that service first.")
     else:
         messages.success(request, "Registry connection removed.")
-    return redirect("deployments:connections")
+    return redirect(reverse("deployments:integrations", fragment="registries"))
 
 
 def _connection_form(request, form, heading):
@@ -238,53 +240,76 @@ def edit(request, pk=None, env_id=None, kind=None):
         request.POST if request.method == "POST" else None, instance=app, scope=scope, kind=kind,
         initial=initial,
     )
-    mounts = variables = secrets = inline_env = None
+    mounts = variables = inline_env = None
     if not app:
         mounts = MountFormSet(request.POST if "mounts-TOTAL_FORMS" in request.POST else None, prefix="mounts")
         variables = VariablesFormSet(
             request.POST if "variables-TOTAL_FORMS" in request.POST else None, prefix="variables",
         )
-        secrets = SwarmSecretsForm(request.POST if "secrets-names" in request.POST else None, prefix="secrets")
         if getattr(request, "management_panel", False):
             inline_env = TextVariablesForm(request.POST if "variables" in request.POST else None)
     if request.method == "POST" and all(
-        item.is_valid() for item in (form, mounts, variables, secrets, inline_env) if item is not None and item.is_bound
+        item.is_valid() for item in (form, mounts, variables, inline_env) if item is not None and item.is_bound
     ):
+        structured_environment = None
+        if inline_env is not None and inline_env.is_bound and request.POST.get("variables_items"):
+            try:
+                structured_environment = parse_variable_items(json.loads(request.POST["variables_items"]))
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                inline_env.add_error("variables", str(exc))
+        if inline_env is not None and inline_env.errors:
+            structured_environment = None
         if mounts is not None and mounts.is_bound:
             form.instance.volumes = mounts.mounts
         if variables is not None and variables.is_bound:
             form.instance.environment = variables.variables
         if inline_env is not None and inline_env.is_bound:
-            form.instance.environment = inline_env.cleaned_data["variables"]
-        if secrets is not None and secrets.is_bound:
-            form.instance.secret_names = secrets.cleaned_data["names"]
-        try:
-            with transaction.atomic():
-                item = form.save()
-        except IntegrityError:
-            form.add_error(None, "The service name or hostname is already in use.")
-        else:
-            audit.record(
-                request,
-                "service.update" if app else "service.create",
-                target=item,
-                detail={"kind": kind, "replicas": item.replicas, "port": item.port},
-            )
-            return redirect("deployments:detail" if app else "deployments:variables", pk=item.pk)
+            form.instance.environment = structured_environment[0] if structured_environment else inline_env.cleaned_data["variables"]
+            if structured_environment:
+                form.instance.environment_meta = structured_environment[1]
+        if not inline_env or not inline_env.errors:
+            try:
+                with transaction.atomic():
+                    item = form.save()
+            except IntegrityError:
+                form.add_error(None, "The service name or hostname is already in use.")
+            else:
+                audit.record(
+                    request,
+                    "service.update" if app else "service.create",
+                    target=item,
+                    detail={"kind": kind, "replicas": item.replicas, "port": item.port},
+                )
+                return redirect("deployments:detail" if app else "deployments:variables", pk=item.pk)
     if getattr(request, "management_panel", False):
-        links = [
-            {"label": "Git integrations", "href": reverse("deployments:git_integrations", query={"environment": scope.pk})},
-            {"label": "Container registries", "href": reverse("deployments:connections")},
-        ]
+        links = []
+        if has_permission(request.user, "integrations.manage"):
+            git = kind == SourceConnection.Kind.GIT
+            integration_url = reverse(
+                "deployments:integrations", query={"environment": scope.pk} if git else None,
+                fragment="git" if git else "registries",
+            )
+            links.append({"label": "Integrations", "href": integration_url})
         fields = form_schema(form, submit="Save service")
+        service_fields = (
+            ("connection", "repository", "git_branch", "slug", "revision", "tags", "submodule_connections")
+            if kind == SourceConnection.Kind.GIT else ("slug", "connection", "image", "tags")
+        )
+        docker_fields = [
+            name for name in form.fields if name not in (*service_fields, *HEALTH_FIELDS, "container_init")
+        ]
+        fields["groups"] = [
+            {"title": "Service configuration", "names": service_fields},
+            {"title": "Docker settings", "names": [*docker_fields, "container_init"]},
+        ]
         extra = {"git_accounts": list(form.oauth_accounts)}
         if inline_env:
-            environment_fields = form_schema(inline_env)["fields"] + form_schema(secrets)["fields"]
+            environment_fields = form_schema(inline_env)["fields"]
             fields["fields"].extend(environment_fields)
-            fields["groups"] = [
+            fields["groups"].extend([
                 {"title": "Health checks", "names": HEALTH_FIELDS},
                 {"title": "Environment variables", "names": [item["name"] for item in environment_fields]},
-            ]
+            ])
             extra["mount_fields"] = form_schema(mounts.empty_form)["fields"]
             extra["mounts"] = [form_schema(item)["fields"] for item in mounts.forms]
             fields["errors"].extend(mounts.non_form_errors())
@@ -292,7 +317,7 @@ def edit(request, pk=None, env_id=None, kind=None):
             f"Edit {app.slug}" if app else f"New service · {label}",
             sections=[fields], links=links, extra=extra,
             invalid=form.is_bound and bool(
-                fields["errors"] or any(item.errors for item in (form, mounts, inline_env, secrets) if item is not None)
+                fields["errors"] or any(item.errors for item in (form, mounts, inline_env) if item is not None)
             ),
         )
     return render(request, "deployments/form.html", {
@@ -301,7 +326,7 @@ def edit(request, pk=None, env_id=None, kind=None):
         "needs_build_registry": kind == SourceConnection.Kind.GIT and not settings.REGISTRY_HOST
         and not form.fields["build_registry"].queryset.exists(),
         "oauth_accounts": form.oauth_accounts,
-        "mounts": mounts, "variables": variables, "secrets": secrets,
+        "mounts": mounts, "variables": variables,
     })
 
 
@@ -327,26 +352,23 @@ def variables(request, pk):
     if mode not in {"form", "text"}:
         raise Http404
     data = request.POST if request.method == "POST" else None
-    secrets = SwarmSecretsForm(data if data is not None and "secrets-names" in data else None,
-                               prefix="secrets", initial={"names": "\n".join(app.secret_names)})
     if mode == "text":
         form = TextVariablesForm(data, initial={"variables": format_dotenv(app.environment)})
     else:
         initial = [{"name": name, "value": value} for name, value in app.environment.items()]
         form = VariablesFormSet(data, initial=initial, prefix="variables")
-    if data is not None and form.is_valid() and (not secrets.is_bound or secrets.is_valid()):
+    if data is not None and form.is_valid():
         app.environment = form.cleaned_data["variables"] if mode == "text" else form.variables
-        updates = ["environment", "updated_at"]
-        if secrets.is_bound:
-            app.secret_names = secrets.cleaned_data["names"]
-            updates.append("secret_names")
+        old_metadata = app.environment_meta or {}
+        app.environment_meta = {key: old_metadata[key] for key in app.environment if key in old_metadata}
+        updates = ["environment", "environment_meta", "updated_at"]
         app.save(update_fields=updates)
         audit.record(request, "service.variables", target=app,
                      detail={"mode": mode, "keys": sorted(app.environment)})
         messages.success(request, "Runtime variables saved. Deploy the service to apply them.")
         return redirect("deployments:detail", pk=pk)
     response = render(request, "deployments/variables.html", {
-        "app": app, "form": form, "mode": mode, "secrets": secrets,
+        "app": app, "form": form, "mode": mode,
     })
     response["Cache-Control"] = "no-store"
     return response
@@ -621,7 +643,7 @@ def notifications(request):
     if getattr(request, "management_panel", False):
         return panel_response("Notifications", rows=[
             {"title": f"{item.application.slug} · {item.status_label}",
-             "detail": item.updated_at.isoformat(),
+             "detail": ("New · " if not seen or item.updated_at > seen else "") + item.updated_at.isoformat(),
              "href": reverse("deployments:job", args=[item.application_id, item.pk])}
             for item in page
         ], extra={"action": {"label": "Mark all as read", "fields": {}}, "page": page.number,
