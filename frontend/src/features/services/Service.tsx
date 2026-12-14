@@ -124,21 +124,21 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
             <WaggleCard>
               <WaggleGroup justify="space-between" align="center" wrap="wrap">
                 <div>
-                  <WaggleText size="xs" c="dimmed" fw={600}>Replica health</WaggleText>
-                  <div style={{ marginTop: 4 }}>
+                  <WaggleText size="xs" fw={600}>Replica health</WaggleText>
+                  <div className="wg-replica-gauge">
                     {data.live
                       ? <ReplicaGauge running={data.live.running} desired={data.live.desired} />
                       : <span className="wg-gauge-ratio">—</span>}
                   </div>
                 </div>
                 {data.live && data.live.desired > 0 && (
-                  <div style={{ minWidth: 160, flex: '0 1 220px' }}>
+                  <div className="wg-service-progress">
                     <ProgressMeter value={data.live.running} max={data.live.desired} label="Running replicas" />
                   </div>
                 )}
               </WaggleGroup>
               {data.live && data.live.running !== data.live.desired && data.live.desired > 0 && (
-                <WaggleText size="sm" c="dimmed">
+                <WaggleText size="sm">
                   Swarm is converging this service. Deployment logs show the active pull or task step.
                 </WaggleText>
               )}
@@ -174,9 +174,9 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
               <div>
                 <span className="wg-help">Domains & ingress routes</span>
                 {data.domains.length === 0 ? (
-                  <p className="wg-help" style={{ margin: '4px 0 0' }}>No domains are routed to this service yet.</p>
+                  <p className="wg-help wg-no-domains">No domains are routed to this service yet.</p>
                 ) : (
-                  <div className="wg-domain-list" style={{ marginTop: 6 }}>
+                  <div className="wg-domain-list wg-domain-list--spaced">
                     {data.domains.map((domain) => (
                       <span className="wg-domain" key={domain}>
                         <span className="wg-help">{scheme.toUpperCase()}</span>
@@ -251,7 +251,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
             {bootstrap.staff && (
               <section className="wg-card wg-card--danger">
                 <h2 className="wg-card-title">Danger zone</h2>
-                <WaggleText size="sm" c="dimmed">
+                <WaggleText size="sm">
                   Stopping scales replicas to zero while keeping variables and volumes. Deleting the service cannot be undone.
                 </WaggleText>
                 <WaggleGroup>

@@ -169,7 +169,7 @@ function VariablesForm({ data, path, csrf }: {
         {error && <WaggleAlert color="red">{error}</WaggleAlert>}
         {message && <WaggleAlert color="green">{message}</WaggleAlert>}
         <WaggleGroup justify="space-between" align="center" wrap="wrap">
-          <WaggleText size="sm" c="dimmed">Values stay masked, or switch to the editor for a .env-style view.</WaggleText>
+          <WaggleText size="sm">Values stay masked, or switch to the editor for a .env-style view.</WaggleText>
           <WaggleGroup gap="sm" wrap="nowrap">
             <WaggleNativeSelect
               aria-label="Environment variable view"
@@ -182,7 +182,7 @@ function VariablesForm({ data, path, csrf }: {
         </WaggleGroup>
         {mode === 'list' ? (
           <WaggleStack gap="sm">
-            {items.length === 0 ? <WaggleText c="dimmed" size="sm">No environment variables configured.</WaggleText> : (
+            {items.length === 0 ? <WaggleText size="sm">No environment variables configured.</WaggleText> : (
               <div className="wg-table-wrap">
                 <WaggleTable className="wg-table" striped highlightOnHover>
                   <thead><tr><th>Key</th><th>Value</th><th>Scope</th><th aria-label="Actions" /></tr></thead>
@@ -190,12 +190,12 @@ function VariablesForm({ data, path, csrf }: {
                     <tr key={item.name}>
                       <td><code>{item.name}</code></td>
                       <td><code>{visible[item.name] ? item.value : '•'.repeat(Math.min(24, Math.max(8, item.value.length)))}</code></td>
-                      <td><WaggleText size="xs" c="dimmed">{item.buildtime ? 'build' : ''}{item.buildtime && item.runtime ? ' · ' : ''}{item.runtime ? 'runtime' : ''}</WaggleText></td>
+                      <td><WaggleText size="xs">{item.buildtime ? 'build' : ''}{item.buildtime && item.runtime ? ' · ' : ''}{item.runtime ? 'runtime' : ''}</WaggleText></td>
                       <td><WaggleGroup gap="xs" justify="flex-end" wrap="nowrap">
-                        <WaggleButton variant="subtle" size="xs" aria-label={visible[item.name] ? 'Hide value' : 'Show value'} onClick={() => setVisible((current) => ({ ...current, [item.name]: !current[item.name] }))}>{visible[item.name] ? <EyeOff size={15} /> : <Eye size={15} />}</WaggleButton>
-                        <WaggleButton variant="subtle" size="xs" aria-label="Copy value" onClick={() => void navigator.clipboard?.writeText(item.value)}><Copy size={15} /></WaggleButton>
-                        <WaggleButton variant="subtle" size="xs" aria-label="Edit variable" onClick={() => openEdit(index)}><Pencil size={15} /></WaggleButton>
-                        <WaggleButton variant="subtle" size="xs" color="red" aria-label="Delete variable" onClick={() => { setItems((current) => current.filter((_, row) => row !== index)); setDirty(true); }}><Trash2 size={15} /></WaggleButton>
+                        <WaggleButton variant="default" size="xs" aria-label={visible[item.name] ? 'Hide value' : 'Show value'} onClick={() => setVisible((current) => ({ ...current, [item.name]: !current[item.name] }))}>{visible[item.name] ? <EyeOff size={15} /> : <Eye size={15} />}</WaggleButton>
+                        <WaggleButton variant="default" size="xs" aria-label="Copy value" onClick={() => void navigator.clipboard?.writeText(item.value)}><Copy size={15} /></WaggleButton>
+                        <WaggleButton variant="default" size="xs" aria-label="Edit variable" onClick={() => openEdit(index)}><Pencil size={15} /></WaggleButton>
+                        <WaggleButton variant="default" size="xs" color="red" aria-label="Delete variable" onClick={() => { setItems((current) => current.filter((_, row) => row !== index)); setDirty(true); }}><Trash2 size={15} /></WaggleButton>
                       </WaggleGroup></td>
                     </tr>
                   ))}</tbody>
@@ -297,7 +297,7 @@ function VolumesForm({ data, path, csrf }: {
           )}
 
           {rows.length === 0 && (
-            <WaggleText size="sm" c="dimmed">No mounts configured. Add a named volume, host bind mount, or tmpfs below.</WaggleText>
+            <WaggleText size="sm">No mounts configured. Add a named volume, host bind mount, or tmpfs below.</WaggleText>
           )}
 
           {rows.map((row) => {

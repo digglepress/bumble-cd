@@ -73,7 +73,7 @@ export function Onboarding({ bootstrap }: { bootstrap: Bootstrap }) {
       {data?.keys.length === 0 && (
         <WaggleAlert color="yellow" title="SSH key required">
           Add an SSH private key before registering a remote host.
-          <div style={{ marginTop: 10 }}>
+          <div className="wg-alert-action">
             <WaggleButton component="a" href="/keys/add/" variant="default" size="xs">Add SSH key</WaggleButton>
           </div>
         </WaggleAlert>

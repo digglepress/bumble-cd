@@ -13,7 +13,7 @@ export const resourceTabSchema = z.object({
 
 export const bootstrapSchema = z.object({
   screen: z.enum(['login', 'account', 'dashboard', 'projects', 'project', 'environment', 'service', 'catalog', 'newProject', 'newEnvironment', 'deployment', 'cluster', 'servers',
-    'terminal', 'files', 'backups', 'integrations', 'registries', 'newRegistry', 'editRegistry', 'onboarding', 'serverDetail', 'oauthSetup', 'history', 'logs', 'containers', 'health', 'variables', 'volumes', 'panel']),
+    'terminal', 'files', 'backups', 'integrations', 'registries', 'newRegistry', 'editRegistry', 'backupStorage', 'newBackupStorage', 'editBackupStorage', 'onboarding', 'serverDetail', 'oauthSetup', 'history', 'logs', 'containers', 'health', 'variables', 'volumes', 'panel']),
   id: z.number().nullable(),
   panelPath: z.string().nullable().default(null),
   provider: z.string().nullable().default(null),

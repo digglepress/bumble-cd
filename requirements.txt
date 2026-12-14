@@ -1,5 +1,6 @@
 Django>=5.2,<6.0
 djangorestframework>=3.18.3,<4
+boto3>=1.35,<2
 docker>=7.1,<8
 huey>=2.5,<4
 paramiko>=3.5,<6

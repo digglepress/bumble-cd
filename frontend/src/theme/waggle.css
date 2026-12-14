@@ -1365,20 +1365,67 @@ a.wg-card-title:hover {
   background: var(--wg-surface-sunken);
 }
 
-.wg-meter > span {
-  display: block;
+.wg-meter .mantine-Progress-root {
   height: 100%;
-  border-radius: inherit;
-  background: var(--wg-success);
-  transition: width var(--wg-motion-base) var(--wg-ease);
+  background: transparent;
 }
 
-.wg-meter[data-tone="warning"] > span {
-  background: var(--wg-warning);
+.wg-service-progress-cell {
+  min-width: 160px;
 }
 
-.wg-meter[data-tone="danger"] > span {
-  background: var(--wg-danger);
+.wg-replica-select {
+  max-width: 360px;
+}
+
+.wg-terminal-replica {
+  flex: 0 1 260px;
+}
+
+.wg-terminal-path {
+  flex: 1 1 280px;
+}
+
+.wg-alert-action {
+  margin-top: 10px;
+}
+
+.wg-field-min-width {
+  min-width: 0;
+}
+
+.wg-secret-value {
+  flex: 1 1 260px;
+}
+
+.wg-detail-limit-form {
+  padding-top: 12px;
+  border-top: 1px solid var(--wg-border-subtle);
+}
+
+.wg-replica-gauge {
+  margin-top: 4px;
+}
+
+.wg-service-progress {
+  min-width: 160px;
+  flex: 0 1 220px;
+}
+
+.wg-no-domains {
+  margin: 4px 0 0;
+}
+
+.wg-domain-list--spaced {
+  margin-top: 6px;
+}
+
+.wg-checklist-state {
+  color: var(--wg-text-subtle);
+}
+
+.wg-checklist-state.is-done {
+  color: var(--wg-success);
 }
 
 /* ------------------------------ Lists ------------------------------ */

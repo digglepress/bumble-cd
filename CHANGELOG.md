@@ -23,6 +23,24 @@ All notable changes to Waggle are documented here. The format follows
 - When a slow pull finishes, the startup phase gets a fresh convergence window
   instead of being failed because the pull consumed the original timeout.
 
+## [1.0.35] - 2026-12-14
+
+### Added
+
+- Manage S3-compatible storage connections and choose a backup destination
+  for each database. Restores can fetch a missing local archive from S3.
+- Schedule hourly, daily, or weekly backups of Waggle's own database from
+  the control plane. Keep archives on the manager and optionally copy them to S3.
+
+### Changed
+
+- Select a Git connection, repository, and branch in one row. Repository
+  and branch lists load automatically. Select **Load more** in the repository
+  list to fetch the next page.
+- Service forms now have collapsible sections with Service configuration
+  open by default. Docker settings are grouped separately, and submodule
+  connections have their own row.
+
 ## [1.0.33] - 2026-12-14
 
 ### Fixed

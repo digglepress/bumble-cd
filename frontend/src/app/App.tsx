@@ -25,6 +25,7 @@ const Integrations = lazy(() => import('@/features/management/Integrations').the
 const OAuthSetup = lazy(() => import('@/features/management/Integrations').then((module) => ({ default: module.OAuthSetup })));
 const Registries = lazy(() => import('@/features/management/Integrations').then((module) => ({ default: module.Registries })));
 const RegistryForm = lazy(() => import('@/features/management/Integrations').then((module) => ({ default: module.RegistryForm })));
+const BackupStorage = lazy(() => import('@/features/management/BackupStorage').then((module) => ({ default: module.BackupStorage })));
 const Onboarding = lazy(() => import('@/features/management/Onboarding').then((module) => ({ default: module.Onboarding })));
 const ManagementPanel = lazy(() => import('@/features/management/Panel').then((module) => ({ default: module.ManagementPanel })));
 
@@ -48,6 +49,9 @@ function Page({ bootstrap }: { bootstrap: Bootstrap }) {
     case 'registries': return <Registries />;
     case 'newRegistry':
     case 'editRegistry': return <RegistryForm bootstrap={bootstrap} />;
+    case 'backupStorage':
+    case 'newBackupStorage':
+    case 'editBackupStorage': return <BackupStorage bootstrap={bootstrap} />;
     case 'oauthSetup': return <OAuthSetup bootstrap={bootstrap} />;
     case 'serverDetail': return <ServerDetail bootstrap={bootstrap} />;
     case 'onboarding': return <Onboarding bootstrap={bootstrap} />;

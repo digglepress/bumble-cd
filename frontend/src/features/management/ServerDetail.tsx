@@ -104,7 +104,7 @@ export function ServerDetail({ bootstrap }: { bootstrap: Bootstrap }) {
                   {data.availability === 'drain' && action('activate', 'Activate')}
                 </WaggleGroup>
                 {bootstrap.superuser && data.has_node && (
-                  <form method="post" action={base + 'memory/'} style={{ paddingTop: 12, borderTop: '1px solid var(--wg-border-subtle)' }}>
+                  <form method="post" action={base + 'memory/'} className="wg-detail-limit-form">
                     <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
                     <WaggleGroup align="end">
                       <WaggleTextInput
@@ -125,7 +125,7 @@ export function ServerDetail({ bootstrap }: { bootstrap: Bootstrap }) {
               <Section title="Removal">
                 <section className="wg-card wg-card--danger">
                   <h3 className="wg-card-title">Danger zone</h3>
-                  <WaggleText size="sm" c="dimmed">
+                  <WaggleText size="sm">
                     Removing {data.name} detaches it from Swarm membership and discards its bootstrap log.
                   </WaggleText>
                   <div>

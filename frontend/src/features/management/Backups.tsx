@@ -12,8 +12,10 @@ import {
 
 const dataSchema = z.object({
   name: z.string(), supported: z.boolean(), interval: z.number(), next_run: z.string().nullable(),
+  storage_id: z.number().nullable(),
+  storage_connections: z.array(z.object({ id: z.number(), name: z.string(), endpoint: z.string(), bucket: z.string(), region: z.string() })),
   runs: z.array(z.object({
-    id: z.number(), state: z.string(), label: z.string(), target: z.string(), error: z.string(),
+    id: z.number(), state: z.string(), label: z.string(), target: z.string(), error: z.string(), destination: z.string(),
     size: z.number(), created_at: z.string(), download: z.string().nullable(),
   })),
 });
@@ -24,6 +26,7 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
   const [revision, setRevision] = useState(0);
   const { data, error, refreshing } = useResource(endpoint + '?refresh=' + revision, dataSchema);
   const [interval, setInterval] = useState<string>();
+  const [storageId, setStorageId] = useState<string>();
   const [source, setSource] = useState<number>();
   const [target, setTarget] = useState('');
   const [problem, setProblem] = useState('');
@@ -53,7 +56,12 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Database / Protection"
         title="Database backups"
         subtitle={data?.name}
-        actions={<WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
+        actions={
+          <WaggleGroup>
+            <WaggleButton component="a" href="/apps/backup-storage/" variant="default">S3 connections</WaggleButton>
+            <WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>
+          </WaggleGroup>
+        }
         meta={refreshing ? <span className="wg-page-meta-item">Refreshing…</span> : undefined}
       />
 
@@ -70,7 +78,7 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
           <WaggleCard>
             <WaggleStack gap="sm">
               <WaggleGroup justify="space-between" align="center" wrap="wrap">
-                <WaggleText size="sm" c="dimmed">Backups are stored on the Waggle manager volume.</WaggleText>
+                <WaggleText size="sm">Choose an S3 destination for durable off-manager copies, or keep archives on the manager volume.</WaggleText>
                 {data.next_run && (
                   <span className="wg-badge wg-mono">
                     Next run: {new Date(data.next_run).toLocaleString()}
@@ -89,10 +97,24 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
                     { value: '168', label: 'Weekly' },
                   ]}
                 />
+                <WaggleNativeSelect
+                  label="Backup destination"
+                  value={storageId ?? String(data.storage_id ?? '')}
+                  onChange={(event) => setStorageId(event.currentTarget.value)}
+                  data={[
+                    { value: '', label: 'Manager volume only' },
+                    ...data.storage_connections.map((item) => ({
+                      value: String(item.id), label: `${item.name} · ${item.bucket}`,
+                    })),
+                  ]}
+                />
                 <WaggleButton
                   variant="default"
                   disabled={busy}
-                  onClick={() => void save({ action: 'schedule', interval: Number(interval ?? data.interval) })}
+                  onClick={() => void save({
+                    action: 'schedule', interval: Number(interval ?? data.interval),
+                    storage_id: Number(storageId ?? data.storage_id ?? 0),
+                  })}
                 >
                   Save schedule
                 </WaggleButton>
@@ -128,6 +150,7 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
                     <tr>
                       <th scope="col">Operation</th>
                       <th scope="col">Created</th>
+                      <th scope="col">Destination</th>
                       <th scope="col" className="wg-numeric">Size</th>
                       <th scope="col">State</th>
                       <th scope="col" className="wg-numeric"><span className="wg-visually-hidden">Actions</span></th>
@@ -143,6 +166,7 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
                           {run.error && <p className="wg-list-detail">{run.error}</p>}
                         </td>
                         <td className="wg-mono">{new Date(run.created_at).toLocaleString()}</td>
+                        <td>{run.destination}</td>
                         <td className="wg-numeric wg-mono">{run.size > 0 ? `${run.size.toLocaleString()} B` : '—'}</td>
                         <td><StatusBadge state={run.state} label={run.label} /></td>
                         <td className="wg-numeric">

@@ -55,8 +55,15 @@ class GitOAuthTests(TestCase):
             self.client.get(url, {"state": state, "code": "code"})
             exchange.assert_called_once()
             page = self.client.get(response["Location"])
-            self.assertContains(page, "git-repository-picker")
             self.assertNotContains(page, "private-token")
+            path = page.context["bootstrap"]["panelPath"]
+            self.assertEqual(path, f"panels/environments/{self.environment.pk}/new/git/")
+            panel = self.client.get(f"/api/ui/v1/{path}?{urlsplit(response['Location']).query}")
+            self.assertNotContains(panel, "private-token")
+            self.assertEqual(panel.json()["git_accounts"], [item.pk])
+            fields = {field["name"]: field["value"] for field in panel.json()["sections"][0]["fields"]}
+            self.assertEqual(fields["connection"], str(item.pk))
+            self.assertEqual((fields["repository"], fields["git_branch"]), ("", ""))
 
     def connection(self):
         return SourceConnection.objects.create(

@@ -20,7 +20,7 @@ def absolute_path(value):
 
 class MountForm(StyledForm, forms.Form):
     type = forms.ChoiceField(label="Mount type", choices=MOUNT_TYPES, initial="volume",
-                             help_text="Choose a named volume, host bind mount, or temporary memory mount.")
+                             help_text="Use a named volume, host path, or temporary memory.")
     target = forms.CharField(label="Container path", max_length=300, help_text="Absolute path, such as /data.")
     name = forms.CharField(label="Volume name", max_length=36, required=False,
                            help_text="Waggle prefixes this name with the service name.")

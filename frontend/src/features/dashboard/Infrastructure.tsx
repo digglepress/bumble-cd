@@ -145,7 +145,7 @@ export function Cluster() {
                         <tr key={service.name}>
                           <td><code>{service.name}</code></td>
                           <td><ReplicaGauge running={service.running} desired={service.desired} /></td>
-                          <td style={{ minWidth: 160 }}>
+                          <td className="wg-service-progress-cell">
                             <ProgressMeter value={service.running} max={service.desired} label={service.name + ' replicas'} />
                           </td>
                           <td>

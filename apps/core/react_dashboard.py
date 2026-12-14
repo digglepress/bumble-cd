@@ -43,6 +43,9 @@ STAFF_PAGES = {
     "deployments:database_backups": ("backups", Application),
     "deployments:git_integrations": ("integrations", None),
     "deployments:connections": ("registries", None),
+    "deployments:backup_storage": ("backupStorage", None),
+    "deployments:new_backup_storage": ("newBackupStorage", None),
+    "deployments:edit_backup_storage": ("editBackupStorage", None),
     "deployments:edit_connection": ("editRegistry", None),
     "deployments:new_connection": ("newRegistry", None),
     "deployments:git_setup": ("oauthSetup", None),
@@ -57,6 +60,8 @@ STAFF_ROUTE_PERMISSIONS = {
     "deployments:files": "services.browse_files", "deployments:database_backups": "backups.view",
     "deployments:git_integrations": "integrations.manage", "deployments:connections": "integrations.manage",
     "deployments:edit_connection": "integrations.manage", "deployments:new_connection": "integrations.manage",
+    "deployments:backup_storage": "backups.view", "deployments:new_backup_storage": "integrations.add",
+    "deployments:edit_backup_storage": "integrations.change",
         "deployments:git_setup": "integrations.manage", "servers:detail": "servers.view", "servers:add": "servers.add",
 }
 
@@ -312,6 +317,12 @@ def _breadcrumbs(route, kwargs, screen):
         ]
     if route == "deployments:connections":
         return [_crumb("Container registries")]
+    if route == "deployments:backup_storage":
+        return [_crumb("S3 connections")]
+    if route == "deployments:new_backup_storage":
+        return [_crumb("S3 connections", reverse("deployments:backup_storage")), _crumb("New connection")]
+    if route == "deployments:edit_backup_storage":
+        return [_crumb("S3 connections", reverse("deployments:backup_storage")), _crumb("Edit connection")]
     if route == "deployments:new_connection":
         return [
             _crumb("Container registries", reverse("deployments:connections")),

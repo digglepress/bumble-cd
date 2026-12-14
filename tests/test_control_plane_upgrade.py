@@ -68,7 +68,7 @@ class ControlPlaneUpgradeTests(TestCase):
         response = self.client.get("/api/ui/v1/panels/upgrade/")
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertEqual(len(payload["sections"]), 2)
+        self.assertEqual(len(payload["sections"]), 3)
         settings = payload["sections"][0]
         self.assertEqual(settings["submit"], "Save control-plane settings")
         self.assertEqual([field["name"] for field in settings["fields"]], ["domain", "public", "web_memory"])
@@ -86,6 +86,15 @@ class ControlPlaneUpgradeTests(TestCase):
         self.assertTrue(values["public"]["value"])
         self.assertEqual(values["web_memory"]["value"], "512")
         self.assertFalse(any(field["disabled"] for field in settings["fields"]))
+
+    def test_invalid_database_backup_schedule_stays_on_react_panel(self):
+        self.client.force_login(self.owner)
+        response = self.client.post("/api/ui/v1/panels/upgrade/", {
+            "action": "database_backup", "interval": "24", "storage_connection": "999",
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["sections"][2]["fields"][1]["name"], "storage_connection")
+        self.assertTrue(response.json()["sections"][2]["fields"][1]["errors"])
 
     def test_queue_is_exclusive_even_without_a_prior_status_check(self):
         upgrades.queue_upgrade("v1.0.2")

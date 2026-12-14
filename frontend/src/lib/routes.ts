@@ -15,7 +15,7 @@ export type NavItem = {
 
 export type NavGroup = { label: string; items: NavItem[] };
 
-const managementPrefixes = ['/apps/notifications/', '/apps/git-integrations/', '/apps/connections/'];
+const managementPrefixes = ['/apps/notifications/', '/apps/git-integrations/', '/apps/connections/', '/apps/backup-storage/'];
 
 export function isNavigationActive(href: string, path: string) {
   if (href === '/') return path === '/';
@@ -43,6 +43,7 @@ export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' |
         { label: 'Notifications', href: '/apps/notifications/', icon: Bell },
         { label: 'Git integrations', href: '/apps/git-integrations/', icon: GitBranch },
         { label: 'Container registries', href: '/apps/connections/', icon: Package },
+        { label: 'S3 connections', href: '/apps/backup-storage/', icon: Database },
         { label: 'SSH keys', href: '/keys/', icon: KeyRound },
         { label: 'Audit log', href: '/audit/', icon: ScrollText },
       ],
@@ -87,6 +88,9 @@ const screenTitles: Record<Bootstrap['screen'], string> = {
   registries: 'Container registries',
   newRegistry: 'New registry connection',
   editRegistry: 'Edit registry connection',
+  backupStorage: 'S3 connections',
+  newBackupStorage: 'New S3 connection',
+  editBackupStorage: 'Edit S3 connection',
   onboarding: 'Add server',
   serverDetail: 'Server',
   oauthSetup: 'OAuth setup',

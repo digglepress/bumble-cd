@@ -84,7 +84,7 @@ export function Catalog({ bootstrap }: { bootstrap: Bootstrap }) {
             )}
           </Section>
 
-          <WaggleText size="xs" c="dimmed">
+          <WaggleText size="xs">
             SQLite runs inside your application container. Mount a persistent volume for its database file.
           </WaggleText>
         </>

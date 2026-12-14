@@ -3,6 +3,7 @@
 import os
 import re
 import tempfile
+from datetime import timedelta
 from http.client import HTTPException
 from pathlib import Path
 from urllib.request import urlopen
@@ -13,15 +14,17 @@ from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from apps.core.access import has_permission
 from apps.core.management_panels import form_schema, panel_response
 from apps.deployments.domains import DomainError, normalize_hostname
+from apps.deployments.models import BackupStorageConnection
 
 from . import audit
-from .models import DeploymentPolicy
+from .models import ControlPlaneBackupSchedule, DeploymentPolicy
 from .version import BUILD_TAG, RELEASE_TAG
 
 BRIDGE = Path("/run/waggle-upgrade")
@@ -54,6 +57,25 @@ class DeploymentPolicyForm(forms.Form):
         super().__init__(*args, **kwargs)
         for name in ("convergence_timeout", "pull_timeout", "progress_interval"):
             self.fields[name].widget.attrs["class"] = "input"
+
+
+class ControlPlaneBackupForm(forms.Form):
+    interval = forms.TypedChoiceField(
+        label="Waggle database backup frequency", coerce=int,
+        choices=[(0, "Manual only"), (1, "Hourly"), (24, "Daily"), (168, "Weekly")],
+    )
+    storage_connection = forms.ModelChoiceField(
+        label="Backup destination", queryset=BackupStorageConnection.objects.none(),
+        required=False, empty_label="Keep backups on the manager volume",
+        help_text="Choose an S3 connection to copy each archive to object storage.",
+    )
+
+    def __init__(self, *args, schedule=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["storage_connection"].queryset = BackupStorageConnection.objects.all()
+        if schedule and not self.is_bound:
+            self.initial.setdefault("interval", schedule.interval_hours)
+            self.initial.setdefault("storage_connection", schedule.storage_connection_id)
 
 
 def host_settings():
@@ -146,6 +168,8 @@ def upgrade(request):
         )
     policy = DeploymentPolicy.current()
     policy_form = DeploymentPolicyForm(initial={name: getattr(policy, name) for name in DeploymentPolicyForm.base_fields})
+    backup_schedule = ControlPlaneBackupSchedule.objects.select_related("storage_connection").filter(pk=1).first()
+    backup_form = ControlPlaneBackupForm(schedule=backup_schedule)
     installed = release_order(BUILD_TAG)
     available = latest_release() if not busy and installed else ""
     candidate = release_order(available)
@@ -160,6 +184,28 @@ def upgrade(request):
                 DeploymentPolicy.objects.update_or_create(pk=1, defaults=policy_form.cleaned_data)
                 audit.record(request, "control_plane.deployment_policy_saved", detail=policy_form.cleaned_data)
                 messages.success(request, "Deployment policy saved.")
+                return redirect("core:upgrade")
+        elif action == "database_backup":
+            backup_form = ControlPlaneBackupForm(request.POST, schedule=backup_schedule)
+            if backup_form.is_valid():
+                hours = backup_form.cleaned_data["interval"]
+                if hours:
+                    ControlPlaneBackupSchedule.objects.update_or_create(
+                        pk=1,
+                        defaults={
+                            "interval_hours": hours,
+                            "storage_connection": backup_form.cleaned_data["storage_connection"],
+                            "next_run": timezone.now() + timedelta(hours=hours),
+                            "last_error": "",
+                        },
+                    )
+                else:
+                    ControlPlaneBackupSchedule.objects.filter(pk=1).delete()
+                audit.record(request, "control_plane.database_backup_saved", detail={
+                    "interval_hours": hours,
+                    "storage_connection_id": getattr(backup_form.cleaned_data["storage_connection"], "pk", None),
+                })
+                messages.success(request, "Waggle database backup schedule saved.")
                 return redirect("core:upgrade")
         elif action == "settings":
             if busy or phase == "unavailable" or not settings_available:
@@ -189,17 +235,20 @@ def upgrade(request):
                 messages.error(request, "The upgrade service could not accept the request.")
             else:
                 audit.record(request, "control_plane.upgrade_requested", detail={"version": available})
-        if action not in {"settings", "deployment_policy"}:
+        if action not in {"settings", "deployment_policy", "database_backup"}:
             return redirect("core:upgrade")
 
     if getattr(request, "management_panel", False):
         note = f"Installed version {BUILD_TAG}" if installed else "Development build"
         if not settings_available:
             note += " Host settings are unavailable until the manager installation is refreshed."
-        return panel_response("Control plane", sections=[
+        sections = [
             form_schema(settings_form, submit="Save control-plane settings", fixed={"action": "settings"}),
             form_schema(policy_form, submit="Save deployment policy", fixed={"action": "deployment_policy"}),
-        ], rows=[{"title": "Upgrade status", "detail": f"{phase} {target or ''}".strip()}],
+        ]
+        sections.append(form_schema(backup_form, submit="Save database backup schedule", fixed={"action": "database_backup"}))
+        return panel_response("Control plane", sections=sections,
+            rows=[{"title": "Upgrade status", "detail": f"{phase} {target or ''}".strip()}],
             links=[{"label": "Release notes", "href": f"{RELEASES}/tag/{available}" if available else RELEASES}],
             extra={"note": note,
                    "action": {"label": f"Upgrade to {available}", "fields": {"version": available}}
@@ -217,4 +266,5 @@ def upgrade(request):
         "settings_form": settings_form,
         "settings_available": settings_available,
         "policy_form": policy_form,
+        "backup_form": backup_form,
     })

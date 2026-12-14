@@ -23,10 +23,11 @@ from apps.deployments.envvars import (
     parse_dotenv,
     parse_variable_items,
 )
-from apps.deployments.forms import HEALTH_FIELDS, ConnectionForm, HealthcheckForm
+from apps.deployments.forms import HEALTH_FIELDS, BackupStorageForm, ConnectionForm, HealthcheckForm
 from apps.deployments.live_logs import runtime_tail
 from apps.deployments.models import (
     Application,
+    BackupStorageConnection,
     DatabaseBackupRun,
     DatabaseBackupSchedule,
     SourceConnection,
@@ -95,13 +96,18 @@ class Backups(StaffView):
             "name": app.slug, "supported": app.database_engine in SUPPORTED,
             "interval": schedule.interval_hours if schedule else 0,
             "next_run": schedule.next_run.isoformat() if schedule else None,
+            "storage_id": app.backup_storage_id,
+            "storage_connections": list(BackupStorageConnection.objects.values(
+                "id", "name", "endpoint", "bucket", "region",
+            )),
             "runs": [{
                 "id": run.pk, "state": run.state, "label": run.get_state_display(),
                 "target": run.target, "error": run.error, "size": run.size,
                 "created_at": run.created_at.isoformat(),
+                "destination": run.storage_connection.name if run.storage_connection_id else "Manager volume",
                 "download": reverse("deployments:download_database_backup", args=[pk, run.pk])
                 if run.state == run.State.READY and not run.source_id else None,
-            } for run in app.backup_runs.order_by("-pk")[:50]],
+            } for run in app.backup_runs.select_related("storage_connection").order_by("-pk")[:50]],
         })
 
     def post(self, request, pk):
@@ -110,17 +116,25 @@ class Backups(StaffView):
             raise serializers.ValidationError({"action": "Choose a backup operation."})
         action = request.data.get("action")
         if action == "schedule":
-            form = BackupScheduleForm(request.data)
+            payload = request.data.copy()
+            if "storage_id" in payload:
+                payload["storage_connection"] = payload.get("storage_id") or ""
+            form = BackupScheduleForm(payload)
             if not form.is_valid():
                 return Response({"errors": form.errors.get_json_data()}, status=400)
             hours = form.cleaned_data["interval"]
+            storage = form.cleaned_data["storage_connection"]
+            app.backup_storage = storage
+            app.save(update_fields=["backup_storage", "updated_at"])
             if hours:
                 DatabaseBackupSchedule.objects.update_or_create(application=app, defaults={
                     "interval_hours": hours, "next_run": timezone.now() + timedelta(hours=hours),
                 })
             else:
                 DatabaseBackupSchedule.objects.filter(application=app).delete()
-            audit.record(request, "database.backup.schedule", target=app, detail={"interval_hours": hours})
+            audit.record(request, "database.backup.schedule", target=app, detail={
+                "interval_hours": hours, "storage_connection_id": storage.pk if storage else None,
+            })
             return Response({"message": "Backup schedule saved."})
         if action not in ("backup", "restore"):
             raise serializers.ValidationError({"action": "Choose a backup operation."})
@@ -134,7 +148,10 @@ class Backups(StaffView):
             target = form.cleaned_data["target"]
         try:
             with transaction.atomic():
-                run = DatabaseBackupRun.objects.create(application=app, source=source, target=target)
+                run = DatabaseBackupRun.objects.create(
+                    application=app, source=source, target=target,
+                    storage_connection_id=app.backup_storage_id,
+                )
                 transaction.on_commit(lambda: enqueue(run))
         except IntegrityError:
             return Response({"error": "A database operation is already queued or running."}, status=409)
@@ -221,6 +238,52 @@ class Registries(StaffView):
         audit.record(request, "connection.update" if instance else "connection.create", target=item,
                      detail={"kind": item.kind, "host": item.host})
         return Response({"id": item.pk}, status=200 if instance else 201)
+
+
+class BackupStorageConnections(StaffView):
+    @staticmethod
+    def permission_for_request(request):
+        if request.method == "GET":
+            return "backups.view"
+        data = request.data if isinstance(request.data, dict) else {}
+        if data.get("action") == "delete":
+            return "integrations.delete"
+        return "integrations.change" if request.parser_context and request.parser_context.get("kwargs", {}).get("pk") else "integrations.add"
+
+    @staticmethod
+    def serialize(item):
+        return {
+            "id": item.pk, "name": item.name, "endpoint": item.endpoint,
+            "bucket": item.bucket, "region": item.region, "prefix": item.prefix,
+            "access_key_id": item.access_key_id, "path_style": item.path_style,
+            "configured": bool(item.secret_access_key),
+        }
+
+    def get(self, request, pk=None):
+        items = BackupStorageConnection.objects.all()
+        if pk is not None:
+            return Response(self.serialize(get_object_or_404(items, pk=pk)))
+        return Response([self.serialize(item) for item in items])
+
+    def post(self, request, pk=None):
+        instance = get_object_or_404(BackupStorageConnection, pk=pk) if pk is not None else None
+        if not isinstance(request.data, dict):
+            raise serializers.ValidationError("Send an object containing the S3 connection settings.")
+        if request.data.get("action") == "delete":
+            if instance is None:
+                raise Http404
+            label = instance.name
+            instance.delete()
+            audit.record(request, "backup_storage.delete", detail={"name": label})
+            return Response({"message": "S3 connection removed."})
+        form = BackupStorageForm(request.data, instance=instance)
+        if not form.is_valid():
+            return Response({"errors": form.errors.get_json_data()}, status=400)
+        item = form.save()
+        audit.record(request, "backup_storage.update" if instance else "backup_storage.create", detail={
+            "id": item.pk, "name": item.name, "bucket": item.bucket,
+        })
+        return Response(self.serialize(item), status=200 if instance else 201)
 
 
 class ServiceInspection(StaffView):
@@ -395,4 +458,6 @@ urlpatterns = [
     path("integrations/", Integrations.as_view()),
     path("registries/", Registries.as_view()),
     path("registries/<int:pk>/", Registries.as_view()),
+    path("backup-storage/", BackupStorageConnections.as_view()),
+    path("backup-storage/<int:pk>/", BackupStorageConnections.as_view()),
 ]

@@ -6,7 +6,7 @@ import {
 
 import {
   WaggleAlert, WaggleAnchor, WaggleButton, WaggleCard, WaggleGroup, WaggleModal,
-  WaggleSkeleton, WaggleStack, WaggleText, WaggleTextInput, WaggleTitle,
+  WaggleProgress, WaggleSkeleton, WaggleStack, WaggleText, WaggleTextInput, WaggleTitle,
 } from './primitives';
 
 /* ------------------------------- Headers ------------------------------- */
@@ -270,18 +270,15 @@ export function ProgressMeter({ value, max, label }: { value: number; max: numbe
   const percent = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   const tone = percent === 100 ? 'success' : percent > 0 ? 'warning' : 'danger';
   return (
-    <div>
-      <div
-        className="wg-meter"
-        data-tone={tone === 'success' ? undefined : tone}
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={value}
-        aria-label={label ?? `${value} of ${max}`}
-      >
-        <span style={{ width: `${percent}%` }} />
-      </div>
+    <div
+      className="wg-meter"
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      aria-label={label ?? `${value} of ${max}`}
+    >
+      <WaggleProgress value={percent} color={tone === 'success' ? 'green' : tone === 'warning' ? 'yellow' : 'red'} size="xs" radius="xl" />
     </div>
   );
 }
@@ -694,7 +691,7 @@ export function Checklist({ items }: { items: { label: string; done: boolean }[]
     <ul className="wg-list">
       {items.map((item) => (
         <li className="wg-list-item" key={item.label}>
-          <span style={{ color: item.done ? 'var(--wg-success)' : 'var(--wg-text-subtle)' }} aria-hidden="true">
+          <span className={`wg-checklist-state${item.done ? ' is-done' : ''}`} aria-hidden="true">
             {item.done ? <CheckCircle2 size={17} strokeWidth={1.75} /> : <ArrowRight size={17} strokeWidth={1.75} />}
           </span>
           <span className="wg-list-main"><span className="wg-list-title">{item.label}</span></span>

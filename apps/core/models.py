@@ -128,6 +128,26 @@ class DeploymentPolicy(models.Model):
         )
 
 
+class ControlPlaneBackupSchedule(models.Model):
+    """The singleton schedule for backing up Waggle's own database."""
+
+    interval_hours = models.PositiveSmallIntegerField(
+        default=24, choices=[(1, "Hourly"), (24, "Daily"), (168, "Weekly")],
+    )
+    storage_connection = models.ForeignKey(
+        "deployments.BackupStorageConnection", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="control_plane_schedules",
+    )
+    next_run = models.DateTimeField()
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_success_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=240, blank=True)
+    last_storage_key = models.CharField(max_length=500, blank=True)
+
+    def __str__(self):
+        return "Waggle database backup schedule"
+
+
 class APIToken(models.Model):
     """A scoped bearer token for automation.
 

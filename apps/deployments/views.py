@@ -285,14 +285,25 @@ def edit(request, pk=None, env_id=None, kind=None):
             {"label": "Container registries", "href": reverse("deployments:connections")},
         ]
         fields = form_schema(form, submit="Save service")
+        service_fields = (
+            ("connection", "repository", "git_branch", "slug", "revision", "tags", "submodule_connections")
+            if kind == SourceConnection.Kind.GIT else ("slug", "connection", "image", "tags")
+        )
+        docker_fields = [
+            name for name in form.fields if name not in (*service_fields, *HEALTH_FIELDS, "container_init")
+        ]
+        fields["groups"] = [
+            {"title": "Service configuration", "names": service_fields},
+            {"title": "Docker settings", "names": [*docker_fields, "container_init"]},
+        ]
         extra = {"git_accounts": list(form.oauth_accounts)}
         if inline_env:
             environment_fields = form_schema(inline_env)["fields"]
             fields["fields"].extend(environment_fields)
-            fields["groups"] = [
+            fields["groups"].extend([
                 {"title": "Health checks", "names": HEALTH_FIELDS},
                 {"title": "Environment variables", "names": [item["name"] for item in environment_fields]},
-            ]
+            ])
             extra["mount_fields"] = form_schema(mounts.empty_form)["fields"]
             extra["mounts"] = [form_schema(item)["fields"] for item in mounts.forms]
             fields["errors"].extend(mounts.non_form_errors())

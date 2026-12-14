@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from huey import crontab
 
+from apps.core.backup_storage import BackupStorageError, download_file, upload_file
 from apps.core.orchestration import get_orchestrator
 from apps.deployments.database_templates import DATABASE_TEMPLATES
 from apps.deployments.models import DatabaseBackupRun, DatabaseBackupSchedule
@@ -79,7 +80,10 @@ def execute(run):
             raise BackupError("This backup is unavailable.")
         if not TARGET.fullmatch(run.target) or run.target.casefold() == database.casefold():
             raise BackupError("Choose a fresh database name.")
-        with archive_path(run.source).open("rb") as dump:
+        source_path = archive_path(run.source)
+        if not source_path.exists() and run.source.storage_connection_id and run.source.storage_key:
+            download_file(run.source.storage_connection, run.source.storage_key, source_path)
+        with source_path.open("rb") as dump:
             if hashlib.file_digest(dump, "sha256").hexdigest() != run.source.checksum:
                 raise BackupError("The backup checksum did not match.")
             dump.seek(0)
@@ -112,6 +116,11 @@ def execute(run):
         with temporary.open("rb") as dump:
             run.checksum = hashlib.file_digest(dump, "sha256").hexdigest()
         temporary.replace(path)
+        if run.storage_connection_id:
+            run.storage_key = upload_file(
+                run.storage_connection, path,
+                f"databases/{app.slug}/{path.name}",
+            )
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -120,12 +129,14 @@ def execute(run):
 def run_backup(pk):
     if not DatabaseBackupRun.objects.filter(pk=pk, state="queued").update(state="running", updated_at=timezone.now()):
         return
-    run = DatabaseBackupRun.objects.select_related("application", "source").get(pk=pk)
+    run = DatabaseBackupRun.objects.select_related(
+        "application", "source", "source__storage_connection", "storage_connection",
+    ).get(pk=pk)
     try:
         execute(run)
     except BackupError as exc:
         run.state, run.error = run.State.FAILED, str(exc)
-    except (OSError, OrchestratorError, subprocess.SubprocessError):
+    except (OSError, OrchestratorError, subprocess.SubprocessError, BackupStorageError):
         run.state, run.error = run.State.FAILED, "Could not access the database client or backup storage."
     except Exception:
         run.state, run.error = run.State.FAILED, "The backup worker encountered an unexpected error."
@@ -133,7 +144,7 @@ def run_backup(pk):
     else:
         run.state = run.State.READY
     finally:
-        run.save(update_fields=["state", "error", "size", "checksum", "updated_at"])
+        run.save(update_fields=["state", "error", "size", "checksum", "storage_key", "updated_at"])
 
 
 def enqueue(run):
@@ -152,7 +163,7 @@ def schedule_backups():
     DatabaseBackupRun.objects.filter(state="running", updated_at__lt=stale).update(
         state="failed", error="The worker did not finish the operation.", updated_at=now,
     )
-    schedules = DatabaseBackupSchedule.objects.filter(
+    schedules = DatabaseBackupSchedule.objects.select_related("application").filter(
         next_run__lte=now, application__database_engine__in=SUPPORTED,
     )
     for schedule in schedules:
@@ -162,7 +173,10 @@ def schedule_backups():
                     next_run=now + timedelta(hours=schedule.interval_hours),
                 ):
                     continue
-                run = DatabaseBackupRun.objects.create(application_id=schedule.application_id)
+                run = DatabaseBackupRun.objects.create(
+                    application_id=schedule.application_id,
+                    storage_connection_id=schedule.application.backup_storage_id,
+                )
                 transaction.on_commit(lambda pk=run.pk: enqueue(DatabaseBackupRun(pk=pk)))
         except IntegrityError:
             continue
