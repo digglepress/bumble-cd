@@ -31,6 +31,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Only feature merges compare ancestry with the promotion branches.
+          fetch-depth: ${{ (github.base_ref == 'development' || github.ref == 'refs/heads/development') && '0' || '1' }}
       - run: node --test .github/scripts/git-flow.test.cjs
       - uses: actions/github-script@v8
         id: flow

@@ -10,6 +10,8 @@ git fetch origin --prune
 git switch --no-track -c feature/your-implementation-title origin/development
 ```
 
+If a feature needs an update, bring in `origin/development`. CI rejects features that contain commits from the first-parent history of `testing` or `main` that are absent from `development`. A feature can start from an earlier development commit.
+
 ## Deliver changes through pull requests
 
 Never push changes directly to `development`, `testing` or `main`. Never force-push these branches. Use the following sequence, with a separate pull request for each step.
@@ -32,4 +34,8 @@ Fetch `origin` again and confirm the verified merge commit is still the tip of `
 
 ## Repository settings
 
-Protect `development`, `testing` and `main` in GitHub with required pull requests and the **Git flow gate** status check. Restrict creation of release tags to trusted maintainers. The workflows check merged commits again on push. GitHub rules enforce the requirements before a merge.
+- [Waggle pull requests and CI](https://github.com/digglepress/waggle/rules/29469374) requires pull requests, merge commits and **Git flow gate** from GitHub Actions on `development`, `testing` and `main`. It blocks force pushes and deletions. Keep the bypass list empty.
+- [Waggle immutable release tags](https://github.com/digglepress/waggle/rules/29476848) requires the same check when creating a `v*` tag and blocks updates, force pushes and deletions for everyone. Restrict creation to trusted maintainers in a separate rule so they cannot bypass the checks.
+- The gate runs on all three branches. Before tagging, verify the exact `main` tip as described above. A tag on another passing commit can still fail the release workflow and cannot be moved.
+
+When changing the workflow, run `node --test .github/scripts/git-flow.test.cjs`. Keep the required check name and GitHub Actions source in sync with both rulesets.
