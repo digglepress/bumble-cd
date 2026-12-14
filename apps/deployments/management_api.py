@@ -85,10 +85,13 @@ class Backups(StaffView):
     def permission_for_request(request):
         if request.method == "GET":
             return "backups.view"
-        action = request.data.get("action")
+        action = request.data.get("action") if isinstance(request.data, dict) else None
+        if not isinstance(action, str):
+            return "backups.manage"
         return {"backup": "backups.create", "restore": "backups.restore", "schedule": "backups.change_schedule"}.get(
             action, "backups.manage",
         )
+
     def get(self, request, pk):
         app = get_object_or_404(Application.objects.exclude(database_engine=""), pk=pk)
         schedule = DatabaseBackupSchedule.objects.filter(application=app).first()

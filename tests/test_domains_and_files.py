@@ -83,7 +83,9 @@ class DomainsAndFilesViewsTests(TestCase):
         domain = self.app.domains.get(hostname="api.example.org")
         edit = reverse("deployments:edit_domain", args=[self.app.pk, domain.pk])
         with patch("apps.deployments.views.owned_service", return_value=None):
-            self.assertContains(self.client.get(edit), 'value="api.example.org"')
+            panel = self.client.get(f"/api/ui/v1/panels/services/{self.app.pk}/domains/{domain.pk}/").json()
+            fields = {field["name"]: field["value"] for field in panel["sections"][0]["fields"]}
+            self.assertEqual(fields["hostname"], "api.example.org")
         self.assertRedirects(self.client.post(edit, {"hostname": "app.example.org"}), url,
                              fetch_redirect_response=False)
         job = self.app.deployments.latest("pk")
@@ -128,25 +130,28 @@ class DomainsAndFilesViewsTests(TestCase):
     def test_rejects_assigned_domains_and_rule_injection(self):
         other = Application.objects.create(scope=self.env, slug="web")
         other.domains.create(hostname="claimed.example.org")
-        url = reverse("deployments:domains", args=[self.app.pk])
+        url = f"/api/ui/v1/panels/services/{self.app.pk}/domains/"
         with patch("apps.deployments.views.owned_service", return_value=None):
             claimed = self.client.post(url, {"hostname": "claimed.example.org"})
             invalid = self.client.post(url, {"hostname": "bad.example.org`) || Host(`other.org"})
-        self.assertContains(claimed, "already assigned")
-        self.assertContains(invalid, "Enter DNS hostnames")
+        self.assertContains(claimed, "already assigned", status_code=400)
+        self.assertContains(invalid, "Enter DNS hostnames", status_code=400)
         self.assertFalse(self.app.domains.exists())
 
     def test_overview_opens_the_live_domain_not_pending_configuration(self):
         self.app.domains.create(hostname="pending.example.org")
         Deployment.objects.create(application=self.app, state=Deployment.State.SUBMITTED, spec={})
-        live = ServiceInfo("service-id", "api", "nginx", "replicated", 1, 1, labels={
-            "waggle.domains": "live.example.org",
+        from apps.core.orchestration import ClusterStatus
+        from apps.deployments.services import service_name
+
+        live = ServiceInfo("service-id", service_name(self.app), "nginx", "replicated", 1, 1, labels={
+            "waggle.app-id": str(self.app.pk), "waggle.domains": "live.example.org",
             "traefik.http.routers.api.tls": "true",
         })
-        with patch("apps.deployments.views.owned_service", return_value=live):
-            page = self.client.get(reverse("deployments:detail", args=[self.app.pk]))
-        self.assertContains(page, "Open live.example.org")
-        self.assertContains(page, 'href="https://live.example.org"')
+        with patch("apps.deployments.ui_api.cluster_status", return_value=ClusterStatus(ok=True, services=[live])):
+            page = self.client.get(f"/api/ui/v1/services/{self.app.pk}/")
+        self.assertEqual(page.json()["domains"], ["live.example.org"])
+        self.assertTrue(page.json()["route_tls"])
         self.assertNotContains(page, "pending.example.org")
 
     def test_rollback_domains_must_still_be_assigned_and_not_routed_elsewhere(self):

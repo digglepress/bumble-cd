@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Copy, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -224,15 +225,15 @@ function VariablesForm({ data, path, csrf }: {
       <WaggleModal size="lg" opened={modalOpen} onClose={() => setModalOpen(false)} title={editing === null ? 'New environment variable' : 'Edit environment variable'}>
         <WaggleStack gap="md">
           {formError && <WaggleAlert color="red">{formError}</WaggleAlert>}
-          <WaggleTextInput label="Name" required value={draft.name} placeholder="APP_MODE" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, name: event.currentTarget.value }))} />
-          <WaggleTextInput label="Value" required value={draft.value} placeholder="production" onPaste={pasteMultiple} onChange={(event) => setDraft((current) => ({ ...current, value: event.currentTarget.value }))} />
+          <WaggleTextInput label="Name" required value={draft.name} placeholder="APP_MODE" onPaste={pasteMultiple} onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })} />
+          <WaggleTextInput label="Value" required value={draft.value} placeholder="production" onPaste={pasteMultiple} onChange={(event) => setDraft({ ...draft, value: event.currentTarget.value })} />
           <div className="wg-grid wg-grid-2">
-            <WaggleNativeSelect label="Value type" value={draft.value_type} data={[{ value: 'single', label: 'Single line' }, { value: 'multiline', label: 'Multiline' }]} onChange={(event) => setDraft((current) => ({ ...current, value_type: event.currentTarget.value as VariableItem['value_type'] }))} />
-            <WaggleNativeSelect label="Interpolation" value={draft.interpolation} data={[{ value: 'interpolate', label: 'Interpolate $VARIABLES' }, { value: 'literal', label: 'Literal value' }]} onChange={(event) => setDraft((current) => ({ ...current, interpolation: event.currentTarget.value as VariableItem['interpolation'] }))} />
+            <WaggleNativeSelect label="Value type" value={draft.value_type} data={[{ value: 'single', label: 'Single line' }, { value: 'multiline', label: 'Multiline' }]} onChange={(event) => setDraft({ ...draft, value_type: event.currentTarget.value as VariableItem['value_type'] })} />
+            <WaggleNativeSelect label="Interpolation" value={draft.interpolation} data={[{ value: 'interpolate', label: 'Interpolate $VARIABLES' }, { value: 'literal', label: 'Literal value' }]} onChange={(event) => setDraft({ ...draft, interpolation: event.currentTarget.value as VariableItem['interpolation'] })} />
           </div>
           <div className="wg-grid wg-grid-2">
-            <WaggleCheckbox label="Available during build" checked={draft.buildtime} onChange={(event) => setDraft((current) => ({ ...current, buildtime: event.currentTarget.checked }))} />
-            <WaggleCheckbox label="Available in the container" checked={draft.runtime} onChange={(event) => setDraft((current) => ({ ...current, runtime: event.currentTarget.checked }))} />
+            <WaggleCheckbox label="Available during build" checked={draft.buildtime} onChange={(event) => setDraft({ ...draft, buildtime: event.currentTarget.checked })} />
+            <WaggleCheckbox label="Available in the container" checked={draft.runtime} onChange={(event) => setDraft({ ...draft, runtime: event.currentTarget.checked })} />
           </div>
           <WaggleGroup justify="flex-end">
             <WaggleButton variant="default" onClick={() => setModalOpen(false)}>Cancel</WaggleButton>
@@ -262,7 +263,14 @@ function VolumesForm({ data, path, csrf }: {
 
   function update(key: number, changes: Partial<z.infer<typeof mount>>) {
     setDirty(true);
-    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...changes } : row)));
+    setRows((current) => current.map((row) => {
+      if (row.key !== key) return row;
+      if (changes.type && changes.type !== row.type) {
+        // Drop options specific to the previous kind of mount.
+        return { key, type: changes.type, target: row.target, read_only: row.read_only };
+      }
+      return { ...row, ...changes };
+    }));
   }
 
   function removeRow(row: (typeof rows)[number]) {
@@ -407,7 +415,7 @@ export function RuntimeSettings({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Service / Runtime"
         title={bootstrap.screen === 'variables' ? 'Environment variables' : 'Volumes'}
         subtitle={data?.name}
-        actions={<WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
+        actions={<WaggleButton component={Link} to={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
       />
       {error && data && <WaggleAlert color="red">{error.message}</WaggleAlert>}
       {!data && !error && <LoadingState label="Loading runtime settings" rows={2} />}

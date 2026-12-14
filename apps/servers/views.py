@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from django.views.generic import CreateView, DetailView, ListView
 
 from apps.core import audit, upgrades
-from apps.core.access import has_permission
+from apps.core.access import is_owner
 from apps.core.locks import LockBusy, operation_lock
 from apps.core.logs import read_new_lines
 from apps.core.management_panels import form_schema, panel_response
@@ -102,7 +102,7 @@ class ServerDetailView(StaffOnlyMixin, DetailView):
         context["log_exists"] = bootstrap_log_path(server).exists()
         context["is_busy"] = server.is_busy
         context["cluster"] = cluster_status()
-        if has_permission(self.request.user, "servers.manage") and server.swarm_node_id:
+        if is_owner(self.request.user) and server.swarm_node_id:
             limit = server.docker_memory_limit_mb
             if server.is_local:
                 try:
@@ -128,7 +128,7 @@ def _step_state(index: int, server: Server) -> str:
 @staff_required
 @require_POST
 def server_memory(request, pk):
-    if not has_permission(request.user, "servers.manage"):
+    if not is_owner(request.user):
         raise PermissionDenied
     server = get_object_or_404(Server, pk=pk)
     form = NodeMemoryForm(request.POST)

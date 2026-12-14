@@ -1,3 +1,4 @@
+import { Link, useSearchParams } from 'react-router-dom';
 import { FolderKanban, Layers, Plus, SearchX } from 'lucide-react';
 import { z } from 'zod';
 
@@ -16,7 +17,9 @@ const projects = z.array(environment.extend({ environments: z.array(environment)
 
 export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
   const id = bootstrap.id;
-  const { data, error, loading, refreshing, reload } = useResource(id ? 'projects/' + id + '/' : 'projects/', projects);
+  const [params] = useSearchParams();
+  const tag = id ? null : params.get('tag');
+  const { data, error, loading, refreshing, reload } = useResource(id ? 'projects/' + id + '/' : 'projects/' + (tag ? '?tag=' + encodeURIComponent(tag) : ''), projects);
   const [query, setQuery] = useUrlFilter('q');
   const current = id ? data?.[0] : undefined;
   const href = id ? '/apps/projects/' + id + '/environments/new/' : '/apps/projects/new/';
@@ -29,12 +32,12 @@ export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
     <div className="wg-projects-page">
       <PageHeader
         eyebrow={current ? 'Project' : 'Workspace'}
-        title={current?.name ?? 'Projects'}
+        title={current?.name ?? (tag ? 'Projects with services tagged ' + tag : 'Projects')}
         description={current
           ? 'Environments isolate deployment targets and runtime configuration.'
           : 'Group applications and databases by project, then promote across environments.'}
         actions={bootstrap.staff && (
-          <WaggleButton component="a" href={href} leftSection={<Plus size={15} strokeWidth={1.75} />}>
+          <WaggleButton component={Link} to={href} leftSection={<Plus size={15} strokeWidth={1.75} />}>
             {id ? 'New environment' : 'New project'}
           </WaggleButton>
         )}
@@ -83,7 +86,7 @@ export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
                 title="No environments yet"
                 description="An environment is a deployment target, such as staging or production."
                 actions={bootstrap.staff && (
-                  <WaggleButton component="a" href={href}>Create the first environment</WaggleButton>
+                  <WaggleButton component={Link} to={href}>Create the first environment</WaggleButton>
                 )}
               />
             ) : (
@@ -97,11 +100,11 @@ export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
                     trailing={
                       <WaggleGroup gap="xs">
                         {bootstrap.staff && (
-                          <WaggleButton component="a" href={'/apps/environments/' + item.id + '/new/'} variant="default" size="xs">
+                          <WaggleButton component={Link} to={'/apps/environments/' + item.id + '/new/'} variant="default" size="xs">
                             Add resource
                           </WaggleButton>
                         )}
-                        <WaggleButton component="a" href={'/apps/environments/' + item.id + '/'} variant="default" size="xs">
+                        <WaggleButton component={Link} to={'/apps/environments/' + item.id + '/'} variant="default" size="xs">
                           Open
                         </WaggleButton>
                       </WaggleGroup>
@@ -115,7 +118,7 @@ export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
               icon={<FolderKanban size={20} strokeWidth={1.75} />}
               title="No projects yet"
               description="Create a project to group environments, services, and databases."
-              actions={bootstrap.staff && <WaggleButton component="a" href="/apps/projects/new/">Create a project</WaggleButton>}
+              actions={bootstrap.staff && <WaggleButton component={Link} to="/apps/projects/new/">Create a project</WaggleButton>}
             />
           ) : (
             <div className="wg-table-wrap">
@@ -132,7 +135,7 @@ export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
                   {visibleProjects.map((item) => (
                     <tr key={item.id}>
                       <td>
-                        <a href={'/apps/projects/' + item.id + '/'}>{item.name}</a>
+                        <Link to={'/apps/projects/' + item.id + '/'}>{item.name}</Link>
                         {item.slug && <p className="wg-list-detail wg-mono">/{item.slug}</p>}
                       </td>
                       <td>
@@ -141,9 +144,9 @@ export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
                         ) : (
                           <WaggleGroup gap="xs" wrap="wrap">
                             {item.environments.map((env) => (
-                              <a key={env.id} className="wg-badge" href={'/apps/environments/' + env.id + '/'}>
+                              <Link key={env.id} className="wg-badge" to={'/apps/environments/' + env.id + '/'}>
                                 {env.name}
-                              </a>
+                              </Link>
                             ))}
                           </WaggleGroup>
                         )}
@@ -152,11 +155,11 @@ export function Projects({ bootstrap }: { bootstrap: Bootstrap }) {
                       <td className="wg-numeric">
                         <WaggleGroup gap="xs" justify="flex-end">
                           {bootstrap.staff && (
-                            <WaggleButton component="a" href={'/apps/projects/' + item.id + '/environments/new/'} variant="default" size="xs">
+                            <WaggleButton component={Link} to={'/apps/projects/' + item.id + '/environments/new/'} variant="default" size="xs">
                               + Env
                             </WaggleButton>
                           )}
-                          <WaggleButton component="a" href={'/apps/projects/' + item.id + '/'} variant="default" size="xs">
+                          <WaggleButton component={Link} to={'/apps/projects/' + item.id + '/'} variant="default" size="xs">
                             Open
                           </WaggleButton>
                         </WaggleGroup>

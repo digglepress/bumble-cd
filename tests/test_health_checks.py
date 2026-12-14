@@ -15,18 +15,21 @@ class HealthCheckTests(TestCase):
 
     def test_create_then_manage_health_checks_in_separate_tab(self):
         new = reverse("deployments:new", args=[self.scope.pk, "registry"])
-        self.assertContains(self.client.get(new), "<legend>Health checks</legend>", html=True)
+        create = self.client.get(f"/api/ui/v1/panels/environments/{self.scope.pk}/new/registry/").json()
+        groups = {group["title"]: group["names"] for group in create["sections"][0]["groups"]}
+        self.assertIn("healthcheck", groups["Health checks"])
         base = {"slug": "web", "connection": self.registry.pk, "image": "nginx:stable", "port": 8080, "replicas": 1}
         self.assertEqual(self.client.post(new, {**base, "healthcheck": "test -f /ready"}).status_code, 302)
         app = Application.objects.get()
         self.assertEqual(app.healthcheck, "test -f /ready")
         settings = reverse("deployments:edit", args=[app.pk])
-        self.assertNotContains(self.client.get(settings), 'name="healthcheck"')
+        edit = self.client.get(f"/api/ui/v1/panels/services/{app.pk}/edit/").json()
+        self.assertNotIn("healthcheck", {field["name"] for field in edit["sections"][0]["fields"]})
         self.client.post(settings, {**base, "healthcheck": "ignored"})
         app.refresh_from_db()
         self.assertEqual(app.healthcheck, "test -f /ready")
         health = reverse("deployments:health_checks", args=[app.pk])
-        self.assertContains(self.client.get(health), "test -f /ready")
+        self.assertContains(self.client.get(f"/api/ui/v1/services/{app.pk}/health/"), "test -f /ready")
         self.assertRedirects(self.client.post(health, {"healthcheck": "true", "health_interval": 20}), health)
         app.refresh_from_db()
         job = Deployment(application=app, spec=snapshot(app))

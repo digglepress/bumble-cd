@@ -1,3 +1,4 @@
+import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { ExternalLink, FileText, FolderOpen, RefreshCw, Sliders, Square, TerminalSquare } from 'lucide-react';
 import { z } from 'zod';
@@ -15,6 +16,7 @@ const detailSchema = serviceSchema.extend({
   database_engine: z.string(),
   database_host: z.string(),
   cluster_ready: z.boolean(),
+  route_tls: z.boolean(),
   live: z.object({ running: z.number(), desired: z.number() }).nullable(),
 });
 const queuedSchema = z.object({ deployment: deploymentSchema });
@@ -31,6 +33,7 @@ function serviceState(data: z.infer<typeof detailSchema>) {
 }
 
 export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
+  const navigate = useNavigate();
   const path = 'services/' + bootstrap.id + '/';
   const base = '/apps/' + bootstrap.id + '/';
   const { data, error, loading, refreshing, reload } = useResource(path, detailSchema);
@@ -45,7 +48,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
     try {
       const body = { operation: operationSchema.parse(operation) };
       const result = await request(path + 'actions/', queuedSchema, undefined, { body, csrf: bootstrap.csrf });
-      window.location.assign(base + 'deployments/' + result.deployment.id + '/');
+      void navigate(base + 'deployments/' + result.deployment.id + '/');
     } catch (caught) {
       setActionError(caught instanceof Error ? caught.message : 'Unable to queue the operation.');
       setPending(undefined);
@@ -53,7 +56,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
   }
 
   const status = data ? serviceState(data) : undefined;
-  const scheme = bootstrap.route_tls ? 'https' : 'http';
+  const scheme = data?.route_tls ? 'https' : 'http';
   const kindLabel = data?.database_engine
     ? 'Managed database'
     : data?.repository
@@ -144,15 +147,15 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
               )}
               <WaggleGroup>
                 {data.latest_deployment && (
-                  <WaggleButton component="a" href={base + 'deployments/' + data.latest_deployment.id + '/'} variant="default" size="xs">
+                  <WaggleButton component={Link} to={base + 'deployments/' + data.latest_deployment.id + '/'} variant="default" size="xs">
                     Open deployment #{data.latest_deployment.id}
                   </WaggleButton>
                 )}
-                <WaggleButton component="a" href={base + 'history/'} variant="default" size="xs">
+                <WaggleButton component={Link} to={base + 'history/'} variant="default" size="xs">
                   All deployments
                 </WaggleButton>
                 {bootstrap.staff && (
-                  <WaggleButton component="a" href={base + 'logs/'} variant="default" size="xs" leftSection={<FileText size={14} strokeWidth={1.75} />}>
+                  <WaggleButton component={Link} to={base + 'logs/'} variant="default" size="xs" leftSection={<FileText size={14} strokeWidth={1.75} />}>
                     Runtime logs
                   </WaggleButton>
                 )}
@@ -216,8 +219,8 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
                     )}
                     <WaggleGroup grow>
                       <WaggleButton
-                        component="a"
-                        href={base + 'terminal/'}
+                        component={Link}
+                        to={base + 'terminal/'}
                         variant="default"
                         size="xs"
                         leftSection={<TerminalSquare size={14} strokeWidth={1.75} />}
@@ -225,8 +228,8 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
                         Terminal
                       </WaggleButton>
                       <WaggleButton
-                        component="a"
-                        href={base + 'files/'}
+                        component={Link}
+                        to={base + 'files/'}
                         variant="default"
                         size="xs"
                         leftSection={<FolderOpen size={14} strokeWidth={1.75} />}
@@ -234,8 +237,8 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
                         Files
                       </WaggleButton>
                       <WaggleButton
-                        component="a"
-                        href={base + 'variables/'}
+                        component={Link}
+                        to={base + 'variables/'}
                         variant="default"
                         size="xs"
                         leftSection={<Sliders size={14} strokeWidth={1.75} />}
@@ -259,8 +262,8 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
                     Stop service
                   </WaggleButton>
                   <WaggleButton
-                    component="a"
-                    href={base + (data.database_engine ? 'webhooks/' : 'delete/')}
+                    component={Link}
+                    to={base + (data.database_engine ? 'webhooks/' : 'delete/')}
                     variant="default"
                     color="red"
                   >

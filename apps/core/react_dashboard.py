@@ -5,16 +5,19 @@ from django.conf import settings
 from django.contrib.auth import views as auth_views
 from django.contrib.messages import get_messages
 from django.contrib.staticfiles import finders
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
+from django.http import Http404, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
-from django.utils.cache import add_never_cache_headers
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
 
 from apps.core.access import has_permission, is_owner
 from apps.deployments import git_oauth, git_views
 from apps.deployments.models import Application, Deployment, Environment, Project
 from apps.servers.models import Server
+
+PAGE_MEDIA_TYPE = "application/vnd.waggle.page+json"
 
 PAGES = {
     "password_change": ("account", None),
@@ -96,6 +99,21 @@ def _react_assets():
     }
 
 
+def auth_context(request, screen, **extra):
+    """Bootstrap a public React page without exposing any account data."""
+    assets = _react_assets()
+    if assets is None:
+        raise ImproperlyConfigured("React assets are missing; run `npm run build` in frontend/.")
+    return {
+        **assets,
+        "bootstrap": {
+            "screen": screen, "id": None, "csrf": get_token(request), "username": "",
+            "staff": False, "superuser": False, "owner": False, "version": settings.APP_VERSION,
+            "login": reverse("login"), "logout": reverse("logout"), **extra,
+        },
+    }
+
+
 class ReactLoginView(auth_views.LoginView):
     """Django's session login flow rendered through the React auth surface."""
 
@@ -103,42 +121,15 @@ class ReactLoginView(auth_views.LoginView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        assets = _react_assets()
-        if assets is None:
-            return context
         form = context.get("form")
-        context.update({
-            **assets,
-            "bootstrap": {
-                "screen": "login",
-                "id": None,
-                "jobId": None,
-                "provider": None,
-                "panelPath": None,
-                "csrf": get_token(self.request),
-                "username": "",
-                "staff": False,
-                "superuser": False,
-                "owner": False,
-                "version": settings.APP_VERSION,
-                "messages": [],
-                "breadcrumbs": [],
-                "tabs": [],
-                "route_tls": settings.ROUTE_TLS,
-                "login": reverse("login"),
-                "logout": reverse("logout"),
-                "next": context.get("next", ""),
-                "loginError": bool(form and form.errors),
-            },
-        })
+        context.update(auth_context(
+            self.request, "login", next=context.get("next", ""), loginError=bool(form and form.errors),
+        ))
         return context
 
 
-def react_login_view(request):
-    """Render the React login shell; the compiled entry is required."""
-    if _react_assets() is None:
-        raise ImproperlyConfigured("React assets are missing; run `npm run build` in frontend/.")
-    return ReactLoginView.as_view()(request)
+react_login_view = ReactLoginView.as_view()
+
 
 SERVICE_TABS = [
     ("overview", "Overview", ""),
@@ -372,20 +363,24 @@ class ReactDashboardMiddleware:
         panel = PANEL_ROUTES.get(route)
         if panel:
             if route == "core:team" and not is_owner(request.user):
-                return None
+                raise PermissionDenied
             if route == "core:upgrade" and not has_permission(request.user, "control_plane.manage"):
+                raise PermissionDenied
+            # The staff-only audit view redirects direct visits to sign-in.
+            if route == "core:audit" and not request.user.is_staff and request.headers.get("Accept") != PAGE_MEDIA_TYPE:
                 return None
             if route != "deployments:notifications" and not request.user.is_staff:
-                return None
+                raise PermissionDenied
         page = PAGES.get(route) or STAFF_PAGES.get(route) or (("panel", None) if panel else None)
         if route in STAFF_PAGES and (not request.user.is_staff or not request.user.is_active):
-            return None
+            raise PermissionDenied
         if route in STAFF_ROUTE_PERMISSIONS and not has_permission(request.user, STAFF_ROUTE_PERMISSIONS[route]):
-            return None
-        if route == "deployments:git_setup" and (
-            not is_owner(request.user) or kwargs.get("provider") not in git_oauth.PROVIDERS
-        ):
-            return None
+            raise PermissionDenied
+        if route == "deployments:git_setup":
+            if not is_owner(request.user):
+                raise PermissionDenied
+            if kwargs.get("provider") not in git_oauth.PROVIDERS:
+                raise Http404
         if route == "deployments:new_connection" and kwargs.get("kind") != "registry":
             return None
         if route == "deployments:edit_connection":
@@ -396,14 +391,12 @@ class ReactDashboardMiddleware:
         if page is None:
             return None
         if page[0] in {"catalog", "deployment", "newProject", "newEnvironment"} and not request.user.is_staff:
-            return None
-        if page[0] == "projects" and request.GET.get("tag"):
-            return None
+            raise PermissionDenied
         integration_permissions = [
             code for code in INTEGRATION_PERMISSIONS if has_permission(request.user, code)
         ] if request.user.is_staff else []
         if page[0] == "integrations" and not {"integrations.manage", "backups.view"}.intersection(integration_permissions):
-            return None
+            raise PermissionDenied
         assets = _react_assets()
         if assets is None:
             raise ImproperlyConfigured("React assets are missing; run `npm run build` in frontend/.")
@@ -414,24 +407,25 @@ class ReactDashboardMiddleware:
         job_id = kwargs.get("job_id")
         if job_id is not None:
             get_object_or_404(Deployment.objects.only("pk"), pk=job_id, application_id=pk)
-        response = render(request, "react/dashboard.html", {
-            # Vite's chunks import the original entry filename. Serving the
-            # Django-hashed alias would evaluate the entry module twice.
-            "entry": assets["entry"],
-            "styles": assets["styles"],
-            "bootstrap": {
-                "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
-                "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),
-                "username": request.user.get_username(), "staff": request.user.is_staff,
-                "integrationPermissions": integration_permissions,
-                "superuser": request.user.is_superuser, "owner": is_owner(request.user), "version": settings.APP_VERSION,
-                "messages": [{"text": str(message), "level": message.level_tag} for message in get_messages(request)],
-                "breadcrumbs": _breadcrumbs(route, kwargs, screen),
-                "tabs": _resource_tabs(route, kwargs, request.user),
-                "route_tls": settings.ROUTE_TLS,
-                "login": reverse("login"), "logout": reverse("logout"),
-            },
-        })
+        bootstrap = {
+            "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
+            "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),
+            "username": request.user.get_username(), "staff": request.user.is_staff,
+            "integrationPermissions": integration_permissions,
+            "superuser": request.user.is_superuser, "owner": is_owner(request.user), "version": settings.APP_VERSION,
+            "messages": [{"text": str(message), "level": message.level_tag} for message in get_messages(request)],
+            "breadcrumbs": _breadcrumbs(route, kwargs, screen),
+            "tabs": _resource_tabs(route, kwargs, request.user),
+            "route_tls": settings.ROUTE_TLS,
+            "login": reverse("login"), "logout": reverse("logout"),
+        }
+        # React Router requests only the session and resource metadata on navigation.
+        # Both responses pass through the same access and object checks above.
+        if request.headers.get("Accept") == PAGE_MEDIA_TYPE:
+            response = JsonResponse(bootstrap)
+        else:
+            response = render(request, "react/dashboard.html", {**assets, "bootstrap": bootstrap})
+        patch_vary_headers(response, ("Accept",))
         if screen == "integrations" and "integrations.manage" in integration_permissions:
             git_views._allow_oauth_redirects(response, [item["id"] for item in git_oauth.provider_options() if item["enabled"]])
         elif screen == "oauthSetup":

@@ -1,3 +1,4 @@
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, Copy, Pencil, Plus, SearchX, Trash2 } from 'lucide-react';
@@ -762,6 +763,10 @@ function TeamAccessPanel({ team, csrf, onChanged }: {
 type AuditCategory = 'all' | 'deploy' | 'service' | 'team' | 'server';
 
 export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const [revision, setRevision] = useState(0);
+  const reload = () => setRevision((previous) => previous + 1);
   const base = bootstrap.panelPath ?? '';
   const [data, setData] = useState<Panel>();
   const [problem, setProblem] = useState('');
@@ -773,7 +778,9 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch('/api/ui/v1/' + base + window.location.search, { signal: controller.signal })
+    setProblem('');
+    setData(undefined);
+    fetch('/api/ui/v1/' + base + search, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           setStatusCode(response.status);
@@ -788,14 +795,14 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         }
       });
     return () => controller.abort();
-  }, [base]);
+  }, [base, search, revision]);
 
   async function save(fields: Values, endpoint?: string) {
     if (busy) return;
     setBusy(true);
     setProblem('');
     try {
-      const path = endpoint ? 'panels/' + endpoint : base + window.location.search;
+      const path = endpoint ? 'panels/' + endpoint : base + search;
       const response = await fetch('/api/ui/v1/' + path, {
         method: 'POST',
         credentials: 'same-origin',
@@ -805,8 +812,10 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
       const json: unknown = await response.json();
       const next = redirect.safeParse(json);
       if (response.ok && next.success) {
-        if (next.data.url === window.location.pathname) window.location.reload();
-        else window.location.assign(next.data.url);
+        const samePage = next.data.url === pathname + search;
+        if (samePage) reload();
+        // Fetch fresh page messages even when the Django action redirects back here.
+        void navigate(next.data.url, { replace: samePage, preventScrollReset: samePage });
         return;
       }
       const panel = panelSchema.safeParse(json);
@@ -862,7 +871,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         actions={data?.links.length ? (
           <WaggleGroup>
             {data.links.slice(0, 3).map((item) => (
-              <WaggleButton key={item.href} component="a" href={item.href} variant="default">{item.label}</WaggleButton>
+              <WaggleButton key={item.href} component={Link} to={item.href} variant="default">{item.label}</WaggleButton>
             ))}
           </WaggleGroup>
         ) : undefined}
@@ -873,7 +882,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           ? <MissingState />
           : statusCode === 403
             ? <UnavailableState />
-            : <ErrorState title="This management page could not load" description={problem} onRetry={() => window.location.reload()} />
+            : <ErrorState title="This management page could not load" description={problem} onRetry={reload} />
       )}
       {problem && data && <WaggleAlert color="red">{problem}</WaggleAlert>}
       {!data && !problem && <LoadingState label="Loading management page" rows={3} />}
@@ -913,7 +922,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
       ))}
 
       {isTeam && data?.team && (
-        <TeamAccessPanel team={data.team} csrf={bootstrap.csrf} onChanged={() => window.location.reload()} />
+        <TeamAccessPanel team={data.team} csrf={bootstrap.csrf} onChanged={reload} />
       )}
 
       {data?.delete_domain && (

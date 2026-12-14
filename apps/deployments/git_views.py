@@ -96,6 +96,8 @@ def setup(request, provider):
             GitOAuthClient.objects.update_or_create(provider=provider, defaults=form.cleaned_data)
             audit.record(request, "connection.oauth_client_saved", detail={"provider": provider})
             return _start(request, provider, environment)
+    if request.headers.get("Accept") == "application/json":
+        return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
     response = render(request, "deployments/git_client_setup.html", {
         "form": form, "provider": provider, "provider_name": config.name,
         "redirect_uri": _callback_uri(request, provider), "back_url": _integrations_url(environment),
@@ -130,7 +132,12 @@ def _start(request, provider, environment):
         "environment": environment, "user": request.user.pk, "issued_at": time.time(),
         "client_id": git_oauth.client(provider)[0],
     }
-    return redirect(git_oauth.authorization_url(provider, redirect_uri, state, verifier))
+    url = git_oauth.authorization_url(provider, redirect_uri, state, verifier)
+    if request.headers.get("Accept") == "application/json":
+        response = JsonResponse({"url": url})
+        response["Cache-Control"] = "no-store"
+        return response
+    return redirect(url)
 
 
 @staff_required

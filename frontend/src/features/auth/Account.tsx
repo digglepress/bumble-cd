@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState, type FormEvent } from 'react';
 import { Check, LockKeyhole } from 'lucide-react';
 import { z } from 'zod';
@@ -37,7 +38,8 @@ export function Account({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const values = Object.fromEntries(new FormData(event.currentTarget));
+    const form = event.currentTarget;
+    const values = Object.fromEntries(new FormData(form));
     const parsed = passwordChange.safeParse(values);
     if (!parsed.success) {
       setMessage(null);
@@ -54,7 +56,7 @@ export function Account({
         csrf: bootstrap.csrf,
       });
       setMessage(response.message);
-      event.currentTarget.reset();
+      form.reset();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to update your password.');
     } finally {
@@ -69,10 +71,10 @@ export function Account({
       <div className="wg-auth-shell">
         <main id="auth-main" className="wg-auth-form-panel" tabIndex={-1}>
           <div className="wg-auth-brandbar">
-            <a className="wg-auth-brand" href="/" aria-label="Waggle home">
+            <Link className="wg-auth-brand" to="/" aria-label="Waggle home">
               <WaggleMark size={27} />
               <WaggleWordmark compact />
-            </a>
+            </Link>
             <span className="wg-auth-version">v{bootstrap.version}</span>
           </div>
 
@@ -119,7 +121,7 @@ export function Account({
             </form>
 
             <div className="wg-auth-account-links">
-              <a className="wg-auth-back" href="/">Back to dashboard</a>
+              <Link className="wg-auth-back" to="/">Back to dashboard</Link>
             </div>
 
             <WaggleText className="wg-auth-form-status" role="status" aria-live="polite">

@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   AlertTriangle, ArrowRight, Check, CheckCircle2, CircleSlash, Copy, Download,
@@ -216,7 +217,7 @@ export function ResourceRow({ title, href, detail, trailing, meta, monoTitle }: 
     <div className="wg-resource-row">
       <div className="wg-list-main">
         {href
-          ? <a className={monoTitle ? 'wg-list-title wg-mono' : 'wg-list-title'} href={href}>{title}</a>
+          ? <Link className={monoTitle ? 'wg-list-title wg-mono' : 'wg-list-title'} to={href}>{title}</Link>
           : <span className={monoTitle ? 'wg-list-title wg-mono' : 'wg-list-title'}>{title}</span>}
         {detail && <p className="wg-list-detail">{detail}</p>}
         {meta && <div className="wg-page-meta">{meta}</div>}
@@ -240,7 +241,7 @@ export function TimelineRow({ title, href, detail, badge, state }: {
       <div className="wg-timeline-body">
         <div className="wg-list-main">
           {href
-            ? <a className="wg-list-title" href={href}>{title}</a>
+            ? <Link className="wg-list-title" to={href}>{title}</Link>
             : <span className="wg-list-title">{title}</span>}
           {detail && <p className="wg-list-detail wg-mono">{detail}</p>}
         </div>
@@ -488,7 +489,7 @@ export function MissingState({ description = 'The resource may have been deleted
       icon={<CircleSlash size={20} strokeWidth={1.75} />}
       title="Resource not found"
       description={description}
-      actions={<WaggleButton component="a" href="/apps/">Back to projects</WaggleButton>}
+      actions={<WaggleButton component={Link} to="/apps/">Back to projects</WaggleButton>}
     />
   );
 }
@@ -499,7 +500,7 @@ export function UnavailableState({ description = 'Your account does not have per
       icon={<ShieldAlert size={20} strokeWidth={1.75} />}
       title="Access denied"
       description={description}
-      actions={<WaggleButton component="a" href="/">Back to dashboard</WaggleButton>}
+      actions={<WaggleButton component={Link} to="/">Back to dashboard</WaggleButton>}
     />
   );
 }
@@ -650,9 +651,9 @@ export function ResourceTabs({ items, label = 'Resource sections' }: {
   return (
     <nav className="wg-tabs" aria-label={label}>
       {items.map((item) => (
-        <a key={item.href} className="wg-tab" href={item.href} aria-current={item.current ? 'page' : undefined}>
+        <Link key={item.href} className="wg-tab" to={item.href} aria-current={item.current ? 'page' : undefined}>
           {item.label}
-        </a>
+        </Link>
       ))}
     </nav>
   );
@@ -674,11 +675,11 @@ export function PaginationControls({ page, pages, onPage, buildHref }: {
       {buildHref ? (
         <>
           {page > 1
-            ? <WaggleButton component="a" href={buildHref(prev)} variant="default" size="xs">Previous</WaggleButton>
+            ? <WaggleButton component={Link} to={buildHref(prev)} variant="default" size="xs">Previous</WaggleButton>
             : <WaggleButton variant="default" size="xs" disabled>Previous</WaggleButton>}
           <span className="wg-count">Page {page} of {pages}</span>
           {page < pages
-            ? <WaggleButton component="a" href={buildHref(next)} variant="default" size="xs">Next</WaggleButton>
+            ? <WaggleButton component={Link} to={buildHref(next)} variant="default" size="xs">Next</WaggleButton>
             : <WaggleButton variant="default" size="xs" disabled>Next</WaggleButton>}
         </>
       ) : (

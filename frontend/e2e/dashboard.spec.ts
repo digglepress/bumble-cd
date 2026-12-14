@@ -1,13 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function signIn(page: Page) {
-  await page.goto('/login/');
-  await page.locator('[name=username]').fill('browser-operator');
-  await page.getByRole('button', { name: 'Continue' }).click();
-  await page.locator('[name=password]').fill('local-browser-test-password');
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
-}
+import { signIn } from './session';
 
 async function openGitForm(page: Page) {
   await signIn(page);
@@ -318,6 +311,7 @@ test('staff can open the migrated management screens', async ({ page }) => {
 });
 
 test('service creation, configuration, routing and administration use React panels', async ({ page }) => {
+  test.setTimeout(90000);
   await signIn(page);
 
   await page.goto('/apps/environments/1/new/registry/');
@@ -335,7 +329,7 @@ test('service creation, configuration, routing and administration use React pane
   const variableDialog = page.getByRole('dialog');
   await variableDialog.getByLabel('Name').fill('APP_MODE');
   await variableDialog.getByRole('textbox', { name: 'Value', exact: true }).fill('staging');
-  await page.getByRole('button', { name: 'Add variable', exact: true }).last().click();
+  await variableDialog.getByRole('button', { name: 'Add variable', exact: true }).click();
   await page.getByRole('button', { name: 'Environment variables' }).click();
   await page.getByRole('button', { name: 'Volumes' }).click();
   await page.getByRole('button', { name: 'Add mount', exact: true }).click();
@@ -351,12 +345,18 @@ test('service creation, configuration, routing and administration use React pane
   await expect(page.getByLabel('Volume name')).toHaveValue('data');
   await page.getByLabel('Mount type').selectOption('tmpfs');
   await page.getByLabel('Size (MiB)').fill('64');
-  await page.getByRole('button', { name: 'Save volumes' }).click();
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/volumes/') && response.request().method() === 'POST' && response.ok()),
+    page.getByRole('button', { name: 'Save volumes' }).click(),
+  ]);
   await page.reload();
   await expect(page.getByLabel('Mount type')).toHaveValue('tmpfs');
   await expect(page.getByLabel('Size (MiB)')).toHaveValue('64');
   await page.getByRole('button', { name: 'Remove mount' }).click();
-  await page.getByRole('button', { name: 'Save volumes' }).click();
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/volumes/') && response.request().method() === 'POST' && response.ok()),
+    page.getByRole('button', { name: 'Save volumes' }).click(),
+  ]);
   await page.reload();
   await expect(page.getByText('No mounts configured.', { exact: false })).toBeVisible();
 

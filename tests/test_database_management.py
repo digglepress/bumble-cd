@@ -26,7 +26,8 @@ class DatabaseBackupTests(TestCase):
         self.url = reverse("deployments:database_backups", args=[self.app.pk])
 
     def test_page_and_queue(self):
-        self.assertContains(self.client.get(self.url), 'name="action" value="backup"')
+        self.assertEqual(self.client.get(self.url).context["bootstrap"]["screen"], "backups")
+        self.assertTrue(self.client.get(f"/api/ui/v1/services/{self.app.pk}/backups/").json()["supported"])
         with patch("apps.deployments.database_views.enqueue") as enqueue, self.captureOnCommitCallbacks(execute=True):
             self.assertRedirects(self.client.post(self.url, {"action": "backup"}), self.url)
         enqueue.assert_called_once()
@@ -71,7 +72,7 @@ class DatabaseBackupTests(TestCase):
             make_spec(Deployment(application=self.app, spec=snapshot(self.app)), self.app.image)
 
     def test_webhook_token_is_scoped_and_revocable(self):
-        manage = reverse("deployments:database_webhooks", args=[self.app.pk])
+        manage = f"/api/ui/v1/panels/services/{self.app.pk}/webhooks/"
         trigger = reverse("deployments:trigger_database_webhook", args=[self.app.pk])
         self.assertEqual(self.client.post(trigger).status_code, 401)
         with patch("apps.deployments.database_views.secrets.token_urlsafe", return_value="only-for-this-service"):

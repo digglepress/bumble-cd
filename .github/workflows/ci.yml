@@ -2,8 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [development, testing, main]
   pull_request:
+    branches: [development, testing, main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,8 +18,32 @@ env:
   DJANGO_SETTINGS_MODULE: config.settings.dev
 
 jobs:
+  flow:
+    name: Check pull request and previous test results
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      stage: ${{ steps.flow.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test .github/scripts/git-flow.test.cjs
+      - uses: actions/github-script@v8
+        id: flow
+        with:
+          result-encoding: string
+          script: |
+            const { verifyFlow } = require('./.github/scripts/git-flow.cjs');
+            return await verifyFlow({ github, context });
+
   frontend:
     name: dashboard lint, tests and build
+    needs: flow
+    if: needs.flow.outputs.stage != 'promotion'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -39,11 +68,13 @@ jobs:
 
   test:
     name: tests (py${{ matrix.python-version }})
+    needs: flow
+    if: needs.flow.outputs.stage != 'promotion'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ${{ fromJSON(needs.flow.outputs.stage == 'full' && '["3.12", "3.13"]' || '["3.13"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,6 +135,8 @@ jobs:
 
   security:
     name: dependency audit
+    needs: flow
+    if: needs.flow.outputs.stage == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -119,6 +152,8 @@ jobs:
 
   image:
     name: build and smoke-test image
+    needs: flow
+    if: needs.flow.outputs.stage == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -150,3 +185,55 @@ jobs:
             -e WAGGLE_SECRET_KEY="ci-only-${{ github.run_id }}-${{ github.run_attempt }}-thirty-two-chars-minimum" \
             -e WAGGLE_ALLOWED_HOSTS=waggle.example.org \
             waggle:ci manage.py check --deploy --settings=config.settings.prod
+
+  swarm:
+    name: Three-node Swarm end-to-end tests
+    needs: flow
+    if: needs.flow.outputs.stage == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WAGGLE_LAB_NAME: waggle-qa
+      WAGGLE_LAB_DIND_IMAGE: docker:28.5.2-dind
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - run: bash deploy/lab.sh
+      - working-directory: frontend
+        run: npm run test:lab
+
+  gate:
+    name: Git flow gate
+    needs: [flow, frontend, test, security, image, swarm]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v8
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        with:
+          script: |
+            const results = JSON.parse(process.env.RESULTS);
+            const stage = results.flow.outputs.stage;
+            const required = {
+              integration: ['frontend', 'test'],
+              full: ['frontend', 'test', 'security', 'image', 'swarm'],
+              promotion: [],
+            }[stage];
+            if (results.flow.result !== 'success' || !required) {
+              core.setFailed('Branch or promotion verification failed.');
+              return;
+            }
+            for (const job of required) {
+              if (results[job].result !== 'success') core.setFailed(job + ' did not pass.');
+            }

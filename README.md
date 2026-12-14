@@ -134,6 +134,36 @@ Open <http://127.0.0.1:8088/login/> as `admin` and retrieve the generated passwo
 docker exec waggle-lab-manager cat /var/lib/waggle-lab/admin-password
 ```
 
+### Run the live Swarm tests
+
+Use a separate lab name and an unused loopback port. From the repository
+root, run the following in Bash or Git Bash with a local Linux Docker engine.
+
+~~~bash
+export WAGGLE_LAB_NAME=waggle-qa WAGGLE_LAB_PORT=8088
+export WAGGLE_LAB_DIND_IMAGE=docker:28.5.2-dind
+bash deploy/lab.sh
+cd frontend
+npm ci
+npx playwright install chromium
+npm run test:lab
+~~~
+
+The test checks the lab labels, Docker image, node count and loopback binding
+before signing in with the generated lab administrator. It loads the test
+images into the nested engines and runs Traefik on the manager's internal
+loopback interface. Requests use HTTP Host headers for two test domains and
+an unknown hostname. They require no public DNS or certificates.
+
+Each run creates a project, deploys two web replicas, exercises domain updates,
+restarts and stops the service, and deploys PostgreSQL on a worker. It checks
+the terminal and file browser, downloads a backup and verifies that restoring
+it to a new database preserves the original. The manager temporarily accepts
+tasks during proxy setup and backup testing. A successful run leaves the
+three nodes, dashboard, test records, backups and volumes available for
+inspection, with the test services scaled to zero. Repeat runs consume disk
+space. Use this workflow only on a dedicated local test lab.
+
 ---
 
 ## 6. Post-Install Checklist
@@ -298,8 +328,12 @@ React covers database backups, runtime
 variables and volumes, Git and registry integrations, server onboarding,
 terminal and file access, deployment history, health checks, logs, service
 creation and configuration, domain routing, and administrative screens.
-Django keeps the OAuth browser handoff, authentication pages, streams,
-and downloads.
+React Router defines the page hierarchy in `frontend/src/app/router.tsx`.
+Django serves the initial HTML and provides session and resource metadata
+at the same URL for subsequent navigation. Direct links and reloads use the
+same access checks. Use React Router links, navigation and search parameters
+for internal destinations. React renders setup, sign-in and password changes.
+Django handles sessions, CSRF checks, OAuth callbacks, streams and downloads.
 
 Feature code imports branded components from `@/ui`, keeps Zod contracts near
 the relevant feature or shared API client, and uses Zustand for shared UI
@@ -308,5 +342,10 @@ Automation continues to use bearer tokens on `/api/v1/`.
 
 Use `npm run lint`, `npm test`, and `npm run build` for frontend checks.
 Run `npx playwright install chromium` and `npm run test:e2e` with the Django
-virtual environment active for the browser smoke test. It uses a temporary
-database and the fake orchestrator.
+virtual environment active for browser tests. They use the fake orchestrator
+and two temporary databases, one for initial setup and one for an existing
+workspace. Set `WAGGLE_BROWSER_CHANNEL=chrome` to use an
+installed Chrome browser. Run `npm run test:coverage` for component and unit
+coverage. From the repository root, run `python manage.py test tests` after
+building the frontend for Django and API tests. The live Swarm tests above
+run separately from these isolated suites.

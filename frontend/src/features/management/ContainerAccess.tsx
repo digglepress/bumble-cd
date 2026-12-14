@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { ArrowUp, FileText, Folder, Play, Trash2 } from 'lucide-react';
 import { z } from 'zod';
@@ -96,7 +97,7 @@ export function ContainerAccess({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Service / Container"
         title={files ? 'Container files' : 'Terminal'}
         subtitle={data?.name}
-        actions={<WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
+        actions={<WaggleButton component={Link} to={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
       />
 
       {(problem || data?.error) && <WaggleAlert color="red">{problem || data?.error}</WaggleAlert>}
