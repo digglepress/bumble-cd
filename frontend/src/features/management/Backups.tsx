@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import { request, useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
+import { integrationsPath } from '@/lib/routes';
 import {
   EmptyState, ErrorState, FormActions, LoadingState, PageHeader, Section, StatusBadge,
   WaggleAlert, WaggleButton, WaggleCard, WaggleGroup, WaggleModal, WaggleNativeSelect,
@@ -58,7 +59,9 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
         subtitle={data?.name}
         actions={
           <WaggleGroup>
-            <WaggleButton component="a" href="/apps/backup-storage/" variant="default">S3 connections</WaggleButton>
+            {bootstrap.integrationPermissions.includes('backups.view') && (
+              <WaggleButton component="a" href={integrationsPath + '#s3'} variant="default">S3 connections</WaggleButton>
+            )}
             <WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>
           </WaggleGroup>
         }

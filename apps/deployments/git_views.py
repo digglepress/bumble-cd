@@ -17,7 +17,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core import audit
-from apps.core.access import has_permission, is_owner
+from apps.core.access import is_owner
 from apps.core.fields import PREFIX
 from apps.core.middleware import CSP
 from apps.deployments import git_oauth
@@ -30,7 +30,7 @@ CURSOR_SALT = "waggle-git-picker"
 
 
 def _integrations_url(environment):
-    return reverse("deployments:git_integrations", query={"environment": environment} if environment else None)
+    return reverse("deployments:integrations", query={"environment": environment} if environment else None)
 
 
 def _return_to_flow(environment, connection=None):
@@ -59,22 +59,6 @@ def _allow_oauth_redirects(response, providers):
     return response
 
 
-@staff_required
-@never_cache
-@require_GET
-def integrations(request):
-    connections = SourceConnection.objects.filter(kind=SourceConnection.Kind.GIT).defer(
-        "credential", "oauth_refresh_token",
-    )
-    providers = git_oauth.provider_options()
-    response = render(request, "deployments/git_integrations.html", {
-        "git_providers": providers,
-        "environment": _environment(request.GET.get("environment", "")),
-        "accounts": connections.exclude(oauth_provider="").exclude(credential=""),
-    })
-    return _allow_oauth_redirects(response, [provider["id"] for provider in providers if provider["enabled"]])
-
-
 class OAuthClientForm(StyledForm, forms.Form):
     client_id = forms.CharField(label="Client ID", max_length=255)
     client_secret = forms.CharField(
@@ -94,7 +78,7 @@ class OAuthClientForm(StyledForm, forms.Form):
 @require_http_methods(["GET", "POST"])
 @sensitive_post_parameters("client_secret")
 def setup(request, provider):
-    if not has_permission(request.user, "integrations.manage"):
+    if not is_owner(request.user):
         raise PermissionDenied
     config = git_oauth.PROVIDERS.get(provider)
     if config is None:
@@ -201,7 +185,7 @@ def disconnect(request, pk):
     )
     audit.record(request, "connection.oauth_disconnect", target=item)
     messages.success(request, "Git account disconnected from Waggle.")
-    return redirect("deployments:git_integrations")
+    return redirect("deployments:integrations")
 
 
 @staff_required

@@ -8,7 +8,7 @@
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   <script src="{% static 'js/theme.js' %}"></script>
   <link rel="stylesheet" href="{% static 'css/auth.css' %}">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'><path d='M12 2.4 20.4 7.2 12 12 3.6 7.2 12 2.4Z' fill='%23507DBC'/><path d='M3.6 8.4 12 13.2v8.4L3.6 16.8V8.4Z' fill='%2304080F'/><path d='M12 13.2l8.4-4.8v8.4L12 21.6v-8.4Z' fill='%23A1C6EA'/></svg>">
+  <link rel="icon" type="image/png" sizes="512x512" href="{% static 'waggle.png' %}">
 </head>
 <body class="{% block body_class %}auth-shell{% endblock %}" data-enter="auth-shell">
   <a class="auth-skip" href="#main-content">Skip to content</a>
@@ -16,11 +16,7 @@
     <aside class="auth-brand" aria-label="Control plane architecture">
       <div class="auth-brand-top">
         <span class="auth-mark" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2.4 20.4 7.2 12 12 3.6 7.2 12 2.4Z" fill="#507DBC"/>
-            <path d="M3.6 8.4 12 13.2v8.4L3.6 16.8V8.4Z" fill="#DAE3E5"/>
-            <path d="M12 13.2l8.4-4.8v8.4L12 21.6v-8.4Z" fill="#A1C6EA"/>
-          </svg>
+          <img src="{% static 'waggle.png' %}" width="26" height="26" alt="">
         </span>
         <span class="auth-wordmark">Waggle</span>
         <span class="auth-brand-version">v{{ app_version }}</span>

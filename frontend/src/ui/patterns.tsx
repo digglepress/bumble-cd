@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   AlertTriangle, ArrowRight, Check, CheckCircle2, CircleSlash, Copy, Download,
   Inbox, RefreshCw, Search, ShieldAlert, WrapText,
@@ -6,7 +6,7 @@ import {
 
 import {
   WaggleAlert, WaggleAnchor, WaggleButton, WaggleCard, WaggleGroup, WaggleModal,
-  WaggleProgress, WaggleSkeleton, WaggleStack, WaggleText, WaggleTextInput, WaggleTitle,
+  WaggleProgress, WaggleSimpleGrid, WaggleSkeleton, WaggleStack, WaggleText, WaggleTextInput, WaggleTitle,
 } from './primitives';
 
 /* ------------------------------- Headers ------------------------------- */
@@ -50,7 +50,8 @@ export function SectionHeader({ title, hint, actions }: {
   );
 }
 
-export function Section({ title, hint, actions, children, label }: {
+export function Section({ id, title, hint, actions, children, label }: {
+  id?: string;
   title?: string;
   hint?: string;
   actions?: ReactNode;
@@ -58,7 +59,7 @@ export function Section({ title, hint, actions, children, label }: {
   label?: string;
 }) {
   return (
-    <section className="wg-section" aria-label={label ?? title}>
+    <section id={id} className="wg-section" aria-label={label ?? title}>
       {title && <SectionHeader title={title} hint={hint} actions={actions} />}
       {children}
     </section>
@@ -539,6 +540,13 @@ export function SearchField({ value, onChange, label = 'Search', placeholder }: 
       />
     </div>
   );
+}
+
+export function FormFieldGrid({ children, cols = { base: 1, sm: 2, lg: 3 } }: {
+  children: ReactNode;
+  cols?: ComponentProps<typeof WaggleSimpleGrid>['cols'];
+}) {
+  return <WaggleSimpleGrid cols={cols}>{children}</WaggleSimpleGrid>;
 }
 
 export function FormActions({ children, hint }: { children: ReactNode; hint?: string }) {

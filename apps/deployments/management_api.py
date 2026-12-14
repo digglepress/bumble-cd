@@ -12,7 +12,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.core import audit
-from apps.core.access import WagglePermission, has_permission
+from apps.core.access import WagglePermission, is_owner
 from apps.core.orchestration import get_orchestrator
 from apps.deployments import api, git_oauth, git_views, terminal_views
 from apps.deployments.database_backups import SUPPORTED, enqueue
@@ -193,7 +193,7 @@ class ServerDetail(StaffView):
 class OAuthSettings(StaffView):
     permission_code = "integrations.manage"
     def get(self, request, provider):
-        if not has_permission(request.user, "integrations.manage"):
+        if not is_owner(request.user):
             self.permission_denied(request)
         config = git_oauth.PROVIDERS.get(provider)
         if config is None:

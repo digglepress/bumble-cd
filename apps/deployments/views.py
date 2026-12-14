@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core import signing
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
@@ -17,6 +18,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core import audit
+from apps.core.access import has_permission
 from apps.core.logs import deployment_log_path
 from apps.core.management_panels import form_schema, panel_response
 from apps.core.orchestration import get_orchestrator
@@ -142,10 +144,12 @@ def choose_source(request, env_id):
 
 
 @staff_required
-def connections(request):
-    return render(request, "deployments/connections.html", {
-        "connections": SourceConnection.objects.filter(kind=SourceConnection.Kind.REGISTRY).defer("credential"),
-    })
+@require_GET
+def integrations(request, section=None):
+    # ReactDashboardMiddleware serves the canonical page for authorized users.
+    if section is None:
+        raise PermissionDenied
+    return redirect(reverse("deployments:integrations", query=request.GET, fragment=section))
 
 
 @staff_required
@@ -153,7 +157,7 @@ def connections(request):
 def new_connection(request, kind):
     label = _kind_label(kind)
     if kind == SourceConnection.Kind.GIT and request.method == "GET" and not request.GET.get("manual"):
-        return redirect(reverse("deployments:git_integrations", query={"environment": request.GET.get("environment", "")}))
+        return redirect(reverse("deployments:integrations", query={"environment": request.GET.get("environment", "")}))
     form = ConnectionForm(request.POST if request.method == "POST" else None, kind=kind)
     if request.method == "POST" and form.is_valid():
         item = form.save()
@@ -164,7 +168,7 @@ def new_connection(request, kind):
             if kind == SourceConnection.Kind.REGISTRY and request.GET.get("for") == "build":
                 return redirect(reverse("deployments:new", args=[env, "git"], query={"build_registry": item.pk}))
             return redirect("deployments:new", env_id=env, kind=kind)
-        return redirect("deployments:git_integrations" if kind == SourceConnection.Kind.GIT else "deployments:connections")
+        return redirect(reverse("deployments:integrations", fragment="git" if kind == SourceConnection.Kind.GIT else "registries"))
     return _connection_form(request, form, f"Connect {label}")
 
 
@@ -173,7 +177,7 @@ def new_connection(request, kind):
 def edit_connection(request, pk):
     item = get_object_or_404(SourceConnection, pk=pk)
     if item.oauth_provider:
-        return redirect("deployments:git_integrations")
+        return redirect("deployments:integrations")
     form = ConnectionForm(
         request.POST if request.method == "POST" else None, kind=item.kind, instance=item,
     )
@@ -182,9 +186,7 @@ def edit_connection(request, pk):
         audit.record(request, "connection.update", target=item,
                      detail={"kind": item.kind, "host": item.host})
         messages.success(request, "Source connection saved.")
-        return redirect(
-            "deployments:git_integrations" if item.kind == SourceConnection.Kind.GIT else "deployments:connections",
-        )
+        return redirect(reverse("deployments:integrations", fragment="git" if item.kind == SourceConnection.Kind.GIT else "registries"))
     return _connection_form(request, form, f"Edit {item.get_kind_display()}")
 
 
@@ -200,7 +202,7 @@ def remove_registry(request, pk):
         messages.error(request, "This registry is used by a service. Choose another registry on that service first.")
     else:
         messages.success(request, "Registry connection removed.")
-    return redirect("deployments:connections")
+    return redirect(reverse("deployments:integrations", fragment="registries"))
 
 
 def _connection_form(request, form, heading):
@@ -280,10 +282,14 @@ def edit(request, pk=None, env_id=None, kind=None):
                 )
                 return redirect("deployments:detail" if app else "deployments:variables", pk=item.pk)
     if getattr(request, "management_panel", False):
-        links = [
-            {"label": "Git integrations", "href": reverse("deployments:git_integrations", query={"environment": scope.pk})},
-            {"label": "Container registries", "href": reverse("deployments:connections")},
-        ]
+        links = []
+        if has_permission(request.user, "integrations.manage"):
+            git = kind == SourceConnection.Kind.GIT
+            integration_url = reverse(
+                "deployments:integrations", query={"environment": scope.pk} if git else None,
+                fragment="git" if git else "registries",
+            )
+            links.append({"label": "Integrations", "href": integration_url})
         fields = form_schema(form, submit="Save service")
         service_fields = (
             ("connection", "repository", "git_branch", "slug", "revision", "tags", "submodule_connections")

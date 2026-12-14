@@ -1159,6 +1159,24 @@ samp {
   min-width: 0;
 }
 
+.wg-integrations .wg-section[id] {
+  scroll-margin-top: calc(var(--wg-topbar-height) + var(--mantine-spacing-lg));
+}
+
+@media (max-width: 48em) {
+  .wg-integrations .wg-resource-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--mantine-spacing-sm);
+  }
+
+  .wg-integrations .wg-list-title,
+  .wg-integrations .wg-list-detail {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .wg-section-head {
   display: flex;
   flex-wrap: wrap;

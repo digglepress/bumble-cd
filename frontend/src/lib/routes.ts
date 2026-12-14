@@ -1,6 +1,6 @@
 import {
   Bell, Boxes, Database, FolderKanban, GitBranch, House, KeyRound, Package,
-  ScrollText, Server, Settings2, ShieldCheck, Users, type LucideIcon,
+  Plug, ScrollText, Server, Settings2, ShieldCheck, Users, type LucideIcon,
 } from 'lucide-react';
 
 import type { Bootstrap } from './api/contracts';
@@ -15,18 +15,21 @@ export type NavItem = {
 
 export type NavGroup = { label: string; items: NavItem[] };
 
-const managementPrefixes = ['/apps/notifications/', '/apps/git-integrations/', '/apps/connections/', '/apps/backup-storage/'];
+export const integrationsPath = '/apps/integrations/';
+const integrationPrefixes = [integrationsPath, '/apps/git-integrations/', '/apps/connections/', '/apps/backup-storage/'];
 
 export function isNavigationActive(href: string, path: string) {
   if (href === '/') return path === '/';
+  const integration = integrationPrefixes.some((prefix) => path.startsWith(prefix));
+  if (href === integrationsPath) return integration;
   if (href === '/apps/') {
-    return path.startsWith('/apps/') && !managementPrefixes.some((prefix) => path.startsWith(prefix));
+    return path.startsWith('/apps/') && !integration && !path.startsWith('/apps/notifications/');
   }
   if (href === '/keys/') return path === '/keys/' || path.startsWith('/keys/');
   return path === href || path.startsWith(href);
 }
 
-export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner'>): NavGroup[] {
+export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner' | 'integrationPermissions'>): NavGroup[] {
   const groups: NavGroup[] = [{
     label: 'Platform',
     items: [
@@ -37,13 +40,14 @@ export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' |
     ],
   }];
   if (bootstrap.staff) {
+    const showIntegrations = bootstrap.integrationPermissions.some((code) =>
+      code === 'integrations.manage' || code === 'backups.view',
+    );
     groups.push({
       label: 'Operate',
       items: [
         { label: 'Notifications', href: '/apps/notifications/', icon: Bell },
-        { label: 'Git integrations', href: '/apps/git-integrations/', icon: GitBranch },
-        { label: 'Container registries', href: '/apps/connections/', icon: Package },
-        { label: 'S3 connections', href: '/apps/backup-storage/', icon: Database },
+        ...(showIntegrations ? [{ label: 'Integrations', href: integrationsPath, icon: Plug }] : []),
         { label: 'SSH keys', href: '/keys/', icon: KeyRound },
         { label: 'Audit log', href: '/audit/', icon: ScrollText },
       ],
@@ -84,11 +88,9 @@ const screenTitles: Record<Bootstrap['screen'], string> = {
   terminal: 'Terminal',
   files: 'Container files',
   backups: 'Backups',
-  integrations: 'Git integrations',
-  registries: 'Container registries',
+  integrations: 'Integrations',
   newRegistry: 'New registry connection',
   editRegistry: 'Edit registry connection',
-  backupStorage: 'S3 connections',
   newBackupStorage: 'New S3 connection',
   editBackupStorage: 'Edit S3 connection',
   onboarding: 'Add server',

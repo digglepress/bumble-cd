@@ -211,15 +211,19 @@ sudo bash /opt/waggle/deploy/upgrade.sh --image ghcr.io/digglepress/waggle@sha25
 
 ## 8. CLI Flags & Environment Reference
 
-### Git OAuth connections
+### Integrations
 
-Open **Resources → Git Integrations** and choose **Add GitHub**, **Add GitLab**, or **Add Bitbucket**. On first use, a Waggle owner registers an OAuth app on GitHub or GitLab, or an OAuth consumer on Bitbucket Cloud, with the callback URL shown on the page. Enter the client ID and secret there, then select **Save and connect** to authorize the account. Later additions use the saved client and go directly to authorization.
+Open **Operate → Integrations** to manage Git accounts, container registries, and S3 backup destinations.
+
+Under **Git integrations**, an owner can open **OAuth client settings** and register the displayed callback URL with GitHub, GitLab, or Bitbucket Cloud. Enter the client ID and secret, then select **Save and connect** to authorize the first account. To connect another account, choose **Add GitHub**, **Add GitLab**, or **Add Bitbucket**.
 
 GitHub OAuth apps request the `repo` scope for private repositories, which also grants write access on GitHub. GitLab requests `read_api` and `read_repository`. On Bitbucket, enable **Account: Read** and **Repositories: Read** on the consumer. Use a provider account with access limited to the repositories your Waggle operators should deploy.
 
-Client secrets, access tokens, and refresh tokens are encrypted in the database. In **Connected accounts**, **Remove** clears that account's saved tokens from Waggle. Reconnect the same provider account to restore access for services that reference it. Existing environment-configured clients still work until an owner saves credentials for that provider on the page.
+Client secrets, access tokens, and refresh tokens are encrypted in the database. In **Connected accounts**, **Disconnect** clears that account's saved tokens from Waggle. Reconnect the same provider account to restore access for services that reference it. Existing environment-configured clients still work until an owner saves credentials for that provider on the page.
 
-In **Resources → Registry Connections**, add a registry and its optional credentials and image namespace. In **New service → Git provider**, pick a connected account, a repository, a branch, and a **Build registry**. Each deploy resolves the branch to an immutable commit, pushes to the saved registry, and gives Swarm the credentials it needs to pull. Manual HTTPS connections with pinned commits remain available under Git Integrations.
+Under **Container registries**, choose **Add registry** and enter the host, credentials, and image namespace as needed. In **New service → Git provider**, pick a connected account, a repository, a branch, and a **Build registry**. Each deploy resolves the branch to an immutable commit, pushes to the saved registry, and gives Swarm the credentials it needs to pull.
+
+Under **S3 connections**, choose **Add S3 connection** to register a bucket. Leave the endpoint blank for Amazon S3. You can then select the connection in a database's **Backups** tab or in **Control plane** for Waggle's own backups.
 
 Open **Docker settings** when creating or editing a service. Git services build from the repository root using `Dockerfile` by default. Set **Build directory** to build from a subdirectory, or **Dockerfile path** to use a different file relative to that directory. Both Git and registry services can override the command, entrypoint, container working directory, user, and init setting. Command and entrypoint accept quoted arguments or a JSON array. To run shell syntax explicitly, use an array such as `["sh", "-c", "echo ready && exec ./app"]`.
 

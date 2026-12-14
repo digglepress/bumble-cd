@@ -41,9 +41,7 @@ STAFF_PAGES = {
     "deployments:terminal": ("terminal", Application),
     "deployments:files": ("files", Application),
     "deployments:database_backups": ("backups", Application),
-    "deployments:git_integrations": ("integrations", None),
-    "deployments:connections": ("registries", None),
-    "deployments:backup_storage": ("backupStorage", None),
+    "deployments:integrations": ("integrations", None),
     "deployments:new_backup_storage": ("newBackupStorage", None),
     "deployments:edit_backup_storage": ("editBackupStorage", None),
     "deployments:edit_connection": ("editRegistry", None),
@@ -58,12 +56,15 @@ STAFF_ROUTE_PERMISSIONS = {
     "deployments:variables": "services.view", "deployments:volumes": "services.view",
     "deployments:health_checks": "services.view", "deployments:terminal": "services.use_terminal",
     "deployments:files": "services.browse_files", "deployments:database_backups": "backups.view",
-    "deployments:git_integrations": "integrations.manage", "deployments:connections": "integrations.manage",
     "deployments:edit_connection": "integrations.manage", "deployments:new_connection": "integrations.manage",
-    "deployments:backup_storage": "backups.view", "deployments:new_backup_storage": "integrations.add",
+    "deployments:new_backup_storage": "integrations.add",
     "deployments:edit_backup_storage": "integrations.change",
-        "deployments:git_setup": "integrations.manage", "servers:detail": "servers.view", "servers:add": "servers.add",
+    "deployments:git_setup": "integrations.manage", "servers:detail": "servers.view", "servers:add": "servers.add",
 }
+
+INTEGRATION_PERMISSIONS = (
+    "integrations.manage", "backups.view", "integrations.add", "integrations.change", "integrations.delete",
+)
 
 PANEL_ROUTES = {
     "deployments:edit": "services/{pk}/edit/",
@@ -307,31 +308,20 @@ def _breadcrumbs(route, kwargs, screen):
         environment = get_object_or_404(Environment.objects.select_related("project"), pk=kwargs.get("env_id"))
         return [*_environment_crumbs(environment), _crumb("New database")]
 
-    if route == "deployments:git_integrations":
-        return [_crumb("Git integrations")]
+    if route == "deployments:integrations":
+        return [_crumb("Integrations")]
     if route == "deployments:git_setup":
         provider = str(kwargs.get("provider", "")).title()
         return [
-            _crumb("Git integrations", reverse("deployments:git_integrations")),
+            _crumb("Integrations", reverse("deployments:integrations", fragment="git")),
             _crumb(f"{provider} setup"),
         ]
-    if route == "deployments:connections":
-        return [_crumb("Container registries")]
-    if route == "deployments:backup_storage":
-        return [_crumb("S3 connections")]
-    if route == "deployments:new_backup_storage":
-        return [_crumb("S3 connections", reverse("deployments:backup_storage")), _crumb("New connection")]
-    if route == "deployments:edit_backup_storage":
-        return [_crumb("S3 connections", reverse("deployments:backup_storage")), _crumb("Edit connection")]
-    if route == "deployments:new_connection":
+    if screen in {"newBackupStorage", "editBackupStorage", "newRegistry", "editRegistry"}:
+        storage = screen in {"newBackupStorage", "editBackupStorage"}
+        action = "Add" if screen.startswith("new") else "Edit"
         return [
-            _crumb("Container registries", reverse("deployments:connections")),
-            _crumb("New connection"),
-        ]
-    if route == "deployments:edit_connection":
-        return [
-            _crumb("Container registries", reverse("deployments:connections")),
-            _crumb("Edit connection"),
+            _crumb("Integrations", reverse("deployments:integrations", fragment="s3" if storage else "registries")),
+            _crumb(f"{action} S3 connection" if storage else f"{action} registry"),
         ]
     if route == "deployments:notifications":
         return [_crumb("Notifications")]
@@ -393,7 +383,7 @@ class ReactDashboardMiddleware:
         if route in STAFF_ROUTE_PERMISSIONS and not has_permission(request.user, STAFF_ROUTE_PERMISSIONS[route]):
             return None
         if route == "deployments:git_setup" and (
-            not has_permission(request.user, "integrations.manage") or kwargs.get("provider") not in git_oauth.PROVIDERS
+            not is_owner(request.user) or kwargs.get("provider") not in git_oauth.PROVIDERS
         ):
             return None
         if route == "deployments:new_connection" and kwargs.get("kind") != "registry":
@@ -408,6 +398,11 @@ class ReactDashboardMiddleware:
         if page[0] in {"catalog", "deployment", "newProject", "newEnvironment"} and not request.user.is_staff:
             return None
         if page[0] == "projects" and request.GET.get("tag"):
+            return None
+        integration_permissions = [
+            code for code in INTEGRATION_PERMISSIONS if has_permission(request.user, code)
+        ] if request.user.is_staff else []
+        if page[0] == "integrations" and not {"integrations.manage", "backups.view"}.intersection(integration_permissions):
             return None
         assets = _react_assets()
         if assets is None:
@@ -428,6 +423,7 @@ class ReactDashboardMiddleware:
                 "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
                 "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),
                 "username": request.user.get_username(), "staff": request.user.is_staff,
+                "integrationPermissions": integration_permissions,
                 "superuser": request.user.is_superuser, "owner": is_owner(request.user), "version": settings.APP_VERSION,
                 "messages": [{"text": str(message), "level": message.level_tag} for message in get_messages(request)],
                 "breadcrumbs": _breadcrumbs(route, kwargs, screen),
@@ -436,7 +432,7 @@ class ReactDashboardMiddleware:
                 "login": reverse("login"), "logout": reverse("logout"),
             },
         })
-        if screen == "integrations":
+        if screen == "integrations" and "integrations.manage" in integration_permissions:
             git_views._allow_oauth_redirects(response, [item["id"] for item in git_oauth.provider_options() if item["enabled"]])
         elif screen == "oauthSetup":
             git_views._allow_oauth_redirects(response, [kwargs["provider"]])

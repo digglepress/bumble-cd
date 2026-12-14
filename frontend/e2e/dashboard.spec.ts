@@ -214,10 +214,55 @@ test('Django session powers React navigation and CSRF-protected writes', async (
   await expect(page.getByRole('heading', { name: 'Browser smoke', exact: true })).toBeVisible();
 });
 
-test('S3 connections open from the sidebar and survive a direct reload', async ({ page }) => {
+async function expectS3Grid(page: Page) {
+  await expect(page.locator('input[name="name"]')).toBeVisible();
+  for (const [width, columns] of [[1440, 3], [1024, 2], [390, 1]]) {
+    await page.setViewportSize({ width, height: 900 });
+    const boxes = await page.locator('.wg-form .mantine-SimpleGrid-root > *').evaluateAll((inputs) =>
+      inputs.map((input) => {
+        const { x, y, right } = input.getBoundingClientRect();
+        return { x, y, right };
+      }),
+    );
+    expect(boxes).toHaveLength(8);
+    expect(new Set(boxes.map((box) => Math.round(box.x))).size).toBe(columns);
+    expect(boxes.filter((box) => box.y === boxes[0].y)).toHaveLength(columns);
+    expect(boxes.every((box) => box.right <= width)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+test('Integrations groups Git, registries and S3 with one active sidebar link', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'S3 connections' }).click();
-  await expect(page).toHaveURL('/apps/backup-storage/');
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  const integrations = nav.getByRole('link', { name: 'Integrations', exact: true });
+  await integrations.click();
+  await expect(page).toHaveURL('/apps/integrations/');
+  await expect(integrations).toHaveAttribute('aria-current', 'page');
+  await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+  for (const name of ['Git integrations', 'Container registries', 'S3 connections']) {
+    await expect(nav.getByRole('link', { name, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  }
+  await expect(page.getByRole('heading', { name: 'Integrations', level: 1 })).toBeVisible();
+  await expect(page.getByText('Example GitHub', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Docker Hub', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Add registry' }).click();
+  await expect(integrations).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('main').getByRole('link', { name: 'Integrations', exact: true }).click();
+  await expect(page).toHaveURL('/apps/integrations/#registries');
+  await page.goto('/apps/git-integrations/?environment=1');
+  await expect(page).toHaveURL('/apps/integrations/?environment=1#git');
+  await expect(page.getByRole('link', { name: 'Back to service setup' })).toHaveAttribute('href', '/apps/environments/1/new/git/');
+  await page.getByRole('link', { name: 'OAuth client settings' }).first().click();
+  await expect(integrations).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByLabel('Callback URL')).toHaveValue(/\/apps\/connections\/git\/github\/callback\/$/);
+});
+
+test('S3 connections use a responsive grid on create and edit and survive a direct reload', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/apps/backup-storage/');
+  await expect(page).toHaveURL('/apps/integrations/#s3');
   const [listing, reload] = await Promise.all([
     page.waitForResponse('**/api/ui/v1/backup-storage/'),
     page.reload(),
@@ -228,16 +273,25 @@ test('S3 connections open from the sidebar and survive a direct reload', async (
 
   await page.getByRole('link', { name: 'Add S3 connection' }).click();
   await expect(page).toHaveURL('/apps/backup-storage/new/');
+  await expectS3Grid(page);
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Browser test storage');
   await page.getByRole('textbox', { name: 'Bucket', exact: true }).fill('waggle-browser-test');
   await page.getByRole('textbox', { name: 'Access key ID', exact: true }).fill('test-id');
-  await page.getByLabel('Secret access key', { exact: true }).fill('test-secret');
+  const secret = page.getByLabel('Secret access key');
+  await expect(secret).toHaveJSProperty('required', true);
+  await secret.fill('test-secret');
   await page.getByRole('button', { name: 'Add connection' }).click();
-  await expect(page).toHaveURL('/apps/backup-storage/');
+  await expect(page).toHaveURL('/apps/integrations/#s3');
   await page.getByRole('link', { name: 'Browser test storage', exact: true }).click();
   await expect(page).toHaveURL(/\/apps\/backup-storage\/\d+\/edit\/$/);
+  await expectS3Grid(page);
   await expect(page.getByRole('textbox', { name: 'Bucket', exact: true })).toHaveValue('waggle-browser-test');
   await expect(page.getByLabel('Secret access key', { exact: true })).toHaveValue('');
+  await expect(secret).toHaveJSProperty('required', false);
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Updated storage');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  await expect(page).toHaveURL('/apps/integrations/#s3');
+  await expect(page.getByRole('link', { name: 'Updated storage' })).toBeInViewport();
 });
 
 test('staff can open the migrated management screens', async ({ page }) => {

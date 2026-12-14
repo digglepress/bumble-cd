@@ -23,6 +23,23 @@ All notable changes to Waggle are documented here. The format follows
 - When a slow pull finishes, the startup phase gets a fresh convergence window
   instead of being failed because the pull consumed the original timeout.
 
+## [1.0.36] - 2026-12-14
+
+### Changed
+
+- Git accounts, container registries, and S3 connections now share one
+  **Integrations** page. Existing bookmarks open the corresponding section.
+- The S3 connection forms use three columns on desktop, two on tablets,
+  and one on phones.
+- The new Waggle icon appears in the sidebar, on authentication screens,
+  and in browser tabs.
+
+### Fixed
+
+- Only Owners can open or change Git OAuth client settings, including
+  through direct URLs and the API.
+- Git provider names remain visible on narrow screens.
+
 ## [1.0.35] - 2026-12-14
 
 ### Added

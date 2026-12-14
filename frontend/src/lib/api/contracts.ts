@@ -13,7 +13,7 @@ export const resourceTabSchema = z.object({
 
 export const bootstrapSchema = z.object({
   screen: z.enum(['login', 'account', 'dashboard', 'projects', 'project', 'environment', 'service', 'catalog', 'newProject', 'newEnvironment', 'deployment', 'cluster', 'servers',
-    'terminal', 'files', 'backups', 'integrations', 'registries', 'newRegistry', 'editRegistry', 'backupStorage', 'newBackupStorage', 'editBackupStorage', 'onboarding', 'serverDetail', 'oauthSetup', 'history', 'logs', 'containers', 'health', 'variables', 'volumes', 'panel']),
+    'terminal', 'files', 'backups', 'integrations', 'newRegistry', 'editRegistry', 'newBackupStorage', 'editBackupStorage', 'onboarding', 'serverDetail', 'oauthSetup', 'history', 'logs', 'containers', 'health', 'variables', 'volumes', 'panel']),
   id: z.number().nullable(),
   panelPath: z.string().nullable().default(null),
   provider: z.string().nullable().default(null),
@@ -23,6 +23,7 @@ export const bootstrapSchema = z.object({
   staff: z.boolean(),
   superuser: z.boolean(),
   owner: z.boolean().default(false),
+  integrationPermissions: z.array(z.string()).default([]),
   version: z.string(),
   messages: z.array(z.object({ text: z.string(), level: z.string() })).default([]),
   breadcrumbs: z.array(breadcrumbSchema).default([]),

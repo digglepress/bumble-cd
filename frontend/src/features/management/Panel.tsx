@@ -6,10 +6,10 @@ import { z } from 'zod';
 import type { Bootstrap } from '@/lib/api/contracts';
 import { useUnsavedChanges } from '@/lib/hooks';
 import {
-  ConfirmDialog, EmptyState, ErrorState, FilterChips, FormActions, FormSection, LoadingState,
+  ConfirmDialog, EmptyState, ErrorState, FilterChips, FormActions, FormFieldGrid, FormSection, LoadingState,
   MissingState, PageHeader, PaginationControls, ResourceRow, SearchField, Section, StatusBadge,
   StickyActionBar, UnavailableState, WaggleAccordion, WaggleAlert, WaggleBox, WaggleButton, WaggleCard, WaggleCheckbox,
-  WaggleGroup, WaggleModal, WaggleNativeSelect, WagglePasswordInput, WaggleSimpleGrid, WaggleStack, WaggleText, WaggleTextarea,
+  WaggleGroup, WaggleModal, WaggleNativeSelect, WagglePasswordInput, WaggleStack, WaggleText, WaggleTextarea,
   WaggleTextInput,
 } from '@/ui';
 
@@ -88,14 +88,6 @@ const MONO_FIELD_NAMES = new Set([
 // service form. Keeping these values with the branded layout primitives makes
 // the alignment intentional without introducing page-specific CSS selectors.
 const CHECKBOX_FIELD_OFFSET = 39;
-
-function ServiceFieldGrid({ children, gitSource = false }: { children: ReactNode; gitSource?: boolean }) {
-  return (
-    <WaggleSimpleGrid cols={gitSource ? { base: 1, md: 3 } : { base: 1, sm: 2, lg: 3 }}>
-      {children}
-    </WaggleSimpleGrid>
-  );
-}
 
 type NewVariable = {
   name: string;
@@ -353,7 +345,9 @@ function ServiceSections({ section, initialMounts, renderField, children }: {
         return panel(title, (
           <WaggleStack gap="md">
             {grid.length > 0 && (
-              <ServiceFieldGrid gitSource={names.includes('repository')}>{grid.map(renderField)}</ServiceFieldGrid>
+              <FormFieldGrid cols={names.includes('repository') ? { base: 1, md: 3 } : undefined}>
+                {grid.map(renderField)}
+              </FormFieldGrid>
             )}
             {items.filter(fullWidthField).map(renderField)}
           </WaggleStack>
@@ -480,14 +474,14 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
       {mounts.map(({ key, items }, index) => (
         <WaggleCard key={key}>
           <WaggleStack gap="sm">
-            <ServiceFieldGrid>
+            <FormFieldGrid>
               {visibleMountFields(items).map((item) => {
                 const errors = initialMounts?.[index]?.find((submitted) =>
                   submitted.name.replace(/^mounts-\d+-/, '') === item.name.replace(/^mounts-\d+-/, '')
                 )?.errors;
                 return renderField({ ...item, errors: errors ?? item.errors });
               })}
-            </ServiceFieldGrid>
+            </FormFieldGrid>
             <div>
               <WaggleButton
                 variant="default"
@@ -547,7 +541,7 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
             {volumeEditor}
           </ServiceSections>
         ) : longForm ? (
-          <ServiceFieldGrid>{section.fields.map(renderField)}</ServiceFieldGrid>
+          <FormFieldGrid>{section.fields.map(renderField)}</FormFieldGrid>
         ) : section.fields.map(renderField)}
         {longForm && dirty ? (
           <StickyActionBar dirty={dirty} hint="Unsaved form changes">{submitButton}</StickyActionBar>

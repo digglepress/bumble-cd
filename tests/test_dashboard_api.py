@@ -73,6 +73,30 @@ class DashboardApiTests(TestCase):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get("/api/ui/v1/" + url).status_code, 403)
 
+    def test_integrations_preserves_links_and_service_context(self):
+        self.client.force_login(self.staff)
+        for path, fragment in (("git-integrations", "git"), ("connections", "registries"), ("backup-storage", "s3")):
+            with self.subTest(path=path):
+                self.assertRedirects(
+                    self.client.get(f"/apps/{path}/?environment={self.app.scope_id}"),
+                    f"/apps/integrations/?environment={self.app.scope_id}#{fragment}",
+                )
+
+    def test_integrations_respects_backup_only_access(self):
+        from apps.core.models import TeamMemberAccess, TeamRole
+
+        role = TeamRole.objects.create(name="Backup reader", slug="backup-reader", permissions=["backups.view"])
+        access = TeamMemberAccess.objects.create(user=self.staff, role=role)
+        self.client.force_login(self.staff)
+        page = self.client.get("/apps/integrations/")
+        self.assertEqual(page.context["bootstrap"]["integrationPermissions"], ["backups.view"])
+        self.assertEqual(self.client.get("/api/ui/v1/backup-storage/").status_code, 200)
+        self.assertEqual(self.client.get("/api/ui/v1/integrations/").status_code, 403)
+        self.assertEqual(self.client.get("/api/ui/v1/registries/").status_code, 403)
+        access.overrides = {"backups.view": False}
+        access.save()
+        self.assertEqual(self.client.get("/apps/integrations/").status_code, 403)
+
     def test_management_actions_enforce_csrf_and_scope(self):
         from unittest.mock import patch
 

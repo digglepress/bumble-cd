@@ -1,14 +1,17 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 
 import { request, useResource } from '@/lib/api/client';
 import { useUnsavedChanges } from '@/lib/hooks';
+import { integrationsPath } from '@/lib/routes';
 import type { Bootstrap } from '@/lib/api/contracts';
 import {
-  ConfirmDialog, EmptyState, ErrorState, FormActions, FormSection, LoadingState, PageHeader,
+  ConfirmDialog, ErrorState, FormActions, FormSection, LoadingState, PageHeader,
   ResourceRow, Section, StatusBadge, WaggleAlert, WaggleButton, WaggleGroup, WagglePasswordInput,
   WaggleStack, WaggleTextInput,
 } from '@/ui';
+
+import { StorageConnections } from './BackupStorage';
 
 const git = z.object({
   providers: z.array(z.object({ id: z.string(), name: z.string(), enabled: z.boolean() })),
@@ -24,25 +27,44 @@ const registryInput = registry.omit({ id: true }).extend({
   name: z.string().trim().min(1), host: z.string().trim().min(1), credential: z.string().max(4096),
 });
 
+const registryList = integrationsPath + '#registries';
+
 export function Integrations({ bootstrap }: { bootstrap: Bootstrap }) {
+  const manage = bootstrap.integrationPermissions.includes('integrations.manage');
+
+  useEffect(() => {
+    // The destination is mounted after the browser's initial fragment navigation.
+    const id = window.location.hash.slice(1);
+    if (['git', 'registries', 's3'].includes(id)) document.getElementById(id)?.scrollIntoView();
+  }, []);
+
+  return (
+    <WaggleStack className="wg-integrations" gap="xl">
+      <PageHeader eyebrow="Operate" title="Integrations" />
+      {manage && <GitConnections bootstrap={bootstrap} />}
+      {manage && <Registries />}
+      {bootstrap.integrationPermissions.includes('backups.view') && <StorageConnections bootstrap={bootstrap} />}
+    </WaggleStack>
+  );
+}
+
+function GitConnections({ bootstrap }: { bootstrap: Bootstrap }) {
   const { data, error, reload } = useResource('integrations/' + window.location.search, git);
   const [disconnect, setDisconnect] = useState<z.infer<typeof git>['accounts'][number]>();
   const disconnectForm = useRef<HTMLFormElement>(null);
   const query = data?.environment ? '?environment=' + encodeURIComponent(data.environment) : '';
 
   return (
-    <WaggleStack gap="lg">
-      <PageHeader
-        eyebrow="Operate / Source control"
-        title="Git integrations"
-        description="Configure OAuth providers and manage connected source accounts."
-        actions={data?.environment && (
-          <WaggleButton component="a" href={'/apps/environments/' + data.environment + '/new/git/'} variant="default">
-            Back to service setup
-          </WaggleButton>
-        )}
-      />
-
+    <Section
+      id="git"
+      title="Git integrations"
+      hint="Connect a Git account to deploy from its repositories."
+      actions={data?.environment && (
+        <WaggleButton component="a" href={'/apps/environments/' + data.environment + '/new/git/'} variant="default">
+          Back to service setup
+        </WaggleButton>
+      )}
+    >
       {(error && data) && <WaggleAlert color="red">{error.message}</WaggleAlert>}
       {!data && !error && <LoadingState label="Loading Git integrations" rows={2} />}
       {error && !data && (
@@ -51,50 +73,43 @@ export function Integrations({ bootstrap }: { bootstrap: Bootstrap }) {
 
       {data && (
         <>
-          <Section title="Providers">
-            <div className="wg-rows-panel">
-              {data.providers.map((provider) => (
-                <ResourceRow
-                  key={provider.id}
-                  title={provider.name}
-                  detail={provider.enabled ? 'OAuth configured and ready to connect.' : 'OAuth client settings are required before connecting.'}
-                  trailing={
-                    <WaggleGroup gap="xs">
-                      <StatusBadge
-                        state={provider.enabled ? 'ready' : 'pending'}
-                        label={provider.enabled ? 'Ready' : 'OAuth setup required'}
-                      />
-                      {bootstrap.superuser && (
-                        <WaggleButton
-                          component="a"
-                          href={'/apps/git-integrations/' + provider.id + '/setup/' + query}
-                          variant="default"
-                          size="xs"
-                        >
-                          OAuth client settings
-                        </WaggleButton>
-                      )}
-                      {provider.enabled && (
-                        <form method="post" action={'/apps/connections/git/' + provider.id + '/connect/'}>
-                          <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
-                          <input type="hidden" name="environment" value={data.environment} />
-                          <WaggleButton type="submit" size="xs">Add {provider.name}</WaggleButton>
-                        </form>
-                      )}
-                    </WaggleGroup>
-                  }
-                />
-              ))}
-            </div>
-          </Section>
-
-          <Section title="Connected accounts">
-            {data.accounts.length === 0 ? (
-              <EmptyState
-                title="No connected Git accounts"
-                description="Connect a provider above to browse repositories and deploy from source."
+          <div className="wg-rows-panel">
+            {data.providers.map((provider) => (
+              <ResourceRow
+                key={provider.id}
+                title={provider.name}
+                detail={provider.enabled ? 'OAuth configured and ready to connect.' : 'OAuth client settings are required before connecting.'}
+                trailing={
+                  <WaggleGroup gap="xs">
+                    <StatusBadge
+                      state={provider.enabled ? 'ready' : 'pending'}
+                      label={provider.enabled ? 'Ready' : 'OAuth setup required'}
+                    />
+                    {bootstrap.owner && (
+                      <WaggleButton
+                        component="a"
+                        href={'/apps/git-integrations/' + provider.id + '/setup/' + query}
+                        variant="default"
+                        size="xs"
+                      >
+                        OAuth client settings
+                      </WaggleButton>
+                    )}
+                    {provider.enabled && (
+                      <form method="post" action={'/apps/connections/git/' + provider.id + '/connect/'}>
+                        <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
+                        <input type="hidden" name="environment" value={data.environment} />
+                        <WaggleButton type="submit" size="xs">Add {provider.name}</WaggleButton>
+                      </form>
+                    )}
+                  </WaggleGroup>
+                }
               />
-            ) : (
+            ))}
+          </div>
+
+          {data.accounts.length > 0 && (
+            <Section title="Connected accounts">
               <div className="wg-rows-panel">
                 {data.accounts.map((account) => (
                   <ResourceRow
@@ -112,8 +127,8 @@ export function Integrations({ bootstrap }: { bootstrap: Bootstrap }) {
                   />
                 ))}
               </div>
-            )}
-          </Section>
+            </Section>
+          )}
         </>
       )}
 
@@ -138,34 +153,28 @@ export function Integrations({ bootstrap }: { bootstrap: Bootstrap }) {
         }
         confirmLabel="Disconnect account"
       />
-    </WaggleStack>
+    </Section>
   );
 }
 
-export function Registries() {
+function Registries() {
   const { data, error, reload } = useResource('registries/', registries);
 
   return (
-    <WaggleStack gap="lg">
-      <PageHeader
-        eyebrow="Operate / Images"
-        title="Container registries"
-        description="Registry credentials used to pull private images and push Git builds."
-        actions={<WaggleButton component="a" href="/apps/connections/new/registry/">Add registry</WaggleButton>}
-      />
+    <Section
+      id="registries"
+      title="Container registries"
+      hint="Pull private images and push builds to a registry."
+      actions={<WaggleButton component="a" href="/apps/connections/new/registry/">Add registry</WaggleButton>}
+    >
       {(error && data) && <WaggleAlert color="red">{error.message}</WaggleAlert>}
       {!data && !error && <LoadingState label="Loading registries" rows={2} />}
       {error && !data && (
         <ErrorState title="Registries could not load" description={error.message} onRetry={reload} />
       )}
-      {data?.length === 0 && (
-        <EmptyState
-          title="No registries configured"
-          description="Add a container registry to pull private images and push builds."
-        />
-      )}
-      {data && data.length > 0 && (
+      {data && (
         <div className="wg-rows-panel">
+          {data.length === 0 && <ResourceRow title="No registries configured" />}
           {data.map((item) => (
             <ResourceRow
               key={item.id}
@@ -184,7 +193,7 @@ export function Registries() {
           ))}
         </div>
       )}
-    </WaggleStack>
+    </Section>
   );
 }
 
@@ -219,7 +228,7 @@ export function RegistryForm({ bootstrap }: { bootstrap: Bootstrap }) {
       const returnTo = !editing && environment && /^\d+$/.test(environment)
         ? '/apps/environments/' + environment + '/new/' + (query.get('for') === 'build'
           ? 'git/?build_registry=' + item.id : 'registry/')
-        : '/apps/connections/';
+        : registryList;
       setDirty(false);
       window.location.assign(returnTo);
     } catch (caught) {
@@ -233,7 +242,7 @@ export function RegistryForm({ bootstrap }: { bootstrap: Bootstrap }) {
       <PageHeader
         eyebrow="Operate / Images"
         title={editing ? 'Edit registry' : 'Add registry'}
-        actions={<WaggleButton component="a" href="/apps/connections/" variant="default">All registries</WaggleButton>}
+        actions={<WaggleButton component="a" href={registryList} variant="default">Integrations</WaggleButton>}
       />
       {(problem || error) && <WaggleAlert color="red">{problem || error?.message}</WaggleAlert>}
       {editing && !initial && !error && <LoadingState label="Loading registry" rows={2} />}
@@ -305,7 +314,7 @@ export function OAuthSetup({ bootstrap }: { bootstrap: Bootstrap }) {
       <PageHeader
         eyebrow="Operate / Source control"
         title={data ? data.name + ' OAuth settings' : 'OAuth settings'}
-        actions={<WaggleButton component="a" href="/apps/git-integrations/" variant="default">Git integrations</WaggleButton>}
+        actions={<WaggleButton component="a" href={integrationsPath + window.location.search + '#git'} variant="default">Integrations</WaggleButton>}
       />
       {(error && data) && <WaggleAlert color="red">{error.message}</WaggleAlert>}
       {!data && !error && <LoadingState label="Loading OAuth settings" rows={2} />}
