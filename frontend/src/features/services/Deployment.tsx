@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, WifiOff } from 'lucide-react';
 import { z } from 'zod';
@@ -69,7 +70,7 @@ export function Deployment({ bootstrap }: { bootstrap: Bootstrap }) {
         title={data ? data.service + ' · ' + data.operation_label : 'Deployment'}
         description={data ? 'Live rollout output from the Swarm control plane.' : undefined}
         actions={
-          <WaggleButton component="a" href={base} variant="default" leftSection={<ArrowLeft size={15} strokeWidth={1.75} />}>
+          <WaggleButton component={Link} to={base} variant="default" leftSection={<ArrowLeft size={15} strokeWidth={1.75} />}>
             Back to service
           </WaggleButton>
         }

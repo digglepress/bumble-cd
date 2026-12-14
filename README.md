@@ -1,4 +1,8 @@
-# Waggle Installation Guide
+# Waggle
+
+Waggle is a self-hosted deployment platform for Docker Swarm. Use its web dashboard to deploy applications from Git repositories or existing container images, provision databases with persistent storage, and manage your own cluster. Waggle organizes services into projects and environments and gives you one place to configure domains, inspect deployment and runtime logs, and back up or restore databases.
+
+## Installation guide
 
 This guide covers self-hosting Waggle on a Linux Docker Swarm manager, upgrading an existing installation, running an air-gapped install, and starting the local three-node development lab.
 
@@ -130,6 +134,36 @@ Open <http://127.0.0.1:8088/login/> as `admin` and retrieve the generated passwo
 docker exec waggle-lab-manager cat /var/lib/waggle-lab/admin-password
 ```
 
+### Run the live Swarm tests
+
+Use a separate lab name and an unused loopback port. From the repository
+root, run the following in Bash or Git Bash with a local Linux Docker engine.
+
+~~~bash
+export WAGGLE_LAB_NAME=waggle-qa WAGGLE_LAB_PORT=8088
+export WAGGLE_LAB_DIND_IMAGE=docker:28.5.2-dind
+bash deploy/lab.sh
+cd frontend
+npm ci
+npx playwright install chromium
+npm run test:lab
+~~~
+
+The test checks the lab labels, Docker image, node count and loopback binding
+before signing in with the generated lab administrator. It loads the test
+images into the nested engines and runs Traefik on the manager's internal
+loopback interface. Requests use HTTP Host headers for two test domains and
+an unknown hostname. They require no public DNS or certificates.
+
+Each run creates a project, deploys two web replicas, exercises domain updates,
+restarts and stops the service, and deploys PostgreSQL on a worker. It checks
+the terminal and file browser, downloads a backup and verifies that restoring
+it to a new database preserves the original. The manager temporarily accepts
+tasks during proxy setup and backup testing. A successful run leaves the
+three nodes, dashboard, test records, backups and volumes available for
+inspection, with the test services scaled to zero. Repeat runs consume disk
+space. Use this workflow only on a dedicated local test lab.
+
 ---
 
 ## 6. Post-Install Checklist
@@ -207,15 +241,19 @@ sudo bash /opt/waggle/deploy/upgrade.sh --image ghcr.io/digglepress/waggle@sha25
 
 ## 8. CLI Flags & Environment Reference
 
-### Git OAuth connections
+### Integrations
 
-Open **Resources → Git Integrations** and choose **Add GitHub**, **Add GitLab**, or **Add Bitbucket**. On first use, a Waggle owner registers an OAuth app on GitHub or GitLab, or an OAuth consumer on Bitbucket Cloud, with the callback URL shown on the page. Enter the client ID and secret there, then select **Save and connect** to authorize the account. Later additions use the saved client and go directly to authorization.
+Open **Operate → Integrations** to manage Git accounts, container registries, and S3 backup destinations.
+
+Under **Git integrations**, an owner can open **OAuth client settings** and register the displayed callback URL with GitHub, GitLab, or Bitbucket Cloud. Enter the client ID and secret, then select **Save and connect** to authorize the first account. To connect another account, choose **Add GitHub**, **Add GitLab**, or **Add Bitbucket**.
 
 GitHub OAuth apps request the `repo` scope for private repositories, which also grants write access on GitHub. GitLab requests `read_api` and `read_repository`. On Bitbucket, enable **Account: Read** and **Repositories: Read** on the consumer. Use a provider account with access limited to the repositories your Waggle operators should deploy.
 
-Client secrets, access tokens, and refresh tokens are encrypted in the database. In **Connected accounts**, **Remove** clears that account's saved tokens from Waggle. Reconnect the same provider account to restore access for services that reference it. Existing environment-configured clients still work until an owner saves credentials for that provider on the page.
+Client secrets, access tokens, and refresh tokens are encrypted in the database. In **Connected accounts**, **Disconnect** clears that account's saved tokens from Waggle. Reconnect the same provider account to restore access for services that reference it. Existing environment-configured clients still work until an owner saves credentials for that provider on the page.
 
-In **Resources → Registry Connections**, add a registry and its optional credentials and image namespace. In **New service → Git provider**, pick a connected account, a repository, a branch, and a **Build registry**. Each deploy resolves the branch to an immutable commit, pushes to the saved registry, and gives Swarm the credentials it needs to pull. Manual HTTPS connections with pinned commits remain available under Git Integrations.
+Under **Container registries**, choose **Add registry** and enter the host, credentials, and image namespace as needed. In **New service → Git provider**, pick a connected account, a repository, a branch, and a **Build registry**. Each deploy resolves the branch to an immutable commit, pushes to the saved registry, and gives Swarm the credentials it needs to pull.
+
+Under **S3 connections**, choose **Add S3 connection** to register a bucket. Leave the endpoint blank for Amazon S3. You can then select the connection in a database's **Backups** tab or in **Control plane** for Waggle's own backups.
 
 Open **Docker settings** when creating or editing a service. Git services build from the repository root using `Dockerfile` by default. Set **Build directory** to build from a subdirectory, or **Dockerfile path** to use a different file relative to that directory. Both Git and registry services can override the command, entrypoint, container working directory, user, and init setting. Command and entrypoint accept quoted arguments or a JSON array. To run shell syntax explicitly, use an array such as `["sh", "-c", "echo ready && exec ./app"]`.
 
@@ -281,16 +319,21 @@ The installer allows inbound TCP 80 and 443 in supported host firewalls and chec
 
 Release images include the React dashboard and use it by default. For local
 development, run `npm ci` and `npm run build` in `frontend/` before starting
-Django. Django serves the Vite bundle through staticfiles. Set
-`WAGGLE_REACT_DASHBOARD=0` in the control-plane environment to use the Django
-dashboard.
+Django. Django serves the Vite bundle through staticfiles. React is the only
+supported dashboard and management UI; the old Django page
+templates are no longer shipped. Keep the compiled Vite bundle available when
+starting Django.
 
 React covers database backups, runtime
 variables and volumes, Git and registry integrations, server onboarding,
 terminal and file access, deployment history, health checks, logs, service
 creation and configuration, domain routing, and administrative screens.
-Django keeps the OAuth browser handoff, authentication pages, streams,
-and downloads.
+React Router defines the page hierarchy in `frontend/src/app/router.tsx`.
+Django serves the initial HTML and provides session and resource metadata
+at the same URL for subsequent navigation. Direct links and reloads use the
+same access checks. Use React Router links, navigation and search parameters
+for internal destinations. React renders setup, sign-in and password changes.
+Django handles sessions, CSRF checks, OAuth callbacks, streams and downloads.
 
 Feature code imports branded components from `@/ui`, keeps Zod contracts near
 the relevant feature or shared API client, and uses Zustand for shared UI
@@ -299,5 +342,10 @@ Automation continues to use bearer tokens on `/api/v1/`.
 
 Use `npm run lint`, `npm test`, and `npm run build` for frontend checks.
 Run `npx playwright install chromium` and `npm run test:e2e` with the Django
-virtual environment active for the browser smoke test. It uses a temporary
-database and the fake orchestrator.
+virtual environment active for browser tests. They use the fake orchestrator
+and two temporary databases, one for initial setup and one for an existing
+workspace. Set `WAGGLE_BROWSER_CHANNEL=chrome` to use an
+installed Chrome browser. Run `npm run test:coverage` for component and unit
+coverage. From the repository root, run `python manage.py test tests` after
+building the frontend for Django and API tests. The live Swarm tests above
+run separately from these isolated suites.

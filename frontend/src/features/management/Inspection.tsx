@@ -1,3 +1,4 @@
+import { Link, useSearchParams } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { z } from 'zod';
@@ -72,7 +73,7 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Service / Runtime"
         title="Health checks"
         subtitle={data?.name}
-        actions={<WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
+        actions={<WaggleButton component={Link} to={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
       />
       {(problem || (error && data)) && <WaggleAlert color="red">{problem || error?.message}</WaggleAlert>}
       {status && <WaggleAlert color="green">{status}</WaggleAlert>}
@@ -128,7 +129,9 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
 export function Inspection({ bootstrap }: { bootstrap: Bootstrap }) {
   const base = '/apps/' + bootstrap.id + '/';
   const section = bootstrap.screen;
-  const [page, setPage] = useState(Number(new URLSearchParams(location.search).get('page')) || 1);
+  const [params, setParams] = useSearchParams();
+  const page = Number(params.get('page')) || 1;
+  const setPage = (next: number) => setParams({ page: String(next) });
   const [revision, setRevision] = useState(0);
   const { data, error, refreshing } = useResource(
     'services/' + bootstrap.id + '/' + section + '/?page=' + page + '&refresh=' + revision,
@@ -153,7 +156,7 @@ export function Inspection({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Service / Inspection"
         title={title}
         subtitle={data?.name}
-        actions={<WaggleButton component="a" href={base} variant="default">Service overview</WaggleButton>}
+        actions={<WaggleButton component={Link} to={base} variant="default">Service overview</WaggleButton>}
         meta={refreshing ? <span className="wg-page-meta-item">Refreshing…</span> : undefined}
       />
 
@@ -243,9 +246,9 @@ export function Inspection({ bootstrap }: { bootstrap: Bootstrap }) {
               {data.items.map((job) => (
                 <tr key={job.id}>
                   <td>
-                    <a href={base + 'deployments/' + job.id + '/'}>
+                    <Link to={base + 'deployments/' + job.id + '/'}>
                       {job.operation} #{job.id}
-                    </a>
+                    </Link>
                   </td>
                   <td><code>{job.image || '—'}</code></td>
                   <td><StatusBadge state={job.state} label={job.state_label} /></td>

@@ -16,6 +16,7 @@ import django
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
 django.setup()
 
+import apps.core.backup_tasks  # noqa: E402,F401
 import apps.deployments.database_backups  # noqa: E402,F401
 import apps.deployments.tasks  # noqa: E402,F401  (registers tasks)
 import apps.servers.tasks  # noqa: E402,F401

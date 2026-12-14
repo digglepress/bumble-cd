@@ -73,8 +73,9 @@ class ServiceOperationsTests(TestCase):
         fake.create_volume(f"{name}-data")
         fake.create_volume(f"{name}-unrelated")
         url = reverse("deployments:delete_service", args=[self.app.pk])
-        self.assertContains(self.client.get(url), f"{name}-data")
-        self.client.post(url, {"name": self.app.slug, "remove_volumes": "1"})
+        panel = f"/api/ui/v1/panels/services/{self.app.pk}/delete/"
+        self.assertContains(self.client.get(panel), f"{name}-data")
+        self.client.post(panel, {"name": self.app.slug, "remove_volumes": "1"})
         self.assertFalse(self.app.deployments.exists())
 
         confirmation = signing.dumps(
@@ -163,7 +164,7 @@ class ServiceOperationsTests(TestCase):
     @patch("apps.deployments.views.owned_service", return_value=SimpleNamespace(id="service-1"))
     def test_runtime_logs_page_loads_without_swarm_and_refreshes_with_a_bounded_snapshot(self, owned, get):
         page = self.client.get(reverse("deployments:logs", args=[self.app.pk]))
-        self.assertContains(page, "data-runtime-logs")
+        self.assertEqual(page.context["bootstrap"]["screen"], "logs")
         get.assert_not_called()
         get.return_value.service_logs.return_value = iter(["a" * 8192] * 10 + ["last line"])
         result = self.client.get(reverse("deployments:runtime_stream", args=[self.app.pk]))
@@ -203,12 +204,17 @@ class ServiceOperationsTests(TestCase):
 
     def test_tags_and_notification_inbox(self):
         self.app.tags.add(Tag.objects.create(name="backend"))
-        self.assertContains(self.client.get(reverse("deployments:index") + "?tag=backend"), "Services tagged backend")
+        self.assertEqual(self.client.get("/apps/?tag=backend").context["bootstrap"]["screen"], "projects")
+        tagged = self.client.get("/api/ui/v1/projects/?tag=backend").json()
+        self.assertEqual([p["id"] for p in tagged], [self.app.scope.project_id])
+        self.assertEqual(self.client.get("/api/ui/v1/projects/?tag=other").json(), [])
         Deployment.objects.create(application=self.app, spec=snapshot(self.app), state="failed")
-        url = reverse("deployments:notifications")
-        self.assertContains(self.client.get(url), "Failed")
-        self.client.post(url)
-        self.assertNotContains(self.client.get(url), '<span class="tag">New</span>')
+        url = "/api/ui/v1/panels/notifications/"
+        result = self.client.get(url)
+        self.assertContains(result, "Failed")
+        self.assertIn("New", result.json()["rows"][0]["detail"])
+        self.client.post(url, {}, content_type="application/json")
+        self.assertNotIn("New", self.client.get(url).json()["rows"][0]["detail"])
 
 
 class TimestampedBuildTests(SimpleTestCase):

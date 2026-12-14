@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.middleware.csrf import _get_new_csrf_string, _mask_cipher_secret
 from django.test import Client, TestCase, override_settings
 
@@ -25,6 +26,25 @@ class DashboardApiTests(TestCase):
         self.assertNotContains(response, "private-value")
         self.assertEqual(response["Cache-Control"], "no-store")
 
+    def test_overview_lists_recent_projects_services_and_databases(self):
+        from unittest.mock import patch
+
+        from apps.core.orchestration import ClusterStatus
+
+        database = Application.objects.create(
+            scope=self.app.scope, slug="primary-db", image="postgres:17", database_engine="postgres",
+        )
+        self.client.force_login(self.reader)
+        with patch("apps.deployments.ui_api.cluster_status", return_value=ClusterStatus(ok=False)):
+            response = self.client.get("/api/ui/v1/overview/")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["recent_projects"][0]["name"], "Example")
+        services = {item["id"]: item for item in payload["recent_services"]}
+        self.assertEqual(services[self.app.pk]["database"], False)
+        self.assertEqual(services[database.pk]["database"], True)
+        self.assertEqual([item["id"] for item in payload["recent_databases"]], [database.pk])
+
     def test_creation_requires_staff_and_valid_masked_csrf_token(self):
         url = "/api/ui/v1/projects/"
         self.client.force_login(self.staff)
@@ -36,18 +56,46 @@ class DashboardApiTests(TestCase):
         self.assertEqual(self.client.post(url, {"name": "Another project"}, headers=headers).status_code, 403)
         self.client.force_login(self.staff)
         self.assertEqual(self.client.post(url, {"name": "Another project"}, headers=headers).status_code, 201)
-        self.assertTrue(Project.objects.filter(slug="another-project").exists())
+        project = Project.objects.get(slug="another-project")
+        self.assertSetEqual(
+            set(project.environments.values_list("slug", flat=True)),
+            {"production", "staging", "testing"},
+        )
 
     @override_settings(REACT_DASHBOARD=False)
-    def test_legacy_page_is_available_with_dashboard_disabled(self):
+    def test_react_dashboard_remains_the_only_management_ui(self):
         self.client.force_login(self.staff)
-        self.assertNotContains(self.client.get("/apps/"), "waggle-bootstrap")
+        self.assertContains(self.client.get("/apps/"), "waggle-bootstrap")
 
     def test_management_read_endpoints_require_staff(self):
         self.client.force_login(self.reader)
         for url in ("integrations/", "registries/", "servers/add/", f"services/{self.app.pk}/files/"):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get("/api/ui/v1/" + url).status_code, 403)
+
+    def test_integrations_preserves_links_and_service_context(self):
+        self.client.force_login(self.staff)
+        for path, fragment in (("git-integrations", "git"), ("connections", "registries"), ("backup-storage", "s3")):
+            with self.subTest(path=path):
+                self.assertRedirects(
+                    self.client.get(f"/apps/{path}/?environment={self.app.scope_id}"),
+                    f"/apps/integrations/?environment={self.app.scope_id}#{fragment}",
+                )
+
+    def test_integrations_respects_backup_only_access(self):
+        from apps.core.models import TeamMemberAccess, TeamRole
+
+        role = TeamRole.objects.create(name="Backup reader", slug="backup-reader", permissions=["backups.view"])
+        access = TeamMemberAccess.objects.create(user=self.staff, role=role)
+        self.client.force_login(self.staff)
+        page = self.client.get("/apps/integrations/")
+        self.assertEqual(page.context["bootstrap"]["integrationPermissions"], ["backups.view"])
+        self.assertEqual(self.client.get("/api/ui/v1/backup-storage/").status_code, 200)
+        self.assertEqual(self.client.get("/api/ui/v1/integrations/").status_code, 403)
+        self.assertEqual(self.client.get("/api/ui/v1/registries/").status_code, 403)
+        access.overrides = {"backups.view": False}
+        access.save()
+        self.assertEqual(self.client.get("/apps/integrations/").status_code, 403)
 
     def test_management_actions_enforce_csrf_and_scope(self):
         from unittest.mock import patch
@@ -100,19 +148,37 @@ class DashboardApiTests(TestCase):
         base = f"/api/ui/v1/services/{self.app.pk}/"
         variable_view = self.client.get(base + "variables/")
         self.assertEqual(variable_view["Cache-Control"], "no-store")
+        self.assertEqual(variable_view.json()["items"][0]["name"], "SECRET")
         version = variable_view.json()["version"]
         saved = self.client.post(base + "variables/", {
-            "variables": "TOKEN=example-token", "names": "db-password", "version": version,
+            "variables": "TOKEN=example-token", "version": version,
         }, headers=headers, content_type="application/json")
         self.assertEqual(saved.status_code, 200)
         self.app.refresh_from_db()
         self.assertEqual(self.app.environment, {"TOKEN": "example-token"})
-        self.assertEqual(self.app.secret_names, ["db-password"])
+        structured_version = saved.json()["version"]
+        structured = self.client.post(base + "variables/", {
+            "items": [{
+                "name": "TOKEN", "value": "rotated-token",
+                "value_type": "single", "interpolation": "literal", "buildtime": False, "runtime": True,
+            }, {
+                "name": "APP_MODE", "value": "production",
+            }],
+            "version": structured_version,
+        }, headers=headers, content_type="application/json")
+        self.assertEqual(structured.status_code, 200)
+        self.app.refresh_from_db()
+        self.assertEqual(self.app.environment, {"TOKEN": "rotated-token", "APP_MODE": "production"})
+        self.assertEqual(self.app.environment_meta["TOKEN"]["interpolation"], "literal")
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT environment FROM deployments_application WHERE id = %s", [self.app.pk])
+            raw_environment = cursor.fetchone()[0]
+        self.assertTrue(str(raw_environment).startswith("enc:v1:"))
         self.assertEqual(self.client.post(base + "volumes/", {
             "mounts": [], "version": version,
         }, headers=headers, content_type="application/json").status_code, 409)
         self.assertEqual(self.client.post(base + "volumes/", {
-            "mounts": [], "version": saved.json()["version"],
+            "mounts": [], "version": structured.json()["version"],
         }, headers=headers, content_type="application/json").status_code, 400)
 
     def test_oauth_handoff_returns_to_react_service_creation_without_leaking_tokens(self):
@@ -219,3 +285,41 @@ class DashboardApiTests(TestCase):
         self.client.force_login(self.staff)
         for name in ("team", "upgrade"):
             self.assertEqual(self.client.get(f"/api/ui/v1/panels/{name}/").status_code, 403)
+
+    def test_environment_detail_includes_runtime_metadata_and_siblings_without_secrets(self):
+        from unittest.mock import patch
+
+        from apps.core.orchestration import ClusterStatus
+        from apps.deployments.services import service_name
+        from orchestrator.types import ServiceInfo
+
+        staging = Environment.objects.create(project=self.app.scope.project, name="Staging", slug="staging")
+        db = Application.objects.create(
+            scope=self.app.scope, slug="cache", image="redis:8", port=6379, database_engine="redis",
+        )
+        cluster = ClusterStatus(
+            ok=True,
+            services=[
+                ServiceInfo(
+                    id="svc-1", name=service_name(self.app), image="nginx:alpine", mode="replicated",
+                    replicas_running=2, replicas_desired=2,
+                    labels={"waggle.app-id": str(self.app.pk)},
+                ),
+            ],
+        )
+        self.client.force_login(self.reader)
+        with patch("apps.deployments.ui_api.cluster_status", return_value=cluster):
+            response = self.client.get(f"/api/ui/v1/environments/{self.app.scope_id}/")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["slug"], "production")
+        self.assertTrue(payload["cluster_ready"])
+        self.assertEqual([item["id"] for item in payload["siblings"]], [self.app.scope_id, staging.pk])
+        by_slug = {item["slug"]: item for item in payload["services"]}
+        self.assertEqual(by_slug["web"]["live"], {"running": 2, "desired": 2})
+        self.assertEqual(by_slug["web"]["database_host"], "")
+        self.assertEqual(by_slug["cache"]["database_engine"], "redis")
+        self.assertEqual(by_slug["cache"]["database_label"], "Redis")
+        self.assertEqual(by_slug["cache"]["database_host"], service_name(db))
+        self.assertIsNone(by_slug["cache"]["live"])
+        self.assertNotContains(response, "private-value")

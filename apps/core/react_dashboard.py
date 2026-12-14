@@ -2,18 +2,25 @@
 import json
 
 from django.conf import settings
+from django.contrib.auth import views as auth_views
 from django.contrib.messages import get_messages
 from django.contrib.staticfiles import finders
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
+from django.http import Http404, JsonResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
-from django.utils.cache import add_never_cache_headers
+from django.utils.cache import add_never_cache_headers, patch_vary_headers
 
+from apps.core.access import has_permission, is_owner
 from apps.deployments import git_oauth, git_views
 from apps.deployments.models import Application, Deployment, Environment, Project
 from apps.servers.models import Server
 
+PAGE_MEDIA_TYPE = "application/vnd.waggle.page+json"
+
 PAGES = {
+    "password_change": ("account", None),
     "core:cluster": ("cluster", None),
     "servers:list": ("servers", None),
     "core:dashboard": ("dashboard", None),
@@ -37,14 +44,30 @@ STAFF_PAGES = {
     "deployments:terminal": ("terminal", Application),
     "deployments:files": ("files", Application),
     "deployments:database_backups": ("backups", Application),
-    "deployments:git_integrations": ("integrations", None),
-    "deployments:connections": ("registries", None),
+    "deployments:integrations": ("integrations", None),
+    "deployments:new_backup_storage": ("newBackupStorage", None),
+    "deployments:edit_backup_storage": ("editBackupStorage", None),
     "deployments:edit_connection": ("editRegistry", None),
     "deployments:new_connection": ("newRegistry", None),
     "deployments:git_setup": ("oauthSetup", None),
     "servers:detail": ("serverDetail", Server),
     "servers:add": ("onboarding", None),
 }
+
+STAFF_ROUTE_PERMISSIONS = {
+    "deployments:history": "services.view", "deployments:logs": "services.view", "deployments:tasks": "services.view",
+    "deployments:variables": "services.view", "deployments:volumes": "services.view",
+    "deployments:health_checks": "services.view", "deployments:terminal": "services.use_terminal",
+    "deployments:files": "services.browse_files", "deployments:database_backups": "backups.view",
+    "deployments:edit_connection": "integrations.manage", "deployments:new_connection": "integrations.manage",
+    "deployments:new_backup_storage": "integrations.add",
+    "deployments:edit_backup_storage": "integrations.change",
+    "deployments:git_setup": "integrations.manage", "servers:detail": "servers.view", "servers:add": "servers.add",
+}
+
+INTEGRATION_PERMISSIONS = (
+    "integrations.manage", "backups.view", "integrations.add", "integrations.change", "integrations.delete",
+)
 
 PANEL_ROUTES = {
     "deployments:edit": "services/{pk}/edit/",
@@ -61,6 +84,52 @@ PANEL_ROUTES = {
     "core:team": "team/",
     "core:upgrade": "upgrade/",
 }
+
+
+def _react_assets():
+    """Return the Vite entry assets shared by authenticated and auth shells."""
+    manifest_path = finders.find("waggle-ui/manifest.json")
+    if manifest_path is None:
+        return None
+    with open(manifest_path, encoding="utf-8") as source:
+        entry = json.load(source)["src/main.tsx"]
+    return {
+        "entry": settings.STATIC_URL + "waggle-ui/" + entry["file"],
+        "styles": [settings.STATIC_URL + "waggle-ui/" + path for path in entry.get("css", [])],
+    }
+
+
+def auth_context(request, screen, **extra):
+    """Bootstrap a public React page without exposing any account data."""
+    assets = _react_assets()
+    if assets is None:
+        raise ImproperlyConfigured("React assets are missing; run `npm run build` in frontend/.")
+    return {
+        **assets,
+        "bootstrap": {
+            "screen": screen, "id": None, "csrf": get_token(request), "username": "",
+            "staff": False, "superuser": False, "owner": False, "version": settings.APP_VERSION,
+            "login": reverse("login"), "logout": reverse("logout"), **extra,
+        },
+    }
+
+
+class ReactLoginView(auth_views.LoginView):
+    """Django's session login flow rendered through the React auth surface."""
+
+    template_name = "react/login.html"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        form = context.get("form")
+        context.update(auth_context(
+            self.request, "login", next=context.get("next", ""), loginError=bool(form and form.errors),
+        ))
+        return context
+
+
+react_login_view = ReactLoginView.as_view()
+
 
 SERVICE_TABS = [
     ("overview", "Overview", ""),
@@ -123,17 +192,23 @@ def _service_crumbs(application):
     ]
 
 
-def _service_tabs(application, active, staff):
-    if not staff:
+def _service_tabs(application, active, user):
+    if not user.is_staff:
         return []
     database = bool(application.database_engine)
     tabs = []
+    required = {
+        "deployments": "services.view", "logs": "services.view", "configuration": "services.change_configuration",
+        "variables": "services.view", "volumes": "services.view", "health": "services.view",
+        "domains": "services.view", "backups": "backups.view", "webhooks": "databases.view",
+        "terminal": "services.use_terminal", "files": "services.browse_files", "containers": "services.view",
+    }
     for key, label, suffix in SERVICE_TABS:
         if key in {"backups", "webhooks"} and not database:
             continue
         if key == "domains" and database:
             continue
-        if key in {"terminal", "files", "containers"} and not staff:
+        if key in required and not has_permission(user, required[key]):
             continue
         tabs.append({
             "label": label,
@@ -145,6 +220,8 @@ def _service_tabs(application, active, staff):
 
 def _breadcrumbs(route, kwargs, screen):
     """Build a consistent trail for every React page, including panel routes."""
+    if route == "password_change":
+        return [_crumb("Account")]
     if route == "core:dashboard":
         return [_crumb("Dashboard")]
     if route == "core:cluster":
@@ -222,25 +299,20 @@ def _breadcrumbs(route, kwargs, screen):
         environment = get_object_or_404(Environment.objects.select_related("project"), pk=kwargs.get("env_id"))
         return [*_environment_crumbs(environment), _crumb("New database")]
 
-    if route == "deployments:git_integrations":
-        return [_crumb("Git integrations")]
+    if route == "deployments:integrations":
+        return [_crumb("Integrations")]
     if route == "deployments:git_setup":
         provider = str(kwargs.get("provider", "")).title()
         return [
-            _crumb("Git integrations", reverse("deployments:git_integrations")),
+            _crumb("Integrations", reverse("deployments:integrations", fragment="git")),
             _crumb(f"{provider} setup"),
         ]
-    if route == "deployments:connections":
-        return [_crumb("Container registries")]
-    if route == "deployments:new_connection":
+    if screen in {"newBackupStorage", "editBackupStorage", "newRegistry", "editRegistry"}:
+        storage = screen in {"newBackupStorage", "editBackupStorage"}
+        action = "Add" if screen.startswith("new") else "Edit"
         return [
-            _crumb("Container registries", reverse("deployments:connections")),
-            _crumb("New connection"),
-        ]
-    if route == "deployments:edit_connection":
-        return [
-            _crumb("Container registries", reverse("deployments:connections")),
-            _crumb("Edit connection"),
+            _crumb("Integrations", reverse("deployments:integrations", fragment="s3" if storage else "registries")),
+            _crumb(f"{action} S3 connection" if storage else f"{action} registry"),
         ]
     if route == "deployments:notifications":
         return [_crumb("Notifications")]
@@ -266,13 +338,13 @@ def _breadcrumbs(route, kwargs, screen):
     return [_crumb(labels.get(screen, "Waggle"))]
 
 
-def _resource_tabs(route, kwargs, staff):
-    if not staff or route not in SERVICE_ROUTE_TAB:
+def _resource_tabs(route, kwargs, user):
+    if not user.is_staff or route not in SERVICE_ROUTE_TAB:
         return []
     application = get_object_or_404(
         Application.objects.select_related("scope__project"), pk=kwargs.get("pk"),
     )
-    return _service_tabs(application, SERVICE_ROUTE_TAB[route], staff)
+    return _service_tabs(application, SERVICE_ROUTE_TAB[route], user)
 
 
 class ReactDashboardMiddleware:
@@ -283,24 +355,32 @@ class ReactDashboardMiddleware:
         return self.get_response(request)
 
     def process_view(self, request, view, args, kwargs):
-        if not settings.REACT_DASHBOARD or request.method not in {"GET", "HEAD"}:
+        if request.method not in {"GET", "HEAD"}:
             return None
         if not request.user.is_authenticated:
             return None
         route = request.resolver_match.view_name
         panel = PANEL_ROUTES.get(route)
         if panel:
-            if route in {"core:team", "core:upgrade"} and not request.user.is_superuser:
+            if route == "core:team" and not is_owner(request.user):
+                raise PermissionDenied
+            if route == "core:upgrade" and not has_permission(request.user, "control_plane.manage"):
+                raise PermissionDenied
+            # The staff-only audit view redirects direct visits to sign-in.
+            if route == "core:audit" and not request.user.is_staff and request.headers.get("Accept") != PAGE_MEDIA_TYPE:
                 return None
             if route != "deployments:notifications" and not request.user.is_staff:
-                return None
+                raise PermissionDenied
         page = PAGES.get(route) or STAFF_PAGES.get(route) or (("panel", None) if panel else None)
         if route in STAFF_PAGES and (not request.user.is_staff or not request.user.is_active):
-            return None
-        if route == "deployments:git_setup" and (
-            not request.user.is_superuser or kwargs.get("provider") not in git_oauth.PROVIDERS
-        ):
-            return None
+            raise PermissionDenied
+        if route in STAFF_ROUTE_PERMISSIONS and not has_permission(request.user, STAFF_ROUTE_PERMISSIONS[route]):
+            raise PermissionDenied
+        if route == "deployments:git_setup":
+            if not is_owner(request.user):
+                raise PermissionDenied
+            if kwargs.get("provider") not in git_oauth.PROVIDERS:
+                raise Http404
         if route == "deployments:new_connection" and kwargs.get("kind") != "registry":
             return None
         if route == "deployments:edit_connection":
@@ -311,14 +391,15 @@ class ReactDashboardMiddleware:
         if page is None:
             return None
         if page[0] in {"catalog", "deployment", "newProject", "newEnvironment"} and not request.user.is_staff:
-            return None
-        if page[0] == "projects" and request.GET.get("tag"):
-            return None
-        manifest_path = finders.find("waggle-ui/manifest.json")
-        if manifest_path is None:
-            return None
-        with open(manifest_path, encoding="utf-8") as source:
-            entry = json.load(source)["src/main.tsx"]
+            raise PermissionDenied
+        integration_permissions = [
+            code for code in INTEGRATION_PERMISSIONS if has_permission(request.user, code)
+        ] if request.user.is_staff else []
+        if page[0] == "integrations" and not {"integrations.manage", "backups.view"}.intersection(integration_permissions):
+            raise PermissionDenied
+        assets = _react_assets()
+        if assets is None:
+            raise ImproperlyConfigured("React assets are missing; run `npm run build` in frontend/.")
         screen, model = page
         pk = kwargs.get("pk") or kwargs.get("env_id") or kwargs.get("project_id")
         if model is not None:
@@ -326,24 +407,26 @@ class ReactDashboardMiddleware:
         job_id = kwargs.get("job_id")
         if job_id is not None:
             get_object_or_404(Deployment.objects.only("pk"), pk=job_id, application_id=pk)
-        response = render(request, "react/dashboard.html", {
-            # Vite's chunks import the original entry filename. Serving the
-            # Django-hashed alias would evaluate the entry module twice.
-            "entry": settings.STATIC_URL + "waggle-ui/" + entry["file"],
-            "styles": [settings.STATIC_URL + "waggle-ui/" + path for path in entry.get("css", [])],
-            "bootstrap": {
-                "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
-                "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),
-                "username": request.user.get_username(), "staff": request.user.is_staff,
-                "superuser": request.user.is_superuser, "version": settings.APP_VERSION,
-                "messages": [{"text": str(message), "level": message.level_tag} for message in get_messages(request)],
-                "breadcrumbs": _breadcrumbs(route, kwargs, screen),
-                "tabs": _resource_tabs(route, kwargs, request.user.is_staff),
-                "route_tls": settings.ROUTE_TLS,
-                "login": reverse("login"), "logout": reverse("logout"),
-            },
-        })
-        if screen == "integrations":
+        bootstrap = {
+            "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
+            "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),
+            "username": request.user.get_username(), "staff": request.user.is_staff,
+            "integrationPermissions": integration_permissions,
+            "superuser": request.user.is_superuser, "owner": is_owner(request.user), "version": settings.APP_VERSION,
+            "messages": [{"text": str(message), "level": message.level_tag} for message in get_messages(request)],
+            "breadcrumbs": _breadcrumbs(route, kwargs, screen),
+            "tabs": _resource_tabs(route, kwargs, request.user),
+            "route_tls": settings.ROUTE_TLS,
+            "login": reverse("login"), "logout": reverse("logout"),
+        }
+        # React Router requests only the session and resource metadata on navigation.
+        # Both responses pass through the same access and object checks above.
+        if request.headers.get("Accept") == PAGE_MEDIA_TYPE:
+            response = JsonResponse(bootstrap)
+        else:
+            response = render(request, "react/dashboard.html", {**assets, "bootstrap": bootstrap})
+        patch_vary_headers(response, ("Accept",))
+        if screen == "integrations" and "integrations.manage" in integration_permissions:
             git_views._allow_oauth_redirects(response, [item["id"] for item in git_oauth.provider_options() if item["enabled"]])
         elif screen == "oauthSetup":
             git_views._allow_oauth_redirects(response, [kwargs["provider"]])

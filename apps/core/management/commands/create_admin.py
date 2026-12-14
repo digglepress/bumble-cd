@@ -14,6 +14,8 @@ import secrets
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
+from apps.core.access import ensure_owner_access
+
 
 class Command(BaseCommand):
     help = "Create or update the admin user from WAGGLE_ADMIN_* environment variables."
@@ -59,6 +61,7 @@ class Command(BaseCommand):
 
         if options["generate"]:
             user = User.objects.create_superuser(username=username, email=email, password=password)
+            ensure_owner_access(user)
             self.stdout.write(self.style.SUCCESS(f"Created admin user {user.username!r}."))
             self.stdout.write(f"One-time setup password: {password}")
             return
@@ -70,6 +73,7 @@ class Command(BaseCommand):
         if created or not user.check_password(password):
             user.set_password(password)
         user.save()
+        ensure_owner_access(user)
 
         self.stdout.write(
             self.style.SUCCESS(

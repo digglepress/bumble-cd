@@ -21,14 +21,16 @@ class ServiceMountsAndEnvironmentTests(TestCase):
         self.scope = Environment.objects.create(project=project, name="Staging", slug="staging")
         self.registry = SourceConnection.objects.create(name="Docker Hub", host="docker.io", kind="registry")
         self.new = reverse("deployments:new", args=[self.scope.pk, "registry"])
+        self.panel = f"/api/ui/v1/panels/environments/{self.scope.pk}/new/registry/"
         self.service = {"slug": "web", "connection": self.registry.pk, "image": "nginx:stable",
                         "port": 8080, "replicas": 1}
 
-    def test_create_service_with_mount_types_environment_and_swarm_secrets(self):
-        response = self.client.get(self.new)
-        self.assertContains(response, "<legend>Volumes</legend>", html=True)
-        self.assertContains(response, "<legend>Environment variables</legend>", html=True)
-        self.assertNotContains(response, 'name="volumes"')
+    def test_create_service_with_mount_types_and_environment(self):
+        panel = self.client.get(self.panel).json()
+        self.assertTrue(panel["mount_fields"])
+        form = panel["sections"][0]
+        self.assertIn("Environment variables", {group["title"] for group in form["groups"]})
+        self.assertNotIn("volumes", {field["name"] for field in form["fields"]})
         response = self.client.post(self.new, {
             **self.service,
             **mounts_data([
@@ -38,7 +40,6 @@ class ServiceMountsAndEnvironmentTests(TestCase):
             ]),
             "variables-TOTAL_FORMS": 1, "variables-INITIAL_FORMS": 0,
             "variables-0-name": "MODE", "variables-0-value": "literal $VALUE",
-            "secrets-names": "db-password\napi-key\n",
         })
         self.assertEqual(response.status_code, 302)
         app = Application.objects.get()
@@ -50,57 +51,57 @@ class ServiceMountsAndEnvironmentTests(TestCase):
         self.assertEqual(temporary["TmpfsOptions"]["SizeBytes"], 64 * 1024 * 1024)
         self.assertNotIn("Source", temporary)
         self.assertEqual(payload["Env"], ["MODE=literal $VALUE"])
-        self.assertEqual([secret["SecretName"] for secret in payload["Secrets"]], ["db-password", "api-key"])
+        self.assertNotIn("Secrets", payload)
 
     def test_manage_existing_volume_and_remove_it_without_changing_history(self):
         app = Application.objects.create(scope=self.scope, connection=self.registry, slug="web", image="nginx:stable",
                                          volumes=[{"name": "data", "target": "/data", "read_only": False}])
         previous = Deployment.objects.create(application=app, spec=snapshot(app))
-        url = reverse("deployments:volumes", args=[app.pk])
-        self.assertContains(self.client.get(url), 'value="/data"')
-        edit = mounts_data([
-            {"type": "volume", "name": "data", "target": "/new-data", "read_only": "on"},
-            {"type": "tmpfs", "target": "/cache"},
-        ], initial=1)
+        api = f"/api/ui/v1/services/{app.pk}/volumes/"
+        self.assertEqual(self.client.get(api).json()["mounts"][0]["target"], "/data")
         version = app.updated_at.isoformat()
-        self.assertRedirects(self.client.post(url, {**edit, "version": version}), url)
+        mounts = [
+            {"type": "volume", "name": "data", "target": "/new-data", "read_only": True},
+            {"type": "tmpfs", "target": "/cache"},
+        ]
+        def save(items, revision):
+            return self.client.post(api, {"mounts": items, "version": revision}, content_type="application/json")
+
+        self.assertEqual(save(mounts, version).status_code, 200)
         app.refresh_from_db()
         self.assertEqual([entry["target"] for entry in app.volumes], ["/new-data", "/cache"])
-        deleted = mounts_data([{"DELETE": "on"}, {"type": "tmpfs", "target": "/cache"}], initial=2)
-        self.client.post(url, {**deleted, "version": version})
+        self.assertEqual(save(mounts[1:], version).status_code, 409)
         app.refresh_from_db()
         self.assertEqual(len(app.volumes), 2)
-        self.assertRedirects(self.client.post(url, {**deleted, "version": app.updated_at.isoformat()}), url)
+        self.assertEqual(save(mounts[1:], app.updated_at.isoformat()).status_code, 200)
         app.refresh_from_db()
         previous.refresh_from_db()
         self.assertEqual([entry["target"] for entry in app.volumes], ["/cache"])
         self.assertEqual(previous.spec["volumes"], [{"name": "data", "target": "/data", "read_only": False}])
 
     def test_rejects_duplicate_targets_and_invalid_bind_paths_on_create(self):
-        response = self.client.post(self.new, {
+        response = self.client.post(self.panel, {
             **self.service, **mounts_data([
                 {"type": "volume", "name": "one", "target": "/data"},
                 {"type": "volume", "name": "two", "target": "/data"},
             ]),
         })
-        self.assertContains(response, "Each mount needs a unique container path.")
-        response = self.client.post(self.new, {
+        self.assertContains(response, "Each mount needs a unique container path.", status_code=400)
+        response = self.client.post(self.panel, {
             **self.service, **mounts_data([{"type": "bind", "source": "../host", "target": "/data"}]),
         })
-        self.assertContains(response, "Enter an absolute path on the host.")
+        self.assertContains(response, "Enter an absolute path on the host.", status_code=400)
         self.assertFalse(Application.objects.exists())
 
-    def test_variables_tab_manages_swarm_secret_names_and_keeps_existing_values(self):
+    def test_variables_tab_keeps_existing_values(self):
         app = Application.objects.create(scope=self.scope, connection=self.registry, slug="web", image="nginx:stable",
-                                         environment={"MODE": "current"}, secret_names=["old-secret"])
+                                         environment={"MODE": "current"})
         url = reverse("deployments:variables", args=[app.pk]) + "?mode=text"
-        self.assertContains(self.client.get(url), "old-secret")
         self.assertEqual(self.client.post(url, {
-            "variables": "MODE=current", "secrets-names": "new-secret",
+            "variables": "MODE=current",
         }).status_code, 302)
         app.refresh_from_db()
         self.assertEqual(app.environment, {"MODE": "current"})
-        self.assertEqual(app.secret_names, ["new-secret"])
         self.client.post(url, {"variables": "MODE=updated"})
         app.refresh_from_db()
-        self.assertEqual(app.secret_names, ["new-secret"])
+        self.assertEqual(app.environment, {"MODE": "updated"})

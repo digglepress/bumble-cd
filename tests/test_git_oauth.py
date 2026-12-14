@@ -55,8 +55,15 @@ class GitOAuthTests(TestCase):
             self.client.get(url, {"state": state, "code": "code"})
             exchange.assert_called_once()
             page = self.client.get(response["Location"])
-            self.assertContains(page, "git-repository-picker")
             self.assertNotContains(page, "private-token")
+            path = page.context["bootstrap"]["panelPath"]
+            self.assertEqual(path, f"panels/environments/{self.environment.pk}/new/git/")
+            panel = self.client.get(f"/api/ui/v1/{path}?{urlsplit(response['Location']).query}")
+            self.assertNotContains(panel, "private-token")
+            self.assertEqual(panel.json()["git_accounts"], [item.pk])
+            fields = {field["name"]: field["value"] for field in panel.json()["sections"][0]["fields"]}
+            self.assertEqual(fields["connection"], str(item.pk))
+            self.assertEqual((fields["repository"], fields["git_branch"]), ("", ""))
 
     def connection(self):
         return SourceConnection.objects.create(
@@ -76,7 +83,7 @@ class GitOAuthTests(TestCase):
             with patch.object(git_oauth, "exchange", return_value={"credential": "token"}), \
                     patch.object(git_oauth, "account", return_value=(identity, f"account-{identity}")):
                 self.assertEqual(self.client.get(url, {"state": state, "code": "code"}).status_code, 302)
-        page = self.client.get(reverse("deployments:git_integrations"))
+        page = self.client.get(reverse("deployments:integrations"))
         self.assertContains(page, "Refreshed the connection for account-7 on GitHub.")
         self.assertNotContains(page, "Manual connections")
         self.assertCountEqual(
@@ -182,13 +189,16 @@ class GitOAuthTests(TestCase):
     def test_owner_can_configure_a_provider_without_environment_credentials(self):
         owner = get_user_model().objects.create_superuser("owner")
         self.client.force_login(owner)
-        page = reverse("deployments:git_integrations")
-        self.assertContains(self.client.get(page), "Add GitHub")
+        page = reverse("deployments:integrations")
+        self.assertEqual(self.client.get(page).context["bootstrap"]["screen"], "integrations")
+        providers = self.client.get("/api/ui/v1/integrations/").json()["providers"]
+        self.assertIn({"name": "GitHub", "id": "github", "enabled": False}, providers)
         connect = reverse("deployments:git_connect", args=["github"])
         setup = reverse("deployments:git_setup", args=["github"])
         self.assertRedirects(self.client.post(connect), setup)
         setup_page = self.client.get(setup)
-        self.assertContains(setup_page, "/apps/connections/git/github/callback/")
+        settings = self.client.get("/api/ui/v1/integrations/github/setup/")
+        self.assertContains(settings, "/apps/connections/git/github/callback/")
         self.assertIn("form-action 'self' https://github.com;", setup_page["Content-Security-Policy"])
 
         response = self.client.post(setup, {"client_id": "database-id", "client_secret": "database-secret"})
@@ -199,12 +209,14 @@ class GitOAuthTests(TestCase):
             cursor.execute("SELECT client_secret FROM deployments_gitoauthclient")
             self.assertTrue(cursor.fetchone()[0].startswith("enc:v1:"))
         self.assertNotContains(self.client.get(setup), "database-secret")
+        self.assertNotContains(self.client.get("/api/ui/v1/integrations/github/setup/"), "database-secret")
         self.assertIn("form-action 'self' https://github.com;", self.client.get(page)["Content-Security-Policy"])
         self.assertIn("github.com/login/oauth/authorize", self.client.post(connect)["Location"])
 
     def test_operator_cannot_manage_oauth_client_secrets(self):
         url = reverse("deployments:git_setup", args=["github"])
         self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.get("/api/ui/v1/integrations/github/setup/").status_code, 403)
         self.assertEqual(self.client.post(url, {"client_id": "id", "client_secret": "secret"}).status_code, 403)
         self.assertFalse(GitOAuthClient.objects.exists())
 
@@ -217,12 +229,13 @@ class GitOAuthTests(TestCase):
             oauth_account="123", credential="other-token",
         )
         app = Application.objects.create(scope=self.environment, slug="product", connection=first)
-        page = reverse("deployments:git_integrations")
-        self.assertContains(self.client.get(page), first.name)
+        page = reverse("deployments:integrations")
+        accounts = "/api/ui/v1/integrations/"
+        self.assertContains(self.client.get(accounts), first.name)
         remove = reverse("deployments:git_disconnect", args=[first.pk])
         self.assertRedirects(self.client.post(remove), page)
-        self.assertNotContains(self.client.get(page), first.name)
-        self.assertContains(self.client.get(page), other.name)
+        self.assertNotContains(self.client.get(accounts), first.name)
+        self.assertContains(self.client.get(accounts), other.name)
         first.refresh_from_db()
         app.refresh_from_db()
         self.assertEqual((first.credential, first.oauth_refresh_token), ("", ""))

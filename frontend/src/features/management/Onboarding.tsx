@@ -1,3 +1,4 @@
+import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { z } from 'zod';
 
@@ -25,11 +26,12 @@ const input = z.object({
 });
 
 export function Onboarding({ bootstrap }: { bootstrap: Bootstrap }) {
+  const navigate = useNavigate();
   const { data, error, reload } = useResource('servers/add/', options);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
-  useUnsavedChanges(dirty);
+  useUnsavedChanges(dirty && !busy);
 
   async function save(form: HTMLFormElement) {
     if (busy) return;
@@ -48,7 +50,7 @@ export function Onboarding({ bootstrap }: { bootstrap: Bootstrap }) {
         { body: parsed.data, csrf: bootstrap.csrf },
       );
       setDirty(false);
-      window.location.assign(reply.url);
+      void navigate(reply.url);
     } catch (caught) {
       setProblem(caught instanceof Error ? caught.message : 'Could not add the server.');
       setBusy(false);
@@ -61,7 +63,7 @@ export function Onboarding({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Infrastructure / Servers"
         title="Add server"
         description="Join a host to the Waggle Swarm over SSH and verify its Docker engine."
-        actions={<WaggleButton component="a" href="/servers/" variant="default">All servers</WaggleButton>}
+        actions={<WaggleButton component={Link} to="/servers/" variant="default">All servers</WaggleButton>}
       />
 
       {((error && data) || problem) && <WaggleAlert color="red" title="Could not add server">{problem || error?.message}</WaggleAlert>}
@@ -73,8 +75,8 @@ export function Onboarding({ bootstrap }: { bootstrap: Bootstrap }) {
       {data?.keys.length === 0 && (
         <WaggleAlert color="yellow" title="SSH key required">
           Add an SSH private key before registering a remote host.
-          <div style={{ marginTop: 10 }}>
-            <WaggleButton component="a" href="/keys/add/" variant="default" size="xs">Add SSH key</WaggleButton>
+          <div className="wg-alert-action">
+            <WaggleButton component={Link} to="/keys/add/" variant="default" size="xs">Add SSH key</WaggleButton>
           </div>
         </WaggleAlert>
       )}
@@ -115,7 +117,7 @@ export function Onboarding({ bootstrap }: { bootstrap: Bootstrap }) {
               <WaggleTextarea name="labels" label="Node labels" description="Optional JSON object with string values." />
               <FormActions>
                 <WaggleButton type="submit" loading={busy} disabled={busy}>Add server</WaggleButton>
-                <WaggleButton component="a" href="/servers/" variant="default">Cancel</WaggleButton>
+                <WaggleButton component={Link} to="/servers/" variant="default">Cancel</WaggleButton>
               </FormActions>
             </WaggleStack>
           </form>

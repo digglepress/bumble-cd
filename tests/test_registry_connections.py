@@ -29,22 +29,27 @@ class RegistryConnectionsTests(TestCase):
         registry = SourceConnection.objects.get(kind="registry")
         self.assertRedirects(response, reverse("deployments:new", args=[self.scope.pk, "git"],
                                                query={"build_registry": registry.pk}))
-        page = self.client.get(response.url)
-        self.assertContains(page, "Build registry")
-        self.assertNotContains(page, "WAGGLE_REGISTRY_HOST")
+        panel = self.client.get("/api/ui/v1/panels" + response.url.removeprefix("/apps"))
+        self.assertNotContains(panel, "WAGGLE_REGISTRY_HOST")
+        fields = {field["name"]: field for field in panel.json()["sections"][0]["fields"]}
+        self.assertEqual(fields["build_registry"]["label"], "Build registry")
+        self.assertEqual(fields["build_registry"]["value"], str(registry.pk))
+        self.assertIn({"label": "Integrations", "href": f"/apps/integrations/?environment={self.scope.pk}#git"},
+                      panel.json()["links"])
         edit = reverse("deployments:edit_connection", args=[registry.pk])
         self.assertNotContains(self.client.get(edit), 'value="secret"')
-        self.client.post(edit, {"name": "Updated", "username": "robot", "registry_namespace": "team/dev"})
+        updated = self.client.post(edit, {"name": "Updated", "username": "robot", "registry_namespace": "team/dev"})
+        self.assertRedirects(updated, "/apps/integrations/#registries")
         registry.refresh_from_db()
         self.assertEqual((registry.registry_namespace, registry.credential), ("team/dev", "secret"))
         remove = reverse("deployments:remove_registry", args=[registry.pk])
         app = Application.objects.create(scope=self.scope, slug="web", connection=self.source, build_registry=registry)
         self.assertEqual(self.client.get(remove).status_code, 405)
-        self.client.post(remove)
+        self.assertRedirects(self.client.post(remove), "/apps/integrations/#registries")
         self.assertTrue(SourceConnection.objects.filter(pk=registry.pk).exists())
         app.build_registry = None
         app.save(update_fields=["build_registry"])
-        self.client.post(remove)
+        self.assertRedirects(self.client.post(remove), "/apps/integrations/#registries")
         self.assertFalse(SourceConnection.objects.filter(pk=registry.pk).exists())
 
     def test_build_uses_saved_namespace_and_temporary_credentials(self):

@@ -20,12 +20,18 @@ class ServiceWorkflowTests(TestCase):
         response = self.client.post(reverse("deployments:new_project"), {"name": "Facebook"})
         project = Project.objects.get(name="Facebook")
         self.assertRedirects(response, reverse("deployments:project", args=[project.pk]))
+        self.assertSetEqual(
+            set(project.environments.values_list("name", flat=True)),
+            {"Production", "Staging", "Testing"},
+        )
         response = self.client.post(reverse("deployments:new_environment", args=[project.pk]),
-                                    {"name": "Production"})
-        env = Environment.objects.get(project=project)
+                                    {"name": "QA"})
+        env = Environment.objects.get(project=project, name="QA")
         self.assertRedirects(response, reverse("deployments:environment", args=[env.pk]))
-        self.assertContains(self.client.get(reverse("deployments:choose_source", args=[env.pk])),
-                            "Use Git repository")
+        catalog = self.client.get(reverse("deployments:choose_source", args=[env.pk]))
+        self.assertEqual(catalog.context["bootstrap"]["screen"], "catalog")
+        git = self.client.get(f"/api/ui/v1/panels/environments/{env.pk}/new/git/")
+        self.assertTrue(git.json()["sections"])
 
         form_url = reverse("deployments:new", args=[env.pk, "registry"])
         connect_url = reverse("deployments:new_connection", args=["registry"]) + f"?environment={env.pk}"
@@ -35,35 +41,35 @@ class ServiceWorkflowTests(TestCase):
         registry = SourceConnection.objects.get()
         payload = {"slug": "api", "connection": registry.pk, "image": "nginx:alpine",
                    "port": 80, "replicas": 1}
-        wrong = self.client.post(form_url, {**payload, "image": "ghcr.io/org/app:1"})
-        self.assertContains(wrong, "The source host must match docker.io.")
+        wrong = self.client.post(f"/api/ui/v1/panels/environments/{env.pk}/new/registry/",
+                                 {**payload, "image": "ghcr.io/org/app:1"})
+        self.assertContains(wrong, "The source host must match docker.io.", status_code=400)
         response = self.client.post(form_url, payload)
         app = Application.objects.get(scope=env, slug="api")
         variables_url = reverse("deployments:variables", args=[app.pk])
         self.assertRedirects(response, variables_url)
 
         text = 'APP_MODE=production\nNOTE="first\\nsecond"\nLITERAL=$APP_MODE # a comment'
-        detail_url = reverse("deployments:detail", args=[app.pk])
-        self.assertRedirects(
-            self.client.post(variables_url + "?mode=text", {"variables": text}), detail_url,
-        )
-        form_page = self.client.get(variables_url)
-        self.assertContains(form_page, "Add variable row")
-        self.assertContains(form_page, "first\nsecond")
-        self.assertRedirects(self.client.post(variables_url, {
-            "variables-TOTAL_FORMS": 4, "variables-INITIAL_FORMS": 3,
-            "variables-0-name": "APP_MODE", "variables-0-value": "live",
-            "variables-1-name": "NOTE", "variables-1-value": "first\nsecond",
-            "variables-2-name": "LITERAL", "variables-2-value": "$APP_MODE",
-            "variables-2-DELETE": "on",
-            "variables-3-name": "EXTRA", "variables-3-value": "ok",
-        }), detail_url)
+        endpoint = f"/api/ui/v1/services/{app.pk}/variables/"
+        form = self.client.get(endpoint).json()
+        result = self.client.post(endpoint, {"version": form["version"], "variables": text},
+                                  content_type="application/json")
+        self.assertEqual(result.status_code, 200)
+        form = self.client.get(endpoint).json()
+        items = {row["name"]: row for row in form["items"]}
+        self.assertEqual(items["NOTE"]["value"], "first\nsecond")
+        items["APP_MODE"]["value"] = "live"
+        del items["LITERAL"]
+        rows = [*items.values(), {**items["APP_MODE"], "name": "EXTRA", "value": "ok"}]
+        result = self.client.post(endpoint, {"version": form["version"], "items": rows},
+                                  content_type="application/json")
+        self.assertEqual(result.status_code, 200)
         app.refresh_from_db()
         self.assertEqual(app.environment, {"APP_MODE": "live", "NOTE": "first\nsecond", "EXTRA": "ok"})
-        self.assertContains(self.client.get(variables_url + "?mode=text"), "APP_MODE=live")
+        self.assertEqual(parse_dotenv(self.client.get(endpoint).json()["variables"]), app.environment)
         self.assertEqual(parse_dotenv(format_dotenv(app.environment)), app.environment)
 
-        stage = Environment.objects.create(project=project, name="Staging", slug="staging")
+        stage = project.environments.get(slug="staging")
         self.client.post(reverse("deployments:new", args=[stage.pk, "registry"]), payload)
         another = Application.objects.get(scope=stage)
         self.assertNotEqual(service_name(app), service_name(another))

@@ -70,7 +70,9 @@ export function useResource<T>(path: string, schema: z.ZodType<T>): ResourceResu
       ? { loading: true, refreshing: false }
       : { ...previous, loading: false, refreshing: true, error: undefined });
     request(path, schema, controller.signal).then(
-      (data) => setResult({ data, loading: false, refreshing: false }),
+      (data) => {
+        if (!controller.signal.aborted) setResult({ data, loading: false, refreshing: false });
+      },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         setResult((previous) => ({

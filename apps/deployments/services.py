@@ -29,7 +29,6 @@ from apps.deployments.registry_credentials import build_environment
 from apps.deployments.sources import image_host, registry_host, registry_namespace, repository_host
 from orchestrator.errors import OrchestratorError
 from orchestrator.spec import (
-    FileRef,
     Healthcheck,
     Mount,
     Placement,
@@ -40,7 +39,7 @@ from orchestrator.spec import (
 )
 
 DEPLOY_FIELDS = ("image", "repository", "revision", "git_branch", "port", "replicas",
-                 "memory_mb", "cpu_millicores", "healthcheck", "environment", "secret_names",
+                 "memory_mb", "cpu_millicores", "healthcheck", "environment",
                  "connection_id", "build_target", "volumes", "health_interval", "health_timeout",
                  "health_start_period", "health_retries", "build_context", "dockerfile",
                  "container_command", "container_entrypoint", "container_workdir",
@@ -212,7 +211,7 @@ def make_spec(deployment, image, registry_auth=None):
         init=values.get("container_init", False),
         labels=labels, networks=(settings.PROXY_NETWORK,),
         container_labels={"waggle.managed": "true"},
-        secrets=tuple(FileRef(name=secret) for secret in values["secret_names"]),
+        secrets=(),
         resources=Resources(cpus=cpu / 1000 if cpu else None, memory_mb=values.get("memory_mb")),
         healthcheck=Healthcheck(
             command=health, interval_s=values.get("health_interval", 15),
@@ -393,6 +392,10 @@ def _deployment_connection(deployment):
     values = deployment.spec
     connection_id = values.get("connection_id")
     if not connection_id:
+        # Built-in database templates use a public image without a registry account.
+        database = DATABASE_TEMPLATES.get(deployment.application.database_engine)
+        if database and values.get("image") == database.image:
+            return None
         if deployment.application.legacy_service_name:
             return None
         raise DeploymentError("Connect a source before deploying this service.")

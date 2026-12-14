@@ -3,8 +3,9 @@ import { expect, test, type Page } from '@playwright/test';
 async function signIn(page: Page) {
   await page.goto('/login/');
   await page.locator('[name=username]').fill('browser-operator');
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[name=password]').fill('local-browser-test-password');
-  await page.locator('button[type=submit]').click();
+  await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
 }
 
@@ -19,28 +20,29 @@ async function expectNoHorizontalOverflow(page: Page, contextLabel: string) {
   ).toBeLessThanOrEqual(overflow.clientWidth + 1);
 }
 
-test('Cold Signal theme defaults to dark, switches cleanly to light, and syncs across auth and app', async ({ page }) => {
+test('Sign-in theme defaults to light, switches cleanly to dark, and syncs across auth and app', async ({ page }) => {
   await page.goto('/login/');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.getByRole('button', { name: 'Switch to light mode' })).toBeVisible();
-
-  // Switch to light on auth shell and verify persistence after sign-in
-  await page.getByRole('button', { name: 'Switch to light mode' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.getByRole('button', { name: 'Switch to dark mode' })).toBeVisible();
+
+  // Switch to dark on auth shell and verify persistence after sign-in
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
   await page.locator('[name=username]').fill('browser-operator');
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[name=password]').fill('local-browser-test-password');
-  await page.locator('button[type=submit]').click();
+  await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  await expect(page.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible();
-
-  // Switch back to dark in app shell and verify reload persistence
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+
+  // Switch back to light in app shell and verify reload persistence
+  await page.getByRole('button', { name: 'Switch to light theme' }).click();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   const stored = await page.evaluate(() => localStorage.getItem('waggle_theme'));
-  expect(stored).toBe('dark');
+  expect(stored).toBe('light');
 });
 
 test('responsive viewports, 200% zoom, reduced motion, drawer focus trap, and Back/Forward', async ({ page }) => {
@@ -145,6 +147,44 @@ test('end-to-end operational journeys: databases, backups, servers, SSH keys, au
   await expect(page.getByRole('heading', { name: 'Audit log', exact: true })).toBeVisible();
 
   await page.goto('/password/change/');
-  await expect(page.getByRole('heading', { name: 'Change password', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Change your password', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page, '/password/change/');
+});
+
+test('environment detail renders telemetry, filters, sibling switcher, and responsive cards without overflow', async ({ page }) => {
+  await signIn(page);
+
+  // Create a sibling environment so the environment switcher appears
+  await page.goto('/apps/projects/1/environments/new/');
+  await page.getByRole('textbox', { name: 'Name' }).fill('Production');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'Production', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This environment is empty', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Project environments' })).toBeVisible();
+  await expectNoHorizontalOverflow(page, 'empty-environment');
+
+  // Switch to Staging via the sibling switcher
+  await page.getByRole('navigation', { name: 'Project environments' }).getByRole('link', { name: 'Staging', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Staging', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Environment telemetry' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'demo-service', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'demo-database', exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page, 'environment-desktop');
+
+  // Filter by resource kind
+  const kindGroup = page.getByRole('group', { name: 'Resource type filter' });
+  await kindGroup.getByRole('button', { name: /Databases/ }).click();
+  await expect(page.getByRole('link', { name: 'demo-database', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'demo-service', exact: true })).toHaveCount(0);
+  await kindGroup.getByRole('button', { name: 'All types', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'demo-service', exact: true })).toBeVisible();
+
+  // Check 200% zoom and mobile card layout
+  await page.setViewportSize({ width: 640, height: 450 });
+  await expect(page.getByRole('region', { name: 'Environment resources' })).toBeVisible();
+  await expectNoHorizontalOverflow(page, 'environment-640');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('region', { name: 'Environment resources' })).toBeVisible();
+  await expectNoHorizontalOverflow(page, 'environment-390');
 });

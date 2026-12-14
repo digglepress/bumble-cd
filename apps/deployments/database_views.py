@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django import forms
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -15,6 +16,8 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core import audit
+from apps.core.access import has_permission
+from apps.core.backup_storage import BackupStorageError, download_file
 from apps.core.management_panels import form_schema, panel_response
 from apps.core.orchestration import get_orchestrator
 from apps.deployments.database_backups import SUPPORTED, TARGET, archive_path, enqueue
@@ -22,6 +25,7 @@ from apps.deployments.database_templates import DATABASE_TEMPLATES
 from apps.deployments.forms import StyledForm
 from apps.deployments.models import (
     Application,
+    BackupStorageConnection,
     DatabaseBackupRun,
     DatabaseBackupSchedule,
     Deployment,
@@ -109,7 +113,7 @@ def configure(request, env_id, engine_id):
                 return redirect("deployments:detail", pk=app.pk)
     if getattr(request, "management_panel", False):
         return panel_response(f"Configure {engine.name}", sections=[form_schema(form, submit="Create database")],
-                              extra={"note": engine.description},
+                              extra={"note": f"{engine.description} Image {engine.image}"},
                               invalid=form.is_bound and bool(form.errors))
     return render(request, "deployments/database_configure.html", {
         "scope": scope, "engine": engine, "form": form, "nodes": nodes,
@@ -121,6 +125,15 @@ class BackupScheduleForm(StyledForm, forms.Form):
         label="Backup frequency", coerce=int,
         choices=[(0, "Manual only"), *DatabaseBackupSchedule._meta.get_field("interval_hours").choices],
     )
+    storage_connection = forms.ModelChoiceField(
+        label="Backup destination", queryset=BackupStorageConnection.objects.none(), required=False,
+        empty_label="Keep backups on the manager volume",
+        help_text="Choose an S3 connection to copy each archive to object storage.",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["storage_connection"].queryset = BackupStorageConnection.objects.all()
 
 
 class RestoreForm(StyledForm, forms.Form):
@@ -132,12 +145,23 @@ class RestoreForm(StyledForm, forms.Form):
 
 @staff_required
 @never_cache
+@require_GET
+def backup_storage(request, pk=None):
+    """React owns S3 connection management; this keeps named routes stable."""
+    return redirect("core:dashboard")
+
+
+@staff_required
+@never_cache
 @require_http_methods(["GET", "POST"])
 def backups(request, pk):
     app = get_object_or_404(Application.objects.select_related("scope__project"), pk=pk, database_engine__in=DATABASE_TEMPLATES)
     supported = app.database_engine in SUPPORTED
     schedule = DatabaseBackupSchedule.objects.filter(application=app).first()
-    schedule_form = BackupScheduleForm(initial={"interval": schedule.interval_hours if schedule else 0})
+    schedule_form = BackupScheduleForm(initial={
+        "interval": schedule.interval_hours if schedule else 0,
+        "storage_connection": app.backup_storage_id,
+    })
     if request.method == "POST":
         if not supported:
             raise Http404
@@ -146,13 +170,18 @@ def backups(request, pk):
             schedule_form = BackupScheduleForm(request.POST)
             if schedule_form.is_valid():
                 hours = schedule_form.cleaned_data["interval"]
+                storage = schedule_form.cleaned_data["storage_connection"]
+                app.backup_storage = storage
+                app.save(update_fields=["backup_storage", "updated_at"])
                 if hours:
                     DatabaseBackupSchedule.objects.update_or_create(application=app, defaults={
                         "interval_hours": hours, "next_run": timezone.now() + timedelta(hours=hours),
                     })
                 else:
                     DatabaseBackupSchedule.objects.filter(application=app).delete()
-                audit.record(request, "database.backup.schedule", target=app, detail={"interval_hours": hours})
+                audit.record(request, "database.backup.schedule", target=app, detail={
+                    "interval_hours": hours, "storage_connection_id": storage.pk if storage else None,
+                })
                 messages.success(request, "Backup schedule saved.")
                 return redirect("deployments:database_backups", pk=pk)
         elif action in {"backup", "restore"}:
@@ -171,7 +200,10 @@ def backups(request, pk):
                 target = form.cleaned_data["target"]
             try:
                 with transaction.atomic():
-                    run = DatabaseBackupRun.objects.create(application=app, source=source, target=target)
+                    run = DatabaseBackupRun.objects.create(
+                        application=app, source=source, target=target,
+                        storage_connection_id=app.backup_storage_id,
+                    )
                     transaction.on_commit(lambda: enqueue(run))
             except IntegrityError:
                 messages.error(request, "A database operation is already queued or running.")
@@ -192,14 +224,22 @@ def backups(request, pk):
 @never_cache
 @require_GET
 def download_backup(request, pk, run_id):
-    run = get_object_or_404(DatabaseBackupRun, pk=run_id, application_id=pk,
-                           state=DatabaseBackupRun.State.READY, source__isnull=True)
+    if not has_permission(request.user, "backups.download"):
+        raise PermissionDenied
+    run = get_object_or_404(DatabaseBackupRun.objects.select_related("storage_connection"), pk=run_id,
+                             application_id=pk, state=DatabaseBackupRun.State.READY, source__isnull=True)
+    archive = archive_path(run)
+    if not archive.exists() and run.storage_connection_id and run.storage_key:
+        try:
+            download_file(run.storage_connection, run.storage_key, archive)
+        except BackupStorageError:
+            raise Http404 from None
     try:
-        archive = archive_path(run).open("rb")
+        archive_file = archive.open("rb")
     except FileNotFoundError:
         raise Http404 from None
     audit.record(request, "database.backup.download", target=run.application, detail={"run_id": run.pk})
-    return FileResponse(archive, as_attachment=True, filename=f"database-{pk}-{run_id}.dump")
+    return FileResponse(archive_file, as_attachment=True, filename=f"database-{pk}-{run_id}.dump")
 
 
 @staff_required

@@ -17,6 +17,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.core import audit
+from apps.core.access import is_owner
 from apps.core.fields import PREFIX
 from apps.core.middleware import CSP
 from apps.deployments import git_oauth
@@ -29,7 +30,7 @@ CURSOR_SALT = "waggle-git-picker"
 
 
 def _integrations_url(environment):
-    return reverse("deployments:git_integrations", query={"environment": environment} if environment else None)
+    return reverse("deployments:integrations", query={"environment": environment} if environment else None)
 
 
 def _return_to_flow(environment, connection=None):
@@ -58,22 +59,6 @@ def _allow_oauth_redirects(response, providers):
     return response
 
 
-@staff_required
-@never_cache
-@require_GET
-def integrations(request):
-    connections = SourceConnection.objects.filter(kind=SourceConnection.Kind.GIT).defer(
-        "credential", "oauth_refresh_token",
-    )
-    providers = git_oauth.provider_options()
-    response = render(request, "deployments/git_integrations.html", {
-        "git_providers": providers,
-        "environment": _environment(request.GET.get("environment", "")),
-        "accounts": connections.exclude(oauth_provider="").exclude(credential=""),
-    })
-    return _allow_oauth_redirects(response, [provider["id"] for provider in providers if provider["enabled"]])
-
-
 class OAuthClientForm(StyledForm, forms.Form):
     client_id = forms.CharField(label="Client ID", max_length=255)
     client_secret = forms.CharField(
@@ -93,7 +78,7 @@ class OAuthClientForm(StyledForm, forms.Form):
 @require_http_methods(["GET", "POST"])
 @sensitive_post_parameters("client_secret")
 def setup(request, provider):
-    if not request.user.is_superuser:
+    if not is_owner(request.user):
         raise PermissionDenied
     config = git_oauth.PROVIDERS.get(provider)
     if config is None:
@@ -111,6 +96,8 @@ def setup(request, provider):
             GitOAuthClient.objects.update_or_create(provider=provider, defaults=form.cleaned_data)
             audit.record(request, "connection.oauth_client_saved", detail={"provider": provider})
             return _start(request, provider, environment)
+    if request.headers.get("Accept") == "application/json":
+        return JsonResponse({"errors": form.errors.get_json_data()}, status=400)
     response = render(request, "deployments/git_client_setup.html", {
         "form": form, "provider": provider, "provider_name": config.name,
         "redirect_uri": _callback_uri(request, provider), "back_url": _integrations_url(environment),
@@ -129,7 +116,7 @@ def connect(request, provider):
         raise Http404
     environment = _environment(request.POST.get("environment", ""))
     if not all(git_oauth.client(provider)):
-        if request.user.is_superuser:
+        if is_owner(request.user):
             query = {"environment": environment} if environment else None
             return redirect(reverse("deployments:git_setup", args=[provider], query=query))
         messages.error(request, "Ask a Waggle owner to set up this provider’s OAuth client.")
@@ -145,7 +132,12 @@ def _start(request, provider, environment):
         "environment": environment, "user": request.user.pk, "issued_at": time.time(),
         "client_id": git_oauth.client(provider)[0],
     }
-    return redirect(git_oauth.authorization_url(provider, redirect_uri, state, verifier))
+    url = git_oauth.authorization_url(provider, redirect_uri, state, verifier)
+    if request.headers.get("Accept") == "application/json":
+        response = JsonResponse({"url": url})
+        response["Cache-Control"] = "no-store"
+        return response
+    return redirect(url)
 
 
 @staff_required
@@ -200,7 +192,7 @@ def disconnect(request, pk):
     )
     audit.record(request, "connection.oauth_disconnect", target=item)
     messages.success(request, "Git account disconnected from Waggle.")
-    return redirect("deployments:git_integrations")
+    return redirect("deployments:integrations")
 
 
 @staff_required

@@ -5,21 +5,47 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/waggle
 
 jobs:
-  release:
-    name: build, sign and publish
+  verify:
+    name: Verify tested main release
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.check.outputs.result }}
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/github-script@v8
+        id: check
+        with:
+          result-encoding: string
+          script: |
+            const { verifyFlow } = require('./.github/scripts/git-flow.cjs');
+            await verifyFlow({ github, context });
+            return (await exec.getExecOutput('git', ['rev-parse', 'HEAD'])).stdout.trim();
+
+  release:
+    name: build, sign and publish
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
           fetch-depth: 0
 
       - name: Normalise the image name
