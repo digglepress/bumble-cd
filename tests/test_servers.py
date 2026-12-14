@@ -77,18 +77,15 @@ class AuthAndPageTests(WaggleTestCase):
             ServiceInfo("2", "two", "img", "replicated", 1, 0),
         ]
         cluster = ClusterStatus(ok=True, services=services)
-        with mock.patch("apps.core.views.cluster_status", return_value=cluster):
-            response = self.client.get(reverse("core:dashboard"))
-        self.assertEqual(response.status_code, 200)
-        self.assertRegex(
-            response.content.decode(),
-            r"SERVICES ACTIVE</span>\s*<span class=\"stat-value\">1</span>",
-        )
+        with mock.patch("apps.deployments.ui_api.cluster_status", return_value=cluster):
+            response = self.client.get("/api/ui/v1/overview/")
+        self.assertEqual(response.json()["active_services"], 1)
 
     def test_cluster_page_renders_without_a_swarm(self):
         response = self.client.get(reverse("core:cluster"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "not part of a swarm")
+        self.assertEqual(response.context["bootstrap"]["screen"], "cluster")
+        self.assertFalse(self.client.get("/api/ui/v1/cluster/").json()["ready"])
 
     def test_health_is_public(self):
         self.client.logout()
@@ -162,8 +159,9 @@ class ServerFormTests(WaggleTestCase):
             "advertise_addr": "",
             "labels": '{"waggle.managed": "false"}',
         }
-        response = self.client.post(reverse("servers:add"), payload)
-        self.assertEqual(response.status_code, 200)
+        response = self.client.post("/api/ui/v1/servers/add/", payload, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("labels", response.json()["errors"])
         self.assertFalse(Server.objects.filter(name="edge-3").exists())
 
     def test_ssh_key_is_required(self):
@@ -176,8 +174,9 @@ class ServerFormTests(WaggleTestCase):
             "advertise_addr": "",
             "labels": "{}",
         }
-        response = self.client.post(reverse("servers:add"), payload)
-        self.assertEqual(response.status_code, 200)
+        response = self.client.post("/api/ui/v1/servers/add/", payload, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("ssh_key", response.json()["errors"])
         self.assertFalse(Server.objects.filter(name="edge-4").exists())
 
 

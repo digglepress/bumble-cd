@@ -84,3 +84,15 @@ class APITests(TestCase):
         self.assertEqual(response.json()["deployment"]["state"], "submitted")
         me = self.client.get(reverse("api:me"), headers=self.auth(self.read_raw)).json()
         self.assertEqual(me["scopes"], ["read"])
+
+    def test_service_filters_and_details_match_the_requested_scope(self):
+        headers = self.auth(self.read_raw)
+        services = reverse("api:services")
+        params = {"environment": self.app.scope.slug, "project": self.app.scope.project.slug}
+        response = self.client.get(services, params, headers=headers)
+        self.assertEqual([app["id"] for app in response.json()["services"]], [self.app.pk])
+        for key in params:
+            self.assertEqual(self.client.get(services, {key: "absent"}, headers=headers).json()["services"], [])
+        detail = self.client.get(reverse("api:service", args=[self.app.pk]), headers=headers).json()
+        self.assertEqual(detail["service"]["domains"], ["api.example.org"])
+        self.assertEqual(detail["deployments"], [])

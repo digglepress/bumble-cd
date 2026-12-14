@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, LockKeyhole } from 'lucide-react';
 import { z } from 'zod';
@@ -65,10 +66,10 @@ export function SignIn({
       <div className="wg-auth-shell">
         <main id="auth-main" className="wg-auth-form-panel" tabIndex={-1}>
           <div className="wg-auth-brandbar">
-            <a className="wg-auth-brand" href="/" aria-label="Waggle home">
+            <Link className="wg-auth-brand" to="/" aria-label="Waggle home">
               <WaggleMark size={27} />
               <WaggleWordmark compact />
-            </a>
+            </Link>
             <span className="wg-auth-version">v{bootstrap.version}</span>
           </div>
 

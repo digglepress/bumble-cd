@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { z } from 'zod';
 
 import { request, useResource } from '@/lib/api/client';
@@ -30,13 +31,14 @@ const registryInput = registry.omit({ id: true }).extend({
 const registryList = integrationsPath + '#registries';
 
 export function Integrations({ bootstrap }: { bootstrap: Bootstrap }) {
+  const location = useLocation();
   const manage = bootstrap.integrationPermissions.includes('integrations.manage');
 
   useEffect(() => {
     // The destination is mounted after the browser's initial fragment navigation.
-    const id = window.location.hash.slice(1);
+    const id = location.hash.slice(1);
     if (['git', 'registries', 's3'].includes(id)) document.getElementById(id)?.scrollIntoView();
-  }, []);
+  }, [location.hash]);
 
   return (
     <WaggleStack className="wg-integrations" gap="xl">
@@ -48,8 +50,42 @@ export function Integrations({ bootstrap }: { bootstrap: Bootstrap }) {
   );
 }
 
+// Start the OAuth handshake from any client-side route without widening
+// the current document's form-action policy to all Git providers.
+function useAuthorization() {
+  const [problem, setProblem] = useState('');
+  const [pending, setPending] = useState(false);
+  async function authorize(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    setPending(true);
+    setProblem('');
+    const form = event.currentTarget;
+    try {
+      const response = await fetch(form.action, {
+        method: 'POST', headers: { Accept: 'application/json' }, body: new FormData(form),
+      });
+      const result = z.object({
+        url: z.url({ protocol: /^https$/ }).optional(),
+        errors: z.record(z.string(), z.array(z.object({ message: z.string() }))).optional(),
+      }).parse(await response.json());
+      if (response.ok && result.url) {
+        window.location.assign(result.url);
+        return;
+      }
+      setProblem(Object.values(result.errors ?? {}).flat()[0]?.message ?? 'Could not connect your Git account.');
+    } catch {
+      setProblem('Unable to start authorization. Refresh the page and try again.');
+    }
+    setPending(false);
+  }
+  return { authorize, pending, problem };
+}
+
 function GitConnections({ bootstrap }: { bootstrap: Bootstrap }) {
-  const { data, error, reload } = useResource('integrations/' + window.location.search, git);
+  const location = useLocation();
+  const { authorize, pending, problem } = useAuthorization();
+  const { data, error, reload } = useResource('integrations/' + location.search, git);
   const [disconnect, setDisconnect] = useState<z.infer<typeof git>['accounts'][number]>();
   const disconnectForm = useRef<HTMLFormElement>(null);
   const query = data?.environment ? '?environment=' + encodeURIComponent(data.environment) : '';
@@ -60,7 +96,7 @@ function GitConnections({ bootstrap }: { bootstrap: Bootstrap }) {
       title="Git integrations"
       hint="Connect a Git account to deploy from its repositories."
       actions={data?.environment && (
-        <WaggleButton component="a" href={'/apps/environments/' + data.environment + '/new/git/'} variant="default">
+        <WaggleButton component={Link} to={'/apps/environments/' + data.environment + '/new/git/'} variant="default">
           Back to service setup
         </WaggleButton>
       )}
@@ -71,6 +107,7 @@ function GitConnections({ bootstrap }: { bootstrap: Bootstrap }) {
         <ErrorState title="Git integrations could not load" description={error.message} onRetry={reload} />
       )}
 
+      {problem && <WaggleAlert color="red" role="alert">{problem}</WaggleAlert>}
       {data && (
         <>
           <div className="wg-rows-panel">
@@ -87,8 +124,8 @@ function GitConnections({ bootstrap }: { bootstrap: Bootstrap }) {
                     />
                     {bootstrap.owner && (
                       <WaggleButton
-                        component="a"
-                        href={'/apps/git-integrations/' + provider.id + '/setup/' + query}
+                        component={Link}
+                        to={'/apps/git-integrations/' + provider.id + '/setup/' + query}
                         variant="default"
                         size="xs"
                       >
@@ -96,10 +133,10 @@ function GitConnections({ bootstrap }: { bootstrap: Bootstrap }) {
                       </WaggleButton>
                     )}
                     {provider.enabled && (
-                      <form method="post" action={'/apps/connections/git/' + provider.id + '/connect/'}>
+                      <form method="post" onSubmit={authorize} action={'/apps/connections/git/' + provider.id + '/connect/'}>
                         <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
                         <input type="hidden" name="environment" value={data.environment} />
-                        <WaggleButton type="submit" size="xs">Add {provider.name}</WaggleButton>
+                        <WaggleButton type="submit" disabled={pending} size="xs">Add {provider.name}</WaggleButton>
                       </form>
                     )}
                   </WaggleGroup>
@@ -165,7 +202,7 @@ function Registries() {
       id="registries"
       title="Container registries"
       hint="Pull private images and push builds to a registry."
-      actions={<WaggleButton component="a" href="/apps/connections/new/registry/">Add registry</WaggleButton>}
+      actions={<WaggleButton component={Link} to="/apps/connections/new/registry/">Add registry</WaggleButton>}
     >
       {(error && data) && <WaggleAlert color="red">{error.message}</WaggleAlert>}
       {!data && !error && <LoadingState label="Loading registries" rows={2} />}
@@ -184,7 +221,7 @@ function Registries() {
               trailing={
                 <WaggleGroup gap="xs">
                   <StatusBadge state="ready" label={item.username ? 'Authenticated' : 'Public'} />
-                  <WaggleButton component="a" href={'/apps/connections/' + item.id + '/edit/'} variant="default" size="xs">
+                  <WaggleButton component={Link} to={'/apps/connections/' + item.id + '/edit/'} variant="default" size="xs">
                     Edit
                   </WaggleButton>
                 </WaggleGroup>
@@ -198,6 +235,8 @@ function Registries() {
 }
 
 export function RegistryForm({ bootstrap }: { bootstrap: Bootstrap }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const editing = bootstrap.screen === 'editRegistry';
   const endpoint = editing ? 'registries/' + bootstrap.id + '/' : 'registries/';
   const { data, error, reload } = useResource(endpoint, registryResponse);
@@ -206,7 +245,7 @@ export function RegistryForm({ bootstrap }: { bootstrap: Bootstrap }) {
   const [busy, setBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [dirty, setDirty] = useState(false);
-  useUnsavedChanges(dirty);
+  useUnsavedChanges(dirty && !busy);
   const removeForm = useRef<HTMLFormElement>(null);
 
   async function save(form: HTMLFormElement) {
@@ -223,14 +262,14 @@ export function RegistryForm({ bootstrap }: { bootstrap: Bootstrap }) {
       const item = await request(endpoint, z.object({ id: z.number() }), undefined, {
         body: parsed.data, csrf: bootstrap.csrf,
       });
-      const query = new URLSearchParams(window.location.search);
+      const query = new URLSearchParams(location.search);
       const environment = query.get('environment');
       const returnTo = !editing && environment && /^\d+$/.test(environment)
         ? '/apps/environments/' + environment + '/new/' + (query.get('for') === 'build'
           ? 'git/?build_registry=' + item.id : 'registry/')
         : registryList;
       setDirty(false);
-      window.location.assign(returnTo);
+      void navigate(returnTo);
     } catch (caught) {
       setProblem(caught instanceof Error ? caught.message : 'Could not save registry.');
       setBusy(false);
@@ -242,7 +281,7 @@ export function RegistryForm({ bootstrap }: { bootstrap: Bootstrap }) {
       <PageHeader
         eyebrow="Operate / Images"
         title={editing ? 'Edit registry' : 'Add registry'}
-        actions={<WaggleButton component="a" href={registryList} variant="default">Integrations</WaggleButton>}
+        actions={<WaggleButton component={Link} to={registryList} variant="default">Integrations</WaggleButton>}
       />
       {(problem || error) && <WaggleAlert color="red">{problem || error?.message}</WaggleAlert>}
       {editing && !initial && !error && <LoadingState label="Loading registry" rows={2} />}
@@ -305,30 +344,33 @@ const oauthSetup = z.object({
 });
 
 export function OAuthSetup({ bootstrap }: { bootstrap: Bootstrap }) {
-  const { data, error, reload } = useResource('integrations/' + bootstrap.provider + '/setup/' + window.location.search, oauthSetup);
+  const location = useLocation();
+  const { authorize, pending, problem } = useAuthorization();
+  const { data, error, reload } = useResource('integrations/' + bootstrap.provider + '/setup/' + location.search, oauthSetup);
   const [dirty, setDirty] = useState(false);
-  useUnsavedChanges(dirty);
+  useUnsavedChanges(dirty && !pending);
 
   return (
     <WaggleStack gap="lg">
       <PageHeader
         eyebrow="Operate / Source control"
         title={data ? data.name + ' OAuth settings' : 'OAuth settings'}
-        actions={<WaggleButton component="a" href={integrationsPath + window.location.search + '#git'} variant="default">Integrations</WaggleButton>}
+        actions={<WaggleButton component={Link} to={integrationsPath + location.search + '#git'} variant="default">Integrations</WaggleButton>}
       />
       {(error && data) && <WaggleAlert color="red">{error.message}</WaggleAlert>}
       {!data && !error && <LoadingState label="Loading OAuth settings" rows={2} />}
       {error && !data && (
         <ErrorState title="OAuth settings could not load" description={error.message} onRetry={reload} />
       )}
+      {problem && <WaggleAlert role="alert" color="red">{problem}</WaggleAlert>}
       {data && (
         <FormSection title="OAuth application credentials" description="Register the callback URL below in your Git provider settings.">
           <form
             className="wg-form"
             method="post"
-            action={window.location.pathname + window.location.search}
+            action={location.pathname + location.search}
             onChange={() => setDirty(true)}
-            onSubmit={() => setDirty(false)}
+            onSubmit={authorize}
           >
             <WaggleStack gap="sm">
               <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
@@ -336,7 +378,7 @@ export function OAuthSetup({ bootstrap }: { bootstrap: Bootstrap }) {
               <WaggleTextInput name="client_id" label="Client ID" defaultValue={data.client_id} required maxLength={255} />
               <WagglePasswordInput name="client_secret" label="Client secret" required maxLength={4096} autoComplete="new-password" />
               <FormActions>
-                <WaggleButton type="submit">Save and connect</WaggleButton>
+                <WaggleButton type="submit" loading={pending}>Save and connect</WaggleButton>
               </FormActions>
             </WaggleStack>
           </form>

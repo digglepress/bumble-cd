@@ -392,6 +392,10 @@ def _deployment_connection(deployment):
     values = deployment.spec
     connection_id = values.get("connection_id")
     if not connection_id:
+        # Built-in database templates use a public image without a registry account.
+        database = DATABASE_TEMPLATES.get(deployment.application.database_engine)
+        if database and values.get("image") == database.image:
+            return None
         if deployment.application.legacy_service_name:
             return None
         raise DeploymentError("Connect a source before deploying this service.")

@@ -643,7 +643,7 @@ def notifications(request):
     if getattr(request, "management_panel", False):
         return panel_response("Notifications", rows=[
             {"title": f"{item.application.slug} · {item.status_label}",
-             "detail": item.updated_at.isoformat(),
+             "detail": ("New · " if not seen or item.updated_at > seen else "") + item.updated_at.isoformat(),
              "href": reverse("deployments:job", args=[item.application_id, item.pk])}
             for item in page
         ], extra={"action": {"label": "Mark all as read", "fields": {}}, "page": page.number,

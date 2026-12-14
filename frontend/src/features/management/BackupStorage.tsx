@@ -1,3 +1,4 @@
+import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { z } from 'zod';
 
@@ -29,7 +30,7 @@ export function StorageConnections({ bootstrap }: { bootstrap: Bootstrap }) {
       title="S3 connections"
       hint="Store database backups in Amazon S3 or an S3-compatible bucket."
       actions={bootstrap.integrationPermissions.includes('integrations.add') && (
-        <WaggleButton component="a" href="/apps/backup-storage/new/">Add S3 connection</WaggleButton>
+        <WaggleButton component={Link} to="/apps/backup-storage/new/">Add S3 connection</WaggleButton>
       )}
     >
       {error && data && <WaggleAlert color="red">{error.message}</WaggleAlert>}
@@ -49,7 +50,7 @@ export function StorageConnections({ bootstrap }: { bootstrap: Bootstrap }) {
                 trailing={
                   <WaggleGroup gap="xs">
                     <StatusBadge state={item.configured ? 'ready' : 'pending'} label={item.configured ? 'Configured' : 'Incomplete'} />
-                    {canEdit && <WaggleButton component="a" href={href} variant="default" size="xs">Edit</WaggleButton>}
+                    {canEdit && <WaggleButton component={Link} to={href} variant="default" size="xs">Edit</WaggleButton>}
                   </WaggleGroup>
                 }
               />
@@ -75,13 +76,14 @@ function EditStorage({ bootstrap }: { bootstrap: Bootstrap }) {
 }
 
 function StorageForm({ bootstrap, initial }: { bootstrap: Bootstrap; initial?: z.infer<typeof connection> }) {
+  const navigate = useNavigate();
   const editing = !!initial;
   const endpoint = initial ? 'backup-storage/' + initial.id + '/' : 'backup-storage/';
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
-  useUnsavedChanges(dirty);
+  useUnsavedChanges(dirty && !busy);
 
   async function save(form: HTMLFormElement) {
     if (busy) return;
@@ -102,7 +104,7 @@ function StorageForm({ bootstrap, initial }: { bootstrap: Bootstrap; initial?: z
     try {
       await request(endpoint, saved, undefined, { body: parsed.data, csrf: bootstrap.csrf });
       setDirty(false);
-      window.location.assign(storageList);
+      void navigate(storageList);
     } catch (caught) {
       setProblem(caught instanceof Error ? caught.message : 'Could not save the S3 connection.');
       setBusy(false);
@@ -116,7 +118,7 @@ function StorageForm({ bootstrap, initial }: { bootstrap: Bootstrap; initial?: z
     try {
       await request(endpoint, saved, undefined, { body: { action: 'delete' }, csrf: bootstrap.csrf });
       setDirty(false);
-      window.location.assign(storageList);
+      void navigate(storageList);
     } catch (caught) {
       setProblem(caught instanceof Error ? caught.message : 'Could not remove the S3 connection.');
       setBusy(false);
@@ -130,7 +132,7 @@ function StorageForm({ bootstrap, initial }: { bootstrap: Bootstrap; initial?: z
         eyebrow="Operate / Backups"
         title={editing ? 'Edit S3 connection' : 'Add S3 connection'}
         description="Waggle encrypts your secret access key and hides it after saving."
-        actions={<WaggleButton component="a" href={storageList} variant="default">Integrations</WaggleButton>}
+        actions={<WaggleButton component={Link} to={storageList} variant="default">Integrations</WaggleButton>}
       />
       {problem && <WaggleAlert color="red">{problem}</WaggleAlert>}
       <FormSection title="S3 connection" description="Use a bucket dedicated to Waggle backups when possible.">

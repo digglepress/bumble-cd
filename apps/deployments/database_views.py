@@ -113,7 +113,7 @@ def configure(request, env_id, engine_id):
                 return redirect("deployments:detail", pk=app.pk)
     if getattr(request, "management_panel", False):
         return panel_response(f"Configure {engine.name}", sections=[form_schema(form, submit="Create database")],
-                              extra={"note": engine.description},
+                              extra={"note": f"{engine.description} Image {engine.image}"},
                               invalid=form.is_bound and bool(form.errors))
     return render(request, "deployments/database_configure.html", {
         "scope": scope, "engine": engine, "form": form, "nodes": nodes,

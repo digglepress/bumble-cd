@@ -1,3 +1,4 @@
+import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { z } from 'zod';
 
@@ -21,11 +22,12 @@ function toSlugPreview(value: string) {
 }
 
 export function NameForm({ bootstrap }: { bootstrap: Bootstrap }) {
+  const navigate = useNavigate();
   const environment = bootstrap.screen === 'newEnvironment';
   const [name, setName, clearDraft] = useDraft('waggle-draft:' + bootstrap.screen + ':' + (bootstrap.id ?? 'new'));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useUnsavedChanges(name.trim().length > 0);
+  useUnsavedChanges(!busy && name.trim().length > 0);
   const slug = toSlugPreview(name);
 
   async function save() {
@@ -41,7 +43,7 @@ export function NameForm({ bootstrap }: { bootstrap: Bootstrap }) {
       const path = environment ? 'projects/' + bootstrap.id + '/' : 'projects/';
       const result = await request(path, resultSchema, undefined, { body: parsed.data, csrf: bootstrap.csrf });
       clearDraft();
-      window.location.assign(result.url);
+      void navigate(result.url);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to save.');
       setBusy(false);
@@ -86,8 +88,8 @@ export function NameForm({ bootstrap }: { bootstrap: Bootstrap }) {
               Create
             </WaggleButton>
             <WaggleButton
-              component="a"
-              href={environment ? '/apps/projects/' + bootstrap.id + '/' : '/apps/'}
+              component={Link}
+              to={environment ? '/apps/projects/' + bootstrap.id + '/' : '/apps/'}
               variant="default"
             >
               Cancel

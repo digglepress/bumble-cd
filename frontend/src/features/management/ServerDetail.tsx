@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 
@@ -64,7 +65,7 @@ export function ServerDetail({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Infrastructure / Server"
         title={data?.name ?? 'Server'}
         description={data?.address}
-        actions={<WaggleButton component="a" href="/servers/" variant="default">All servers</WaggleButton>}
+        actions={<WaggleButton component={Link} to="/servers/" variant="default">All servers</WaggleButton>}
         meta={data && (
           <>
             <StatusBadge state={data.status} />
@@ -103,7 +104,7 @@ export function ServerDetail({ bootstrap }: { bootstrap: Bootstrap }) {
                   {data.status === 'ready' && data.availability === 'active' && action('drain', 'Drain')}
                   {data.availability === 'drain' && action('activate', 'Activate')}
                 </WaggleGroup>
-                {bootstrap.superuser && data.has_node && (
+                {bootstrap.owner && data.has_node && (
                   <form method="post" action={base + 'memory/'} className="wg-detail-limit-form">
                     <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
                     <WaggleGroup align="end">

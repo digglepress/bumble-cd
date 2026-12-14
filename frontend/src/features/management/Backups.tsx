@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { z } from 'zod';
@@ -60,9 +61,9 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
         actions={
           <WaggleGroup>
             {bootstrap.integrationPermissions.includes('backups.view') && (
-              <WaggleButton component="a" href={integrationsPath + '#s3'} variant="default">S3 connections</WaggleButton>
+              <WaggleButton component={Link} to={integrationsPath + '#s3'} variant="default">S3 connections</WaggleButton>
             )}
-            <WaggleButton component="a" href={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>
+            <WaggleButton component={Link} to={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>
           </WaggleGroup>
         }
         meta={refreshing ? <span className="wg-page-meta-item">Refreshing…</span> : undefined}

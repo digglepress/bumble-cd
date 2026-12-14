@@ -1,4 +1,5 @@
 """Session-authenticated endpoints used by the Waggle dashboard."""
+from django.conf import settings
 from django.db import IntegrityError
 from django.db.models import Count
 from django.shortcuts import get_object_or_404
@@ -14,6 +15,7 @@ from apps.core.access import has_permission
 from apps.core.orchestration import cluster_status
 from apps.deployments import api
 from apps.deployments.database_templates import DATABASE_TEMPLATES
+from apps.deployments.domains import service_hostnames, service_tls_enabled
 from apps.deployments.forms import NameForm
 from apps.deployments.models import Application, Deployment, Environment, Project
 from apps.deployments.services import service_name
@@ -47,6 +49,7 @@ class Overview(SessionView):
             "cluster_ready": cluster.ok,
             "projects": Project.objects.count(),
             "services": Application.objects.count(),
+            "active_services": sum(item.replicas_running > 0 for item in cluster.services),
             "nodes_ready": len(cluster.ready_nodes),
             "nodes_total": len(cluster.nodes),
             "servers": list(Server.objects.values("id", "name", "status", "is_local").order_by("name")[:20]),
@@ -110,6 +113,8 @@ class Projects(SessionView):
         projects = Project.objects.prefetch_related("environments")
         if pk is not None:
             projects = [get_object_or_404(projects, pk=pk)]
+        elif tag := request.query_params.get("tag", "").strip().lower()[:36]:
+            projects = projects.filter(environments__services__tags__name=tag).distinct()
         return Response([{
             "id": project.pk, "name": project.name, "slug": project.slug,
             "environments": [{"id": env.pk, "name": env.name} for env in project.environments.all()],
@@ -164,6 +169,8 @@ class ServiceDetail(SessionView):
         live = next((item for item in cluster.services
                      if item.name == service_name(app) and item.labels.get("waggle.app-id") == str(app.pk)), None)
         detail.update({
+            "domains": sorted(service_hostnames(live.labels)) if live else [],
+            "route_tls": bool(live and (settings.CADDY_EDGE or service_tls_enabled(live.labels))),
             "database_engine": app.database_engine,
             "scope_id": app.scope_id,
             "database_host": service_name(app) if app.database_engine else "",
@@ -182,7 +189,9 @@ class ServiceActionInput(serializers.Serializer):
 
 class ServiceAction(SessionView):
     def post(self, request, pk):
-        operation = request.data.get("operation")
+        serializer = ServiceActionInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        operation = serializer.validated_data["operation"]
         required = {
             Deployment.Operation.DEPLOY: "services.add_deployment",
             Deployment.Operation.STOP: "services.stop_deployment",
@@ -192,9 +201,6 @@ class ServiceAction(SessionView):
         if not has_permission(request.user, required):
             self.permission_denied(request)
         app = get_object_or_404(Application, pk=pk)
-        serializer = ServiceActionInput(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        operation = serializer.validated_data["operation"]
         if operation == Deployment.Operation.NO_CACHE and not app.repository:
             raise serializers.ValidationError({"operation": "Build caching only applies to Git services."})
         return api._enqueue(request, app, operation)

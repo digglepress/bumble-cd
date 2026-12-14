@@ -8,6 +8,28 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
 
+def seed_workspace():
+    from django.contrib.auth import get_user_model
+
+    from apps.deployments.models import Application, Environment, Project, SourceConnection
+
+    get_user_model().objects.create_superuser("browser-operator", password="local-browser-test-password")
+    for member in ("browser-member", "browser-peer"):
+        get_user_model().objects.create_user(member, password="local-browser-test-password", is_staff=True)
+    project = Project.objects.create(name="Example project", slug="example")
+    scope = Environment.objects.create(name="Staging", project=project, slug="staging")
+    registry = SourceConnection.objects.create(name="Docker Hub", kind="registry", host="docker.io")
+    for provider, name, host in (
+        ("github", "Example GitHub", "github.com"), ("gitlab", "Example GitLab", "gitlab.com"),
+    ):
+        SourceConnection.objects.create(
+            name=name, kind="git", host=host, oauth_provider=provider, oauth_account="browser-fixture",
+            credential="browser-fixture",
+        )
+    Application.objects.create(scope=scope, slug="demo-service", image="nginx:alpine", connection=registry)
+    Application.objects.create(scope=scope, slug="demo-database", image="postgres:17", database_engine="postgres")
+
+
 def main():
     with TemporaryDirectory(prefix="waggle-browser-") as directory:
         os.environ.update(
@@ -20,34 +42,24 @@ def main():
         import django
 
         django.setup()
-        from django.contrib.auth import get_user_model
         from django.core.management import call_command
 
-        from apps.deployments.models import Application, Environment, Project, SourceConnection
-
         call_command("migrate", verbosity=0, interactive=False)
-        get_user_model().objects.create_user("browser-operator", password="local-browser-test-password", is_staff=True, is_superuser=True)
-        project = Project.objects.create(name="Example project", slug="example")
-        scope = Environment.objects.create(name="Staging", project=project, slug="staging")
-        registry = SourceConnection.objects.create(name="Docker Hub", kind="registry", host="docker.io")
-        for provider, name, host in (
-            ("github", "Example GitHub", "github.com"), ("gitlab", "Example GitLab", "gitlab.com"),
-        ):
-            SourceConnection.objects.create(
-                name=name, kind="git", host=host, oauth_provider=provider, oauth_account="browser-fixture",
-                credential="browser-fixture",
-            )
-        Application.objects.create(scope=scope, slug="demo-service", image="nginx:alpine", connection=registry)
-        Application.objects.create(scope=scope, slug="demo-database", image="postgres:17", database_engine="postgres")
+        setup = "--setup" in sys.argv
+        if not setup:
+            seed_workspace()
         from django.conf import settings
         from django.test import override_settings
 
         storages = {**settings.STORAGES, "staticfiles": {
             "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
         }}
-        with override_settings(DEBUG=False, STORAGES=storages):
+        with override_settings(
+            DEBUG=False, STORAGES=storages, WEB_SETUP=setup, SETUP_TOKEN="test-install-token" if setup else "",
+        ):
             call_command("collectstatic", verbosity=0, interactive=False)
-            call_command("runserver", "127.0.0.1:8768", use_reloader=False, use_static_handler=False)
+            port = 8769 if setup else 8768
+            call_command("runserver", f"127.0.0.1:{port}", use_reloader=False, use_static_handler=False)
 
 
 if __name__ == "__main__":

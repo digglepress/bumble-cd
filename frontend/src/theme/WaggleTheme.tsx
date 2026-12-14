@@ -87,7 +87,7 @@ export function WaggleTheme({ children, scheme }: { children: ReactNode; scheme:
   }, [scheme]);
 
   return (
-    <MantineProvider theme={theme} cssVariablesResolver={cssVariablesResolver} forceColorScheme={scheme}>
+    <MantineProvider env={import.meta.env.MODE === 'test' ? 'test' : 'default'} theme={theme} cssVariablesResolver={cssVariablesResolver} forceColorScheme={scheme}>
       {children}
     </MantineProvider>
   );

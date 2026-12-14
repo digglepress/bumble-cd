@@ -12,7 +12,7 @@ export const resourceTabSchema = z.object({
 });
 
 export const bootstrapSchema = z.object({
-  screen: z.enum(['login', 'account', 'dashboard', 'projects', 'project', 'environment', 'service', 'catalog', 'newProject', 'newEnvironment', 'deployment', 'cluster', 'servers',
+  screen: z.enum(['setup', 'login', 'account', 'dashboard', 'projects', 'project', 'environment', 'service', 'catalog', 'newProject', 'newEnvironment', 'deployment', 'cluster', 'servers',
     'terminal', 'files', 'backups', 'integrations', 'newRegistry', 'editRegistry', 'newBackupStorage', 'editBackupStorage', 'onboarding', 'serverDetail', 'oauthSetup', 'history', 'logs', 'containers', 'health', 'variables', 'volumes', 'panel']),
   id: z.number().nullable(),
   panelPath: z.string().nullable().default(null),
@@ -32,6 +32,10 @@ export const bootstrapSchema = z.object({
   login: z.string(),
   logout: z.string(),
   next: z.string().default(''),
+  setup: z.object({
+    tokenRequired: z.boolean(), username: z.string(), email: z.string(),
+    errors: z.record(z.string(), z.array(z.string())),
+  }).optional(),
   loginError: z.boolean().default(false),
 });
 

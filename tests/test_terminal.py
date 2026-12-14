@@ -1,5 +1,4 @@
 import base64
-import re
 import shlex
 from unittest.mock import MagicMock, Mock, patch
 
@@ -61,12 +60,14 @@ class TerminalViewTests(TestCase):
                 patch("apps.deployments.terminal_views.get_orchestrator"):
             for view, marker in (("terminal", "terminal"), ("files", "files")):
                 page = client.get(reverse(f"deployments:{view}", args=[self.app.pk]))
-                fields = page.content.decode().split(f"data-{marker}-form>", 1)[1].split("</form>", 1)[0]
-                token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', fields)
-                self.assertIsNotNone(token)
+                token = page.context["bootstrap"]["csrf"]
+                self.assertTrue(token)
+                api = f"/api/ui/v1/services/{self.app.pk}/{marker}/"
+                self.assertEqual(client.get(api).json()["replicas"][0]["id"], task.id)
+                self.assertEqual(client.post(api, {}).status_code, 403)
         with patch("apps.deployments.terminal_views.run_terminal", return_value=Output().result(0)) as run:
             response = client.post(self.url, {
-                "task": task.id, "command": "pwd", "csrfmiddlewaretoken": token.group(1),
+                "task": task.id, "command": "pwd", "csrfmiddlewaretoken": token,
             })
         self.assertEqual(response.status_code, 200)
         run.assert_called_once()

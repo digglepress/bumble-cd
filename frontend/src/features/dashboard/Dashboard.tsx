@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { Activity, Boxes, Database, FolderKanban, Plus, Rocket, Server } from 'lucide-react';
 import { z } from 'zod';
 
@@ -12,7 +13,7 @@ import {
 const overviewSchema = z.object({
   cluster_ready: z.boolean(),
   projects: z.number(),
-  services: z.number(),
+  services: z.number(), active_services: z.number(),
   nodes_ready: z.number(),
   nodes_total: z.number(),
   servers: z.array(z.object({ id: z.number(), name: z.string(), status: z.string(), is_local: z.boolean() })),
@@ -40,10 +41,10 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
         description="Deploy, observe, and maintain your services from one workspace."
         actions={bootstrap.staff && (
           <>
-            <WaggleButton component="a" href="/servers/add/" variant="default" leftSection={<Server size={15} strokeWidth={1.75} />}>
+            <WaggleButton component={Link} to="/servers/add/" variant="default" leftSection={<Server size={15} strokeWidth={1.75} />}>
               Add server
             </WaggleButton>
-            <WaggleButton component="a" href="/apps/projects/new/" leftSection={<Plus size={15} strokeWidth={1.75} />}>
+            <WaggleButton component={Link} to="/apps/projects/new/" leftSection={<Plus size={15} strokeWidth={1.75} />}>
               New project
             </WaggleButton>
           </>
@@ -101,7 +102,7 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
               {
                 label: 'Services',
                 value: data.services,
-                hint: 'Applications and databases',
+                hint: data.cluster_ready ? data.active_services + ' running in Swarm' : 'Applications and databases',
                 icon: <Rocket size={13} strokeWidth={1.75} />,
               },
               {
@@ -118,7 +119,7 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
               <Section
               title="Recent projects"
               hint="Projects updated most recently."
-              actions={<WaggleButton component="a" href="/apps/" variant="default" size="xs">All projects</WaggleButton>}
+              actions={<WaggleButton component={Link} to="/apps/" variant="default" size="xs">All projects</WaggleButton>}
               >
               {data.recent_projects.length === 0 ? (
                 <EmptyState icon={<FolderKanban size={20} strokeWidth={1.75} />} title="No projects yet" description="Create a project to group environments and workloads." />
@@ -142,7 +143,7 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
               <Section
               title="Recent services"
               hint="Applications and databases updated most recently."
-              actions={<WaggleButton component="a" href="/apps/" variant="default" size="xs">All services</WaggleButton>}
+              actions={<WaggleButton component={Link} to="/apps/" variant="default" size="xs">All services</WaggleButton>}
               >
               {data.recent_services.length === 0 ? (
                 <EmptyState icon={<Rocket size={20} strokeWidth={1.75} />} title="No services yet" description="Deploy an application or database to see it here." />
@@ -166,7 +167,7 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
               <Section
               title="Recent databases"
               hint="Database resources ready to inspect."
-              actions={<WaggleButton component="a" href="/apps/" variant="default" size="xs">All databases</WaggleButton>}
+              actions={<WaggleButton component={Link} to="/apps/" variant="default" size="xs">All databases</WaggleButton>}
               >
               {data.recent_databases.length === 0 ? (
                 <EmptyState icon={<Database size={20} strokeWidth={1.75} />} title="No databases yet" description="Database resources will appear here after creation." />
@@ -191,7 +192,7 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
             <Section
               title="Rollout stream"
               hint="Chronological deployment activity across all projects."
-              actions={<WaggleButton component="a" href="/apps/" variant="default" size="xs">View projects</WaggleButton>}
+              actions={<WaggleButton component={Link} to="/apps/" variant="default" size="xs">View projects</WaggleButton>}
             >
               {data.deployments.length === 0 ? (
                 <WaggleCard>
@@ -199,7 +200,7 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
                     icon={<Rocket size={20} strokeWidth={1.75} />}
                     title="No deployments yet"
                     description="Follow the steps below to ship your first workload on Swarm."
-                    actions={bootstrap.staff && <WaggleButton component="a" href="/apps/">Open projects</WaggleButton>}
+                    actions={bootstrap.staff && <WaggleButton component={Link} to="/apps/">Open projects</WaggleButton>}
                   />
                   <Checklist
                     items={[
@@ -228,14 +229,14 @@ export function Dashboard({ bootstrap }: { bootstrap: Bootstrap }) {
             <Section
               title="Servers"
               hint="Hosts registered with this control plane."
-              actions={<WaggleButton component="a" href="/servers/" variant="default" size="xs">All servers</WaggleButton>}
+              actions={<WaggleButton component={Link} to="/servers/" variant="default" size="xs">All servers</WaggleButton>}
             >
               {data.servers.length === 0 ? (
                 <EmptyState
                   icon={<Server size={20} strokeWidth={1.75} />}
                   title="No servers registered"
                   description="Add a host over SSH to give the Swarm capacity for workloads."
-                  actions={bootstrap.staff && <WaggleButton component="a" href="/servers/add/">Add server</WaggleButton>}
+                  actions={bootstrap.staff && <WaggleButton component={Link} to="/servers/add/">Add server</WaggleButton>}
                 />
               ) : (
                 <div className="wg-rows-panel">

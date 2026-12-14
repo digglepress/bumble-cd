@@ -1,10 +1,11 @@
+import { Link, useNavigate } from 'react-router-dom';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Command, CornerDownLeft, KeyRound, Menu, Moon, Plus, Search, Server, Sun, X,
 } from 'lucide-react';
 
 import type { Bootstrap } from '@/lib/api/contracts';
-import { isNavigationActive, navigationFor, roleLabel } from '@/lib/routes';
+import { navigationFor, roleLabel } from '@/lib/routes';
 import { WaggleMark, WaggleWordmark } from './brand';
 import type { ResourceTab } from './patterns';
 import { ResourceTabs } from './patterns';
@@ -22,9 +23,9 @@ export function Breadcrumbs({ items }: { items: Crumb[] }) {
           <li key={`${item.label}-${index}`}>
             {index > 0 && <span className="wg-breadcrumb-sep" aria-hidden="true">/</span>}
             {item.href ? (
-              <a className="wg-breadcrumb-link" href={item.href} aria-current={current ? 'page' : undefined}>
+              <Link className="wg-breadcrumb-link" to={item.href} aria-current={current ? 'page' : undefined}>
                 {item.label}
-              </a>
+              </Link>
             ) : (
               <span aria-current={current ? 'page' : undefined}>{item.label}</span>
             )}
@@ -62,6 +63,7 @@ function CommandPalette({
   scheme: 'light' | 'dark';
   onToggleScheme: () => void;
 }) {
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState(0);
 
@@ -106,7 +108,7 @@ function CommandPalette({
       entry.action();
     } else if (entry.href) {
       onClose();
-      window.location.assign(entry.href);
+      void navigate(entry.href);
     }
   }
 
@@ -263,11 +265,11 @@ export function AppFrame({
         aria-label="Main navigation"
       >
         <div className="wg-brand-bar">
-          <a className="wg-brand" href="/" aria-label="Waggle dashboard">
+          <Link className="wg-brand" to="/" aria-label="Waggle dashboard">
             <WaggleMark size={22} />
             <WaggleWordmark />
             <span className="wg-brand-version">v{bootstrap.version}</span>
-          </a>
+          </Link>
           <button
             ref={closeBtn}
             type="button"
@@ -298,19 +300,19 @@ export function AppFrame({
               <span className="wg-nav-heading">{group.label}</span>
               <ul className="wg-nav-list">
                 {group.items.map(({ label, href, icon: Icon }, index) => {
-                  const active = isNavigationActive(href, path);
+                  const active = href === path;
                   return (
                     <li key={href}>
-                      <a
+                      <Link
                         ref={groupIndex === 0 && index === 0 ? firstLink : undefined}
                         className="wg-nav-link"
-                        href={href}
+                        to={href}
                         aria-current={active ? 'page' : undefined}
                         onClick={onCloseNavigation}
                       >
                         <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
                         <span>{label}</span>
-                      </a>
+                      </Link>
                     </li>
                   );
                 })}
@@ -328,10 +330,10 @@ export function AppFrame({
             </span>
           </div>
           <div className="wg-foot-links">
-            <a className="wg-foot-link" href="/password/change/">
+            <Link className="wg-foot-link" to="/password/change/">
               <KeyRound size={12} strokeWidth={1.75} aria-hidden="true" />
               <span>Account</span>
-            </a>
+            </Link>
             <form method="post" action={bootstrap.logout}>
               <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
               <button className="wg-foot-link" type="submit">Sign out</button>
@@ -371,14 +373,14 @@ export function AppFrame({
           <div className="wg-topbar-right">
             {bootstrap.staff && (
               <div className="wg-topbar-quick">
-                <a className="wg-topbar-cmd" href="/apps/projects/new/" title="New project">
+                <Link className="wg-topbar-cmd" to="/apps/projects/new/" title="New project">
                   <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>Project</span>
-                </a>
-                <a className="wg-topbar-cmd" href="/servers/add/" title="Add server">
+                </Link>
+                <Link className="wg-topbar-cmd" to="/servers/add/" title="Add server">
                   <Server size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>Server</span>
-                </a>
+                </Link>
               </div>
             )}
             <button
@@ -405,9 +407,9 @@ export function AppFrame({
                 ? <Sun size={15} strokeWidth={1.75} aria-hidden="true" />
                 : <Moon size={15} strokeWidth={1.75} aria-hidden="true" />}
             </button>
-            <a className="wg-topbar-avatar" href="/password/change/" aria-label={`Account settings for ${bootstrap.username}`}>
+            <Link className="wg-topbar-avatar" to="/password/change/" aria-label={`Account settings for ${bootstrap.username}`}>
               {initials}
-            </a>
+            </Link>
           </div>
         </header>
 

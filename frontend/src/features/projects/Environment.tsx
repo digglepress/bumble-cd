@@ -1,3 +1,4 @@
+import { Link, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import {
   Activity, Check, Copy, Database, ExternalLink, FileText, GitBranch, Globe,
@@ -249,12 +250,12 @@ function RolloutCell({ service }: { service: EnvService }) {
   if (!latest) return <span className="wg-help">Never deployed</span>;
   const when = formatRelativeTime(latest.updated_at || latest.created_at);
   return (
-    <a className="wg-env-rollout" href={`/apps/${service.id}/deployments/${latest.id}/`}>
+    <Link className="wg-env-rollout" to={`/apps/${service.id}/deployments/${latest.id}/`}>
       <StatusBadge state={latest.state} label={latest.state_label} />
       <span className="wg-env-rollout-meta">
         #{latest.id} · {formatOperation(latest.operation)}{when ? ` · ${when}` : ''}
       </span>
-    </a>
+    </Link>
   );
 }
 
@@ -283,8 +284,8 @@ function ServiceActions({
       )}
       {staff && !undeployed && (
         <WaggleButton
-          component="a"
-          href={`/apps/${service.id}/logs/`}
+          component={Link}
+          to={`/apps/${service.id}/logs/`}
           variant="default"
           size="xs"
           leftSection={<FileText size={13} strokeWidth={1.75} />}
@@ -292,7 +293,7 @@ function ServiceActions({
           Logs
         </WaggleButton>
       )}
-      <WaggleButton component="a" href={`/apps/${service.id}/`} variant="default" size="xs">
+      <WaggleButton component={Link} to={`/apps/${service.id}/`} variant="default" size="xs">
         Open
       </WaggleButton>
     </WaggleGroup>
@@ -300,6 +301,7 @@ function ServiceActions({
 }
 
 export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
+  const navigate = useNavigate();
   const base = `/apps/environments/${bootstrap.id}/`;
   const { data, error, loading, refreshing, reload } = useResource(`environments/${bootstrap.id}/`, environmentDetailSchema);
   const [query, setQuery] = useUrlFilter('q');
@@ -353,7 +355,7 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
     try {
       const body = { operation: operationSchema.parse('deploy') };
       const result = await request(`services/${serviceId}/actions/`, queuedSchema, undefined, { body, csrf: bootstrap.csrf });
-      window.location.assign(`/apps/${serviceId}/deployments/${result.deployment.id}/`);
+      void navigate(`/apps/${serviceId}/deployments/${result.deployment.id}/`);
     } catch (caught) {
       setActionError(caught instanceof Error ? caught.message : 'Unable to queue the deployment.');
       setDeployingId(undefined);
@@ -391,7 +393,7 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
               Refresh
             </WaggleButton>
             {bootstrap.staff && (
-              <WaggleButton component="a" href={base + 'new/'} leftSection={<Plus size={15} strokeWidth={1.75} />}>
+              <WaggleButton component={Link} to={base + 'new/'} leftSection={<Plus size={15} strokeWidth={1.75} />}>
                 Add a resource
               </WaggleButton>
             )}
@@ -432,19 +434,19 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
               <span className="wg-env-bar-label">Environments</span>
               <div className="wg-env-bar-pills">
                 {data.siblings.map((env) => (
-                  <a
+                  <Link
                     key={env.id}
                     className="wg-env-pill"
-                    href={`/apps/environments/${env.id}/`}
+                    to={`/apps/environments/${env.id}/`}
                     aria-current={env.id === data.id ? 'page' : undefined}
                   >
                     {env.name}
-                  </a>
+                  </Link>
                 ))}
               </div>
-              <a className="wg-env-bar-project" href={`/apps/projects/${data.project.id}/`}>
+              <Link className="wg-env-bar-project" to={`/apps/projects/${data.project.id}/`}>
                 All in {data.project.name} →
-              </a>
+              </Link>
             </nav>
           )}
 
@@ -533,14 +535,14 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
                 description="Add a Git repository, a container image, or a managed database to start deploying."
                 actions={bootstrap.staff && (
                   <>
-                    <WaggleButton component="a" href={base + 'new/'}>Add a resource</WaggleButton>
-                    <WaggleButton component="a" href={base + 'new/git/'} variant="default">Deploy from Git</WaggleButton>
+                    <WaggleButton component={Link} to={base + 'new/'}>Add a resource</WaggleButton>
+                    <WaggleButton component={Link} to={base + 'new/git/'} variant="default">Deploy from Git</WaggleButton>
                   </>
                 )}
               />
               {bootstrap.staff && (
                 <div className="wg-env-launchpad" aria-label="Quick start resource types">
-                  <a className="wg-env-launch-card" href={base + 'new/git/'}>
+                  <Link className="wg-env-launch-card" to={base + 'new/git/'}>
                     <span className="wg-env-launch-title">
                       <GitBranch size={16} strokeWidth={1.75} aria-hidden="true" />
                       Git repository
@@ -548,8 +550,8 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
                     <p className="wg-env-launch-desc">
                       Connect a repository and build directly from a Dockerfile with live build logs.
                     </p>
-                  </a>
-                  <a className="wg-env-launch-card" href={base + 'new/registry/'}>
+                  </Link>
+                  <Link className="wg-env-launch-card" to={base + 'new/registry/'}>
                     <span className="wg-env-launch-title">
                       <Package size={16} strokeWidth={1.75} aria-hidden="true" />
                       Container image
@@ -557,8 +559,8 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
                     <p className="wg-env-launch-desc">
                       Run a prebuilt image from Docker Hub or a configured private registry.
                     </p>
-                  </a>
-                  <a className="wg-env-launch-card" href={base + 'new/'}>
+                  </Link>
+                  <Link className="wg-env-launch-card" to={base + 'new/'}>
                     <span className="wg-env-launch-title">
                       <Database size={16} strokeWidth={1.75} aria-hidden="true" />
                       Managed database
@@ -566,7 +568,7 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
                     <p className="wg-env-launch-desc">
                       Provision PostgreSQL, MySQL, Redis, MongoDB, or ClickHouse on private Swarm DNS.
                     </p>
-                  </a>
+                  </Link>
                 </div>
               )}
             </>
@@ -591,7 +593,7 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
                       <div className="wg-env-service">
                         <ResourceIcon kind={kind} />
                         <div className="wg-env-service-copy">
-                          <a className="wg-env-service-name" href={`/apps/${service.id}/`}>{service.slug}</a>
+                          <Link className="wg-env-service-name" to={`/apps/${service.id}/`}>{service.slug}</Link>
                           <span className="wg-env-service-sub">
                             {resourceKindLabel(service)} · <span className="wg-mono">:{service.port}</span>
                           </span>
@@ -655,7 +657,7 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
                             <ResourceIcon kind={kind} />
                             <div className="wg-env-service-copy">
                               <div className="wg-env-service-head">
-                                <a className="wg-env-service-name" href={`/apps/${service.id}/`}>{service.slug}</a>
+                                <Link className="wg-env-service-name" to={`/apps/${service.id}/`}>{service.slug}</Link>
                               </div>
                               <span className="wg-env-service-sub">
                                 {resourceKindLabel(service)} · <span className="wg-mono">:{service.port}</span>

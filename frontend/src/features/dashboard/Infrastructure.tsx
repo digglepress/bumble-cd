@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { Activity, Boxes, RefreshCw, SearchX, Server as ServerIcon } from 'lucide-react';
 import { z } from 'zod';
@@ -192,7 +193,7 @@ export function Servers({ bootstrap }: { bootstrap: Bootstrap }) {
         eyebrow="Infrastructure"
         title="Servers"
         description="Hosts registered with Waggle. The control plane host is managed automatically."
-        actions={bootstrap.staff && <WaggleButton component="a" href="/servers/add/">Add server</WaggleButton>}
+        actions={bootstrap.staff && <WaggleButton component={Link} to="/servers/add/">Add server</WaggleButton>}
         meta={data && (
           <>
             <span className="wg-page-meta-item wg-mono">{readyCount}/{data.length} ready</span>
@@ -228,7 +229,7 @@ export function Servers({ bootstrap }: { bootstrap: Bootstrap }) {
               icon={<ServerIcon size={20} strokeWidth={1.75} />}
               title="No servers registered"
               description="Add a host to give the Swarm more capacity. Waggle joins it over SSH and verifies Docker."
-              actions={bootstrap.staff && <WaggleButton component="a" href="/servers/add/">Add server</WaggleButton>}
+              actions={bootstrap.staff && <WaggleButton component={Link} to="/servers/add/">Add server</WaggleButton>}
             />
           ) : visible.length === 0 ? (
             <EmptyState
@@ -257,7 +258,7 @@ export function Servers({ bootstrap }: { bootstrap: Bootstrap }) {
                     <tr key={server.id}>
                       <td>
                         {bootstrap.staff
-                          ? <a href={'/servers/' + server.id + '/'}>{server.name}</a>
+                          ? <Link to={'/servers/' + server.id + '/'}>{server.name}</Link>
                           : <span className="wg-list-title">{server.name}</span>}
                       </td>
                       <td>
@@ -266,7 +267,7 @@ export function Servers({ bootstrap }: { bootstrap: Bootstrap }) {
                       <td><StatusBadge state={server.status} /></td>
                       <td className="wg-numeric">
                         {bootstrap.staff && (
-                          <WaggleButton component="a" href={'/servers/' + server.id + '/'} variant="default" size="xs">
+                          <WaggleButton component={Link} to={'/servers/' + server.id + '/'} variant="default" size="xs">
                             Manage
                           </WaggleButton>
                         )}
