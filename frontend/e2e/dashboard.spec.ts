@@ -252,6 +252,23 @@ test('Integrations groups Git, registries and S3 with one active sidebar link', 
   await expect(page.getByLabel('Callback URL')).toHaveValue(/\/apps\/connections\/git\/github\/callback\/$/);
 });
 
+test('the S3 anchor stays in view when Git accounts load last', async ({ page }) => {
+  await signIn(page);
+  const git = Promise.withResolvers<void>();
+  await page.route('**/api/ui/v1/integrations/', async (route) => {
+    await git.promise;
+    const accounts = Array.from({ length: 16 }, (_, id) => ({ id, name: 'Account ' + id, oauth_provider: 'github' }));
+    await route.fulfill({ json: { accounts, providers: [], environment: '' } });
+  });
+  await page.goto('/apps/integrations/#s3');
+  const heading = page.getByRole('heading', { name: 'S3 connections' });
+  await expect(heading).toBeVisible();
+  await expect(page.getByRole('region', { name: 'S3 connections' }).getByRole('status')).toHaveCount(0);
+  git.resolve();
+  await expect(page.getByText('Account 15', { exact: true })).toBeVisible();
+  await expect(heading).toBeInViewport();
+});
+
 test('S3 connections use a responsive grid on create and edit and survive a direct reload', async ({ page }) => {
   await signIn(page);
   await page.goto('/apps/backup-storage/');
