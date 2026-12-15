@@ -1,7 +1,27 @@
 const { execFileSync } = require('node:child_process');
 
-function resolveGit(ref) {
-  return execFileSync('git', ['rev-parse', '--verify', ref], { encoding: 'utf8' }).trim();
+function runGit(...args) {
+  return execFileSync('git', args, { encoding: 'utf8' }).trim();
+}
+
+function verifyFeatureHistory(git, headSha) {
+  // For both a PR test merge and a merged push, parent 1 is development.
+  // Use its actual SHA so a concurrent merge into development is harmless.
+  const [base, feature, extra] = git('show', '-s', '--format=%P', 'HEAD').split(' ');
+  if (!base || !feature || extra || feature !== headSha) {
+    throw new Error('Expected a merge of the submitted feature into development.');
+  }
+  git('merge-base', base, feature); // Fails for unrelated histories.
+  const incoming = new Set(git('rev-list', feature, '^' + base).split('\n').filter(Boolean));
+  if (!incoming.size) throw new Error('The feature has no new commits for development.');
+
+  // Follow only the promotion branches' own history. A later promotion can
+  // include this feature as a second parent before an earlier CI run is retried.
+  const promotions = git('rev-list', '--first-parent', 'refs/remotes/origin/testing',
+    'refs/remotes/origin/main', '^' + base);
+  if (promotions.split('\n').some(sha => incoming.has(sha))) {
+    throw new Error('Start feature branches from development. Do not merge testing or main back into a feature.');
+  }
 }
 
 async function mergedPullRequest(api, repo, base, sha) {
@@ -25,7 +45,7 @@ async function requireSuccessfulPush(api, repo, branch, sha) {
   }
 }
 
-async function verifyFlow({ github, context, git = resolveGit }) {
+async function verifyFlow({ github, context, git = runGit }) {
   const api = github.rest;
   const { repo, ref, eventName } = context;
   const pr = context.payload.pull_request;
@@ -37,7 +57,7 @@ async function verifyFlow({ github, context, git = resolveGit }) {
   }
 
   // Resolve the checked-out commit, including when the release tag is annotated.
-  const sha = git('HEAD');
+  const sha = git('rev-parse', '--verify', 'HEAD');
   if (release) {
     const { data } = await api.repos.getBranch({ ...repo, branch: 'main' });
     if (data.commit.sha !== sha) throw new Error('Release tags must point to the current main commit.');
@@ -49,6 +69,7 @@ async function verifyFlow({ github, context, git = resolveGit }) {
     if (!/^feature\/[^/]+$/.test(head.ref)) {
       throw new Error('Only feature/<implementation-title> branches can target development.');
     }
+    verifyFeatureHistory(git, head.sha);
     return stage;
   }
 
@@ -60,7 +81,7 @@ async function verifyFlow({ github, context, git = resolveGit }) {
   if (base === 'main') {
     // Merge commits have new SHAs. Compare file trees to the exact tested revision.
     const { data } = await api.git.getCommit({ ...repo, commit_sha: head.sha });
-    if (data.tree.sha !== git('HEAD^{tree}')) {
+    if (data.tree.sha !== git('rev-parse', '--verify', 'HEAD^{tree}')) {
       throw new Error('The proposed main content differs from the tested tree. Send changes through testing again.');
     }
   }
