@@ -71,6 +71,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
         description={data && (data.image || data.repository)}
         actions={data && bootstrap.staff && (
           <>
+            {data.domains[0] && <WaggleButton component="a" href={scheme + '://' + data.domains[0]} target="_blank" rel="noreferrer">Open service</WaggleButton>}
             {!!data.live?.desired && (
               <>
                 <WaggleButton

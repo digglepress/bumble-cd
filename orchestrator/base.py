@@ -104,6 +104,9 @@ class Orchestrator(ABC):
     # ------------------------------------------------------------------ #
 
     @abstractmethod
+    def has_secret(self, name: str) -> bool: ...
+
+    @abstractmethod
     def create_secret(self, name: str, data: bytes, *, labels: dict[str, str] | None = None) -> str: ...
 
     @abstractmethod

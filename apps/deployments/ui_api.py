@@ -18,6 +18,7 @@ from apps.deployments.database_templates import DATABASE_TEMPLATES
 from apps.deployments.domains import service_hostnames, service_tls_enabled
 from apps.deployments.forms import NameForm
 from apps.deployments.models import Application, Deployment, Environment, Project
+from apps.deployments.resources.access import visible, visible_swarm_services
 from apps.deployments.services import service_name
 from apps.servers.models import Server
 
@@ -39,23 +40,24 @@ class Overview(SessionView):
         recent_projects = Project.objects.annotate(environment_count=Count("environments")).order_by(
             "-updated_at", "-id",
         )[:6]
-        recent_services = Application.objects.select_related("scope__project").order_by(
+        services = visible(request.user, Application.objects.all())
+        recent_services = services.select_related("scope__project").order_by(
             "-updated_at", "-id",
         )[:6]
-        recent_databases = Application.objects.filter(database_engine__gt="").select_related(
+        recent_databases = services.filter(database_engine__gt="").select_related(
             "scope__project",
         ).order_by("-updated_at", "-id")[:6]
         return Response({
             "cluster_ready": cluster.ok,
             "projects": Project.objects.count(),
-            "services": Application.objects.count(),
-            "active_services": sum(item.replicas_running > 0 for item in cluster.services),
+            "services": services.count(),
+            "active_services": sum(item.replicas_running > 0 for item in visible_swarm_services(request.user, cluster.services)),
             "nodes_ready": len(cluster.ready_nodes),
             "nodes_total": len(cluster.nodes),
             "servers": list(Server.objects.values("id", "name", "status", "is_local").order_by("name")[:20]),
             "deployments": [
                 {**api._deployment(job), "service": job.application.slug, "service_id": job.application_id}
-                for job in Deployment.objects.select_related("application").defer("spec")[:8]
+                for job in Deployment.objects.filter(application__in=services).select_related("application").defer("spec")[:8]
             ],
             "recent_projects": [{
                 "id": project.pk,
@@ -132,7 +134,7 @@ class EnvironmentDetail(SessionView):
             for item in cluster.services
         }
         services = []
-        for app in scope.services.select_related("scope__project").prefetch_related("domains", "tags"):
+        for app in visible(request.user, scope.services.all()).select_related("scope__project").prefetch_related("domains", "tags"):
             item = api._service(app)
             live = live_by_app.get((service_name(app), str(app.pk)))
             db_template = DATABASE_TEMPLATES.get(app.database_engine)
@@ -208,14 +210,10 @@ class ServiceAction(SessionView):
 
 class ResourceCatalog(SessionView):
     def get(self, request, pk):
-        if not has_permission(request.user, "databases.create"):
+        from .resources.install import catalog
+        if not any(has_permission(request.user,code) for code in ("databases.create","resources.install","services.change_configuration")):
             self.permission_denied(request)
-        scope = get_object_or_404(Environment.objects.select_related("project"), pk=pk)
-        return Response({
-            "name": scope.name, "project": scope.project.name,
-            "engines": [{"key": key, "name": item.name, "description": item.description}
-                        for key, item in DATABASE_TEMPLATES.items()],
-        })
+        return Response(catalog(get_object_or_404(Environment.objects.select_related("project"),pk=pk),request.user))
 
 
 class DeploymentDetail(SessionView):
@@ -241,7 +239,7 @@ class Cluster(SessionView):
                       for node in cluster.nodes],
             "services": [{"name": service.name, "running": service.replicas_running,
                           "desired": service.replicas_desired}
-                         for service in cluster.services],
+                         for service in visible_swarm_services(request.user, cluster.services)],
         })
 
 

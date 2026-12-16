@@ -343,6 +343,10 @@ class SwarmOrchestrator(Orchestrator):
     # Secrets, configs, volumes
     # ------------------------------------------------------------------ #
 
+    @_wrap("inspect secret")
+    def has_secret(self,name):
+        return any(s.name==name for s in self.client.secrets.list(filters={"name":name}))
+
     @_wrap("create secret")
     def create_secret(
         self, name: str, data: bytes, *, labels: dict[str, str] | None = None

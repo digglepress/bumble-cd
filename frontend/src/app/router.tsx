@@ -19,6 +19,8 @@ import { integrationsPath } from '@/lib/routes';
 import { useUiStore } from '@/stores/ui';
 import { App, Workspace } from './App';
 
+const Install = lazy(() => import('@/features/resources/Install'));
+const Manager = lazy(() => import('@/features/resources/Manager'));
 const RuntimeSettings = lazy(() => import('@/features/management/RuntimeSettings').then((module) => ({ default: module.RuntimeSettings })));
 const HealthChecks = lazy(() => import('@/features/management/Inspection').then((module) => ({ default: module.HealthChecks })));
 const Inspection = lazy(() => import('@/features/management/Inspection').then((module) => ({ default: module.Inspection })));
@@ -110,6 +112,7 @@ export const routes: RouteObject[] = [{
           { path: 'environments/:environmentId', children: [
             { index: true, element: <Page component={Environment} /> },
             { path: 'new', element: <Page component={Catalog} /> },
+            { path: 'new/templates/:template', element: <Page component={Install} /> },
             { path: 'new/databases/:engine', element: <Page component={ManagementPanel} /> },
             { path: 'new/:kind', element: <Page component={ManagementPanel} /> },
           ] },
@@ -128,6 +131,7 @@ export const routes: RouteObject[] = [{
             { path: 'containers', element: <Page component={Inspection} /> },
             { path: 'terminal', element: <Page component={ContainerAccess} /> },
             { path: 'files', element: <Page component={ContainerAccess} /> },
+            { path: 'manage', element: <Page component={Manager} /> },
             { path: 'backups', element: <Page component={Backups} /> },
           ] },
         ] },

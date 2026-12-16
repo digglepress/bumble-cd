@@ -264,6 +264,9 @@ class FakeOrchestrator(Orchestrator):
     # Secrets, configs, volumes
     # ------------------------------------------------------------------ #
 
+    def has_secret(self,name):
+        return name in self.secrets
+
     def create_secret(
         self, name: str, data: bytes, *, labels: dict[str, str] | None = None
     ) -> str:

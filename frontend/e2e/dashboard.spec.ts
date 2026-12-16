@@ -190,7 +190,7 @@ test('Django session powers React navigation and CSRF-protected writes', async (
   await page.getByRole('link', { name: 'Example project' }).click();
   await page.getByRole('link', { name: 'Staging' }).click();
   await page.getByRole('link', { name: 'Add a resource' }).click();
-  await expect(page.getByRole('link', { name: 'PostgreSQL' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Configure PostgreSQL', exact: true })).toBeVisible();
 
   await page.goto('/apps/1/');
   await expect(page.getByRole('heading', { name: 'demo-service' })).toBeVisible();

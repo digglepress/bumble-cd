@@ -30,6 +30,8 @@ PAGES = {
     "deployments:new_project": ("newProject", None),
     "deployments:new_environment": ("newEnvironment", Project),
     "deployments:choose_source": ("catalog", Environment),
+    "deployments:install_template": ("install", Environment),
+    "deployments:resource_manager": ("manage", Application),
     "deployments:job": ("deployment", Application),
     "deployments:detail": ("service", Application),
 }
@@ -133,6 +135,7 @@ react_login_view = ReactLoginView.as_view()
 
 SERVICE_TABS = [
     ("overview", "Overview", ""),
+    ("manage", "Manage", "manage/"),
     ("deployments", "Deployments", "history/"),
     ("logs", "Logs", "logs/"),
     ("configuration", "Configuration", "edit/"),
@@ -149,6 +152,7 @@ SERVICE_TABS = [
 
 SERVICE_ROUTE_TAB = {
     "deployments:detail": "overview",
+    "deployments:resource_manager": "manage",
     "deployments:job": "deployments",
     "deployments:history": "deployments",
     "deployments:logs": "logs",
@@ -195,6 +199,10 @@ def _service_crumbs(application):
 def _service_tabs(application, active, user):
     if not user.is_staff:
         return []
+    from apps.deployments.resources.access import assigned
+    from apps.deployments.resources.actions import actions
+    if application.engine and not assigned(user, application):
+        return []
     database = bool(application.database_engine)
     tabs = []
     required = {
@@ -204,6 +212,10 @@ def _service_tabs(application, active, user):
         "terminal": "services.use_terminal", "files": "services.browse_files", "containers": "services.view",
     }
     for key, label, suffix in SERVICE_TABS:
+        if key == "manage" and (not application.engine or not (is_owner(user) or actions(application, user))):
+            continue
+        if application.engine and key in {"variables","volumes","health","terminal","files","configuration","containers"} and not has_permission(user,"resources.credentials"):
+            continue
         if key in {"backups", "webhooks"} and not database:
             continue
         if key == "domains" and database:
@@ -292,6 +304,9 @@ def _breadcrumbs(route, kwargs, screen):
             crumbs.append(_crumb("Delete service"))
         return crumbs
 
+    if route == "deployments:install_template":
+        env=get_object_or_404(Environment,pk=kwargs["env_id"])
+        return [*_environment_crumbs(env),_crumb("Configure resource")]
     if route == "deployments:new":
         environment = get_object_or_404(Environment.objects.select_related("project"), pk=kwargs.get("env_id"))
         return [*_environment_crumbs(environment), _crumb("New service")]
@@ -390,7 +405,7 @@ class ReactDashboardMiddleware:
                 return None
         if page is None:
             return None
-        if page[0] in {"catalog", "deployment", "newProject", "newEnvironment"} and not request.user.is_staff:
+        if page[0] in {"catalog", "install", "deployment", "newProject", "newEnvironment"} and not request.user.is_staff:
             raise PermissionDenied
         integration_permissions = [
             code for code in INTEGRATION_PERMISSIONS if has_permission(request.user, code)
