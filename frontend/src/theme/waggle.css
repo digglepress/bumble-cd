@@ -3008,28 +3008,6 @@ html[data-theme="dark"] .mantine-Button-root[data-variant="filled"][data-color="
   line-height: 1.65;
 }
 
-.wg-auth-progress { margin-top: 32px; }
-
-.wg-auth-progress-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 9px;
-  color: var(--wg-text-muted);
-  font-family: var(--wg-font-mono);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: .02em;
-}
-
-.wg-auth-progress .mantine-Progress-root {
-  background: var(--wg-border);
-}
-
-.wg-auth-progress .mantine-Progress-section {
-  background: var(--wg-brand);
-}
-
 .wg-auth-form-wrap > .mantine-Alert-root {
   margin-top: 20px;
 }
@@ -3038,7 +3016,7 @@ html[data-theme="dark"] .mantine-Button-root[data-variant="filled"][data-color="
   display: flex;
   flex-direction: column;
   gap: 16px;
-  margin-top: 22px;
+  margin-top: 28px;
 }
 
 .wg-auth-form .mantine-InputWrapper-label {
@@ -3082,7 +3060,6 @@ html[data-theme="dark"] .mantine-Button-root[data-variant="filled"][data-color="
 .wg-auth-submit:hover { background: var(--wg-brand-hover); }
 .wg-auth-submit:active { background: var(--wg-brand-pressed); }
 
-.wg-auth-change,
 .wg-auth-back {
   border: 0;
   background: transparent;
@@ -3091,11 +3068,6 @@ html[data-theme="dark"] .mantine-Button-root[data-variant="filled"][data-color="
   font: inherit;
   font-size: 11px;
   font-weight: 700;
-}
-
-.wg-auth-change { padding: 4px; }
-
-.wg-auth-back {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3103,7 +3075,6 @@ html[data-theme="dark"] .mantine-Button-root[data-variant="filled"][data-color="
   min-height: 34px;
 }
 
-.wg-auth-change:hover,
 .wg-auth-back:hover { text-decoration: underline; }
 
 .wg-auth-account-links {
