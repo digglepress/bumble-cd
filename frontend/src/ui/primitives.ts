@@ -11,6 +11,7 @@ export {
   Checkbox as WaggleCheckbox,
   Container as WaggleContainer,
   Divider as WaggleDivider,
+  FileInput as WaggleFileInput,
   Group as WaggleGroup,
   Kbd as WaggleKbd,
   Loader as WaggleLoader,

@@ -141,6 +141,37 @@ async function backup(id, action, options = {}) {
   });
 }
 
+async function storageBackup(env, id, sql, provider) {
+  const node = engine('node', 'inspect', workers[0], '--format', '{{.ID}}');
+  const catalog = await api('environments/' + env + '/catalog/');
+  const template = catalog.templates.find(item => item.key === provider);
+  await cacheImage(template.image, [workers[0]]);
+  const created = await api('environments/' + env + '/install/', {
+    template: provider, slug: provider + '-' + run, node,
+  });
+  await waitForDeployment(created.id, created.job);
+  const path = 'services/' + created.id + '/manage/storage/';
+  const bucket = 'archive-' + provider + '-' + run;
+  await api(path, { action: 'create_bucket', bucket });
+  await api(path, { action: 'backup', bucket });
+  const dest = (await api('backup-storage/')).find(item => item.bucket === bucket);
+  assert.ok(dest?.configured);
+  const backups = 'services/' + id + '/backups/';
+  await api(backups, { action: 'schedule', storage_id: dest.id, interval: 0 });
+  const source = await backup(id, 'backup');
+  assert.equal(source.destination, dest.name);
+  // Force the restore to fetch the object, keeping the test's original archive.
+  const web = engine('ps', '-q', '--filter', 'label=com.docker.compose.service=web');
+  const file = '/var/lib/waggle/database-backups/' + id + '-' + source.id + '.dump';
+  engine('exec', web, 'mv', file, file + '.local');
+  const target = 'restore_' + provider;
+  await backup(id, 'restore', { target, source: source.id });
+  assert.equal(await sql(target, 'SELECT sum(id) FROM probe'), '42');
+  await api(backups, { action: 'schedule', storage_id: null, interval: 0 });
+  await lifecycle(created.id, 'stop');
+  console.log('OK ' + provider + ' private S3 backup and remote recovery');
+}
+
 async function database(env) {
   const node = engine('node', 'inspect', name + '-worker-2', '--format', '{{.ID}}');
   const created = await api('panels/environments/' + env + '/databases/postgres/', {
@@ -160,7 +191,31 @@ async function database(env) {
   const preview = await api(service + 'files/', { action: 'preview', path: '/etc/hosts', task });
   assert.match(preview.text, /localhost/);
   const sql = (database, query) => terminal('psql -U waggle -d ' + database + ' -Atc "' + query + '"');
-  await sql('waggle', 'CREATE TABLE probe (id int); INSERT INTO probe VALUES (42)');
+  await sql('waggle', 'CREATE TABLE probe (id int PRIMARY KEY); INSERT INTO probe VALUES (42)');
+  // Compose runs on the bridge while the manager is drained. Attach during this test only.
+  const web = engine('ps', '-q', '--filter', 'label=com.docker.compose.service=web');
+  engine('network', 'connect', 'paas_proxy', web);
+  try {
+    const metadata = await api(service + 'manage/');
+    assert.equal(metadata.manager, 'sql');
+    const query = (action, input = {}) => api(service + 'manage/sql/', { action, database: 'waggle', table: 'probe', ...input });
+    const sample = await query('rows');
+    assert.deepEqual(sample.primary, ['id']);
+    assert.equal(sample.rows[0].id, 42);
+    await query('insert', { values: '{"id":91}' });
+    await query('delete', { identity: '{"id":91}', confirm: 'pg-' + run });
+    assert.equal((await query('rows')).rows.length, 1);
+    console.log('OK managed PostgreSQL over the private overlay');
+    const worker = engine('ps', '-q', '--filter', 'label=com.docker.compose.service=worker');
+    engine('network', 'connect', 'paas_proxy', worker);
+    try {
+      for (const provider of ['garage', 'silo']) await storageBackup(env, id, sql, provider);
+    } finally {
+      engine('network', 'disconnect', 'paas_proxy', worker);
+    }
+  } finally {
+    engine('network', 'disconnect', 'paas_proxy', web);
+  }
   const source = await backup(id, 'backup');
   assert.ok(source.size > 0);
   assert.equal((await page.request.get(source.download)).status(), 200);

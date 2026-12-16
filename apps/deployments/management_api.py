@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
@@ -27,11 +28,11 @@ from apps.deployments.forms import HEALTH_FIELDS, BackupStorageForm, ConnectionF
 from apps.deployments.live_logs import runtime_tail
 from apps.deployments.models import (
     Application,
-    BackupStorageConnection,
     DatabaseBackupRun,
     DatabaseBackupSchedule,
     SourceConnection,
 )
+from apps.deployments.resources.access import storage_for
 from apps.deployments.services import database_mounts_valid, owned_service
 from apps.deployments.ui_api import SessionView
 from apps.deployments.volume_forms import MAX_MOUNTS, MountForm, mount_initial
@@ -80,6 +81,17 @@ class ContainerAccess(StaffView):
         return terminal_views.browse_container(request, app, values["task"], values["action"], values["path"])
 
 
+def backup_database(app, data):
+    import re
+
+    from .resources.common import SYSTEM
+    name = data.get("database", "")
+    if name != "" and (not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,62}", name)
+                       or name.lower() in SYSTEM or app.database_engine not in SUPPORTED):
+        raise serializers.ValidationError("Choose a user database.")
+    return name
+
+
 class Backups(StaffView):
     @staticmethod
     def permission_for_request(request):
@@ -94,13 +106,15 @@ class Backups(StaffView):
 
     def get(self, request, pk):
         app = get_object_or_404(Application.objects.exclude(database_engine=""), pk=pk)
-        schedule = DatabaseBackupSchedule.objects.filter(application=app).first()
+        database = backup_database(app, request.query_params)
+        schedule = app.backup_schedules.filter(database_name=database).first()
         return Response({
             "name": app.slug, "supported": app.database_engine in SUPPORTED,
-            "interval": schedule.interval_hours if schedule else 0,
-            "next_run": schedule.next_run.isoformat() if schedule else None,
-            "storage_id": app.backup_storage_id,
-            "storage_connections": list(BackupStorageConnection.objects.values(
+            "interval": schedule.interval_hours if schedule and schedule.enabled else 0,
+            "next_run": schedule.next_run.isoformat() if schedule and schedule.enabled else None,
+            "storage_id": app.backup_storage_id if not database else schedule.storage_connection_id if schedule else None,
+            "database": database, "scheduled": list(app.backup_schedules.exclude(database_name="").values_list("database_name", flat=True)),
+            "storage_connections": list(storage_for(request.user).values(
                 "id", "name", "endpoint", "bucket", "region",
             )),
             "runs": [{
@@ -110,31 +124,35 @@ class Backups(StaffView):
                 "destination": run.storage_connection.name if run.storage_connection_id else "Manager volume",
                 "download": reverse("deployments:download_database_backup", args=[pk, run.pk])
                 if run.state == run.State.READY and not run.source_id else None,
-            } for run in app.backup_runs.select_related("storage_connection").order_by("-pk")[:50]],
+            } for run in app.backup_runs.filter(database_name=database).select_related("storage_connection").order_by("-pk")[:50]],
         })
 
     def post(self, request, pk):
         app = get_object_or_404(Application, pk=pk, database_engine__in=SUPPORTED)
         if not isinstance(request.data, dict):
             raise serializers.ValidationError({"action": "Choose a backup operation."})
+        database = backup_database(app, request.data)
         action = request.data.get("action")
         if action == "schedule":
             payload = request.data.copy()
             if "storage_id" in payload:
                 payload["storage_connection"] = payload.get("storage_id") or ""
             form = BackupScheduleForm(payload)
+            form.fields["storage_connection"].queryset = storage_for(request.user)
             if not form.is_valid():
                 return Response({"errors": form.errors.get_json_data()}, status=400)
             hours = form.cleaned_data["interval"]
             storage = form.cleaned_data["storage_connection"]
-            app.backup_storage = storage
-            app.save(update_fields=["backup_storage", "updated_at"])
-            if hours:
-                DatabaseBackupSchedule.objects.update_or_create(application=app, defaults={
-                    "interval_hours": hours, "next_run": timezone.now() + timedelta(hours=hours),
+            if not database:
+                app.backup_storage = storage
+                app.save(update_fields=["backup_storage", "updated_at"])
+            if hours or (database and storage):
+                DatabaseBackupSchedule.objects.update_or_create(application=app, database_name=database, defaults={
+                    "interval_hours": hours or 24, "next_run": timezone.now() + timedelta(hours=hours or 24),
+                    "enabled": bool(hours), "storage_connection": storage if database else None,
                 })
             else:
-                DatabaseBackupSchedule.objects.filter(application=app).delete()
+                app.backup_schedules.filter(database_name=database).delete()
             audit.record(request, "database.backup.schedule", target=app, detail={
                 "interval_hours": hours, "storage_connection_id": storage.pk if storage else None,
             })
@@ -147,13 +165,15 @@ class Backups(StaffView):
             if not form.is_valid():
                 return Response({"errors": form.errors.get_json_data()}, status=400)
             source_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(request.data.get("source"))
-            source = get_object_or_404(app.backup_runs, pk=source_id, state=DatabaseBackupRun.State.READY, source__isnull=True)
+            source = get_object_or_404(app.backup_runs, database_name=database, pk=source_id, state=DatabaseBackupRun.State.READY, source__isnull=True)
             target = form.cleaned_data["target"]
         try:
             with transaction.atomic():
                 run = DatabaseBackupRun.objects.create(
-                    application=app, source=source, target=target,
-                    storage_connection_id=app.backup_storage_id,
+                    application=app, source=source, target=target, database_name=database,
+                    storage_connection_id=app.backup_storage_id if not database else app.backup_schedules.filter(
+                        database_name=database,
+                    ).values_list("storage_connection_id", flat=True).first(),
                 )
                 transaction.on_commit(lambda: enqueue(run))
         except IntegrityError:
@@ -263,22 +283,29 @@ class BackupStorageConnections(StaffView):
         }
 
     def get(self, request, pk=None):
-        items = BackupStorageConnection.objects.all()
+        items = storage_for(request.user)
         if pk is not None:
             return Response(self.serialize(get_object_or_404(items, pk=pk)))
         return Response([self.serialize(item) for item in items])
 
     def post(self, request, pk=None):
-        instance = get_object_or_404(BackupStorageConnection, pk=pk) if pk is not None else None
+        instance = get_object_or_404(storage_for(request.user), pk=pk) if pk is not None else None
         if not isinstance(request.data, dict):
             raise serializers.ValidationError("Send an object containing the S3 connection settings.")
         if request.data.get("action") == "delete":
             if instance is None:
                 raise Http404
             label = instance.name
-            instance.delete()
+            if instance.storage_service_id and instance.backup_runs.exists():
+                return Response({"error": "This connection is required by saved backups."}, status=409)
+            try:
+                instance.delete()
+            except ProtectedError:
+                return Response({"error": "Select a different destination for scheduled backups first."}, status=409)
             audit.record(request, "backup_storage.delete", detail={"name": label})
             return Response({"message": "S3 connection removed."})
+        if instance and instance.storage_service_id:
+            return Response({"error": "Manage this connection from its storage service."}, status=400)
         form = BackupStorageForm(request.data, instance=instance)
         if not form.is_valid():
             return Response({"errors": form.errors.get_json_data()}, status=400)
@@ -403,6 +430,13 @@ class Variables(StaffView):
         if form is not None:
             values = form.cleaned_data["variables"]
             metadata = {key: metadata[key] for key in values if key in metadata}
+        if app.persistent_acl and values.get("WAGGLE_DB_PASSWORD") != app.environment.get("WAGGLE_DB_PASSWORD"):
+            return Response({"error": "The default account is managed by the persistent ACL."}, status=400)
+        if app.template_key in {"silo", "garage"}:
+            protected = ("GARAGE_", "WAGGLE_", "MINIO_")
+            previous = {k: v for k, v in app.environment.items() if k.startswith(protected)}
+            if previous != {k: v for k, v in values.items() if k.startswith(protected)}:
+                return Response({"error": "Manage storage credentials in the Access keys tab."}, status=400)
         now = timezone.now()
         if not Application.objects.filter(pk=pk, updated_at=app.updated_at).update(
             environment=values, environment_meta=metadata, updated_at=now,

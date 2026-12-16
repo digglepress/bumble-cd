@@ -26,6 +26,8 @@ from apps.deployments.git_checkout import checkout
 from apps.deployments.git_oauth import GitProviderError
 from apps.deployments.models import Deployment, SourceConnection
 from apps.deployments.registry_credentials import build_environment
+from apps.deployments.resources.catalog import TEMPLATES
+from apps.deployments.resources.runtime import check_storage_route, garage_config, runtime_spec
 from apps.deployments.sources import image_host, registry_host, registry_namespace, repository_host
 from orchestrator.errors import OrchestratorError
 from orchestrator.spec import (
@@ -43,7 +45,7 @@ DEPLOY_FIELDS = ("image", "repository", "revision", "git_branch", "port", "repli
                  "connection_id", "build_target", "volumes", "health_interval", "health_timeout",
                  "health_start_period", "health_retries", "build_context", "dockerfile",
                  "container_command", "container_entrypoint", "container_workdir",
-                 "container_user", "container_init", "build_registry_id")
+                 "container_user", "container_init", "build_registry_id", "persistent_acl")
 
 
 class DeploymentError(RuntimeError):
@@ -153,6 +155,9 @@ def make_spec(deployment, image, registry_auth=None):
     values = deployment.spec
     name = service_name(app)
     database = DATABASE_TEMPLATES.get(app.database_engine)
+    managed = bool(app.engine)
+    if app.template_key and not database_mounts_valid(app, values["volumes"]):
+        raise DeploymentError("Retain the original service data volume.")
     arguments = values.get("container_command") or None
     mounts = tuple(_service_mount(name, volume) for volume in values.get("volumes", []))
     if database:
@@ -174,6 +179,10 @@ def make_spec(deployment, image, registry_auth=None):
             if type(port) is not int or not 1 <= port <= 65535:
                 raise DomainError("A domain’s container port must be between 1 and 65535.")
             path = domain_path(option.get("path", ""))
+            try:
+                check_storage_route(app, port, path)
+            except ValueError as exc:
+                raise DomainError(str(exc)) from exc
             routes.setdefault((port, path), []).append(host)
         labels.update({
             "traefik.enable": "true",
@@ -186,6 +195,8 @@ def make_spec(deployment, image, registry_auth=None):
             route_name = f"{name}-{index}" if index else name
             router = f"traefik.http.routers.{route_name}"
             rule = " || ".join(f"Host(`{hostname}`)" for hostname in hosts)
+            if app.template_key == "silo":
+                rule = f"({rule}) && !PathPrefix(`/minio/admin`)"
             if path:
                 rule = f"({rule}) && (Path(`{path}`) || PathPrefix(`{path}/`))"
             labels.update({
@@ -202,8 +213,8 @@ def make_spec(deployment, image, registry_auth=None):
                         labels[f"{router}.tls.domains[{host_index}].main"] = hostname
     cpu = values.get("cpu_millicores")
     health = values.get("healthcheck")
-    return ServiceSpec(
-        name=name, image=image, replicas=1 if database else values["replicas"], env=values["environment"],
+    spec = ServiceSpec(
+        name=name, image=image, replicas=1 if managed else values["replicas"], env=values["environment"],
         command=values.get("container_entrypoint") or None,
         args=arguments,
         working_dir=values.get("container_workdir") or None,
@@ -220,10 +231,11 @@ def make_spec(deployment, image, registry_auth=None):
         ) if health else None,
         mounts=mounts,
         registry_auth=registry_auth,
-        placement=Placement(constraints=(f"node.id == {app.database_node_id}",)) if database else Placement(),
-        update_config=UpdateConfig(order="stop-first") if database else UpdateConfig(),
-        stop_grace_period_s=60 if database else 10,
+        placement=Placement(constraints=(f"node.id == {app.database_node_id}",)) if managed else Placement(),
+        update_config=UpdateConfig(order="stop-first") if managed else UpdateConfig(),
+        stop_grace_period_s=60 if managed else 10,
     )
+    return runtime_spec(app,spec,values)
 
 
 def database_storage_valid(name, target, mounts):
@@ -232,11 +244,10 @@ def database_storage_valid(name, target, mounts):
 
 
 def database_mounts_valid(app, volumes):
-    database = DATABASE_TEMPLATES.get(app.database_engine)
-    if not database:
+    if not app.engine:
         return True
     name = service_name(app)
-    return database_storage_valid(name, database.data_path, [_service_mount(name, volume) for volume in volumes])
+    return database_storage_valid(name, TEMPLATES[app.engine].path, [_service_mount(name, volume) for volume in volumes])
 
 
 def _service_mount(name, volume):
@@ -276,6 +287,10 @@ def deploy(deployment, *, resolved_image=None, on_converge=None, on_progress=Non
             raise DeploymentError(str(exc)) from exc
     existing = owned_service(orchestrator, deployment.application)
     orchestrator.ensure_network(settings.PROXY_NETWORK)
+    if deployment.application.template_key == "garage":
+        secret = spec.secrets[0].name
+        if not orchestrator.has_secret(secret):
+            orchestrator.create_secret(secret, garage_config(values["environment"]).encode(), labels={"waggle.app-id":str(deployment.application_id)})
     if existing:
         service_id = existing.id
         orchestrator.update_service(service_id, spec, force=True)
@@ -394,6 +409,8 @@ def _deployment_connection(deployment):
     if not connection_id:
         # Built-in database templates use a public image without a registry account.
         database = DATABASE_TEMPLATES.get(deployment.application.database_engine)
+        if deployment.application.template_key and values.get("image") == TEMPLATES[deployment.application.template_key].image:
+            return None
         if database and values.get("image") == database.image:
             return None
         if deployment.application.legacy_service_name:

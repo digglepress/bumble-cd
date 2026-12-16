@@ -108,6 +108,7 @@ def configure(request, env_id, engine_id):
             except IntegrityError:
                 form.add_error("slug", "This service name is already in use.")
             else:
+                app.assigned_members.add(request.user)
                 audit.record(request, "database.create", target=app, detail={"engine": engine_id})
                 messages.success(request, "Database configured. Deploy it to start the service.")
                 return redirect("deployments:detail", pk=app.pk)
@@ -157,7 +158,7 @@ def backup_storage(request, pk=None):
 def backups(request, pk):
     app = get_object_or_404(Application.objects.select_related("scope__project"), pk=pk, database_engine__in=DATABASE_TEMPLATES)
     supported = app.database_engine in SUPPORTED
-    schedule = DatabaseBackupSchedule.objects.filter(application=app).first()
+    schedule = DatabaseBackupSchedule.objects.filter(application=app,database_name='').first()
     schedule_form = BackupScheduleForm(initial={
         "interval": schedule.interval_hours if schedule else 0,
         "storage_connection": app.backup_storage_id,
@@ -174,11 +175,11 @@ def backups(request, pk):
                 app.backup_storage = storage
                 app.save(update_fields=["backup_storage", "updated_at"])
                 if hours:
-                    DatabaseBackupSchedule.objects.update_or_create(application=app, defaults={
+                    DatabaseBackupSchedule.objects.update_or_create(application=app,database_name='', defaults={
                         "interval_hours": hours, "next_run": timezone.now() + timedelta(hours=hours),
                     })
                 else:
-                    DatabaseBackupSchedule.objects.filter(application=app).delete()
+                    DatabaseBackupSchedule.objects.filter(application=app,database_name='').delete()
                 audit.record(request, "database.backup.schedule", target=app, detail={
                     "interval_hours": hours, "storage_connection_id": storage.pk if storage else None,
                 })

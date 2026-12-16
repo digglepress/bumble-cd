@@ -157,14 +157,26 @@ an unknown hostname. They require no public DNS or certificates.
 
 Each run creates a project, deploys two web replicas, exercises domain updates,
 restarts and stops the service, and deploys PostgreSQL on a worker. It checks
-the terminal and file browser, downloads a backup and verifies that restoring
-it to a new database preserves the original. The manager temporarily accepts
+the terminal and file browser, exercises the PostgreSQL manager and restores
+backups from both Garage and SILO after moving the local archives aside.
+Each restore uses a new database and verifies that the original is unchanged. The manager temporarily accepts
 tasks during proxy setup and backup testing. A successful run leaves the
 three nodes, dashboard, test records, backups and volumes available for
 inspection, with the test services scaled to zero. Repeat runs consume disk
 space. Use this workflow only on a dedicated local test lab.
 
 ---
+
+### Test the resource managers and service templates
+
+With the Python dependencies installed and a local Linux Docker engine, run
+the following from the repository root. The tests use disposable containers,
+random loopback ports and temporary networks. The service checks download
+several large images on a cold Docker cache.
+
+~~~bash
+WAGGLE_ENGINE_TESTS=1 WAGGLE_TEMPLATE_TESTS=1 python manage.py test tests.test_resource_engines
+~~~
 
 ## 6. Post-Install Checklist
 
@@ -240,6 +252,35 @@ sudo bash /opt/waggle/deploy/upgrade.sh --image ghcr.io/digglepress/waggle@sha25
 ---
 
 ## 8. CLI Flags & Environment Reference
+
+### Install and manage a resource
+
+Open **Projects → your environment → Add a resource**. Filter by category or
+search for a template. **Configure** keeps the project and environment you
+selected. Review the storage node before choosing **Install and deploy**.
+A named volume stays on that node, and stateful resources run one replica.
+
+- For a service using an external database, choose a compatible database in
+  the same environment and enter an existing account with access to the
+  selected logical database. Waggle checks the connection before deployment.
+  Removing the service leaves its external database intact.
+- Set a domain to enable **Open service**. Only the S3 API can be published
+  for an object store. The storage manager uses the private Swarm network.
+- Owners can use **Manage → Member access** to assign a managed resource.
+  Other members need both assignment and the relevant role permissions.
+  Review the credential permission before granting terminal or file access.
+- Existing databases keep their credentials, volumes, and backup history.
+  The migration does not redeploy them. For Redis, Valkey and KeyDB, enabling
+  persistent access rules for an older installation requires a confirmed
+  redeployment under **Manage → Users**. Dragonfly omits the ACL editor.
+- In **Manage → Buckets**, choose **Use for Waggle backups** to register
+  bucket-specific credentials in **Integrations → S3 connections**. Select
+  the connection under **Backups** for a PostgreSQL, MySQL or MariaDB database,
+  or under **Control plane** for Waggle. Enter a logical database name to
+  manage its own destination, schedule and restore history. Leaving it blank
+  selects the original database and its existing backups.
+- Keep a copy of important backups outside the cluster. A bucket on the same
+  node as the database shares its storage failure risk.
 
 ### Integrations
 

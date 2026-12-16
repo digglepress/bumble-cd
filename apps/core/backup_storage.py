@@ -19,7 +19,7 @@ def _client(storage):
         aws_access_key_id=storage.access_key_id or None,
         aws_secret_access_key=storage.secret_access_key or None,
         config=Config(
-            signature_version="s3v4",
+            signature_version="s3v4", request_checksum_calculation="when_required", response_checksum_validation="when_required",
             s3={"addressing_style": "path" if storage.path_style else "auto"},
         ),
     )

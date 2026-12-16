@@ -21,7 +21,7 @@ class DatabaseBackupTests(TestCase):
             environment={"POSTGRES_DB": "live", "POSTGRES_USER": "waggle", "POSTGRES_PASSWORD": "secret"},
             volumes=[{"name": "data", "target": "/var/lib/postgresql/data"}],
         )
-        self.user = get_user_model().objects.create_user("operator", is_staff=True)
+        self.user = get_user_model().objects.create_superuser("operator")
         self.client.force_login(self.user)
         self.url = reverse("deployments:database_backups", args=[self.app.pk])
 

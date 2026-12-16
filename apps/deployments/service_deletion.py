@@ -55,6 +55,8 @@ def _node_command(executor, script, node_id, names=()):
 
 def delete_service(job, *, log):
     app = job.application
+    if app.bucket_connections.exists() or app.consumers.exists():
+        raise DeploymentError('Disconnect dependent services or backup connections first.')
     if app.database_engine:
         raise DeploymentError("Database resources are protected from service deletion.")
     names = job.spec["delete_volumes"]

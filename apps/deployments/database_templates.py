@@ -53,7 +53,7 @@ DATABASE_TEMPLATES = {
     "dragonfly": DatabaseTemplate(
         "Dragonfly", "docker.dragonflydb.io/dragonflydb/dragonfly:latest", 6379, "/data",
         "Redis-compatible in-memory store with disk snapshots.", "WAGGLE_DB_PASSWORD",
-        arguments=("--dir=/data", "--snapshot_cron=*/5 * * * *"),
+        arguments=("--dir=/data", "--snapshot_cron=*/5 * * * *", "--proactor_threads=1"),
     ),
     "mongodb": DatabaseTemplate(
         "MongoDB", "mongo:8.0", 27017, "/data/db", "Document database for JSON-like data.",
