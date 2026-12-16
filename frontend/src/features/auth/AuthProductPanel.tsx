@@ -12,7 +12,6 @@ export function AuthProductPanel({
   return (
     <aside className="wg-auth-product-panel" aria-labelledby="auth-product-title">
       <div className="wg-auth-product-toolbar">
-        <WaggleText className="wg-auth-node"><span className="wg-auth-node-dot" aria-hidden="true" />Local node</WaggleText>
         <button
           type="button"
           className="wg-auth-theme"
@@ -27,7 +26,6 @@ export function AuthProductPanel({
       <div className="wg-auth-product-card">
         <div className="wg-auth-product-heading">
           <div>
-            <WaggleText className="wg-auth-product-kicker">Waggle workspace</WaggleText>
             <h2 id="auth-product-title">Operate the whole cluster</h2>
           </div>
         </div>

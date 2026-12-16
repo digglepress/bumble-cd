@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, LockKeyhole } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { z } from 'zod';
 
 import type { Bootstrap } from '@/lib/api/contracts';
@@ -64,7 +64,6 @@ export function SignIn({
           </div>
 
           <div className="wg-auth-form-wrap">
-            <WaggleText className="wg-auth-kicker">Waggle control plane</WaggleText>
             <h1 className="wg-auth-title">Welcome back</h1>
             <WaggleText className="wg-auth-lede">
               Sign in to deploy services, inspect workloads, and manage your Swarm cluster.
@@ -106,10 +105,6 @@ export function SignIn({
                 Sign in
               </WaggleButton>
             </form>
-
-            <WaggleText className="wg-auth-form-status" role="status" aria-live="polite">
-              <LockKeyhole size={14} aria-hidden="true" /> Your session stays on this Waggle host.
-            </WaggleText>
           </div>
 
           <WaggleText className="wg-auth-foot">Self-hosted control plane · Apache-2.0</WaggleText>
