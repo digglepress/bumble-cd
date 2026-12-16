@@ -232,7 +232,6 @@ async function database(env) {
 try {
   await page.goto('/login/');
   await page.locator('[name=username]').fill('admin');
-  await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[name=password]').fill(docker('exec', manager, 'cat', '/var/lib/waggle-lab/admin-password'));
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();

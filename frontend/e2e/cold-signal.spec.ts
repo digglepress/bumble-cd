@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { darkTokens, lightTokens, staticTokens } from '../src/theme/tokens';
 
 async function signIn(page: Page) {
   await page.goto('/login/');
   await page.locator('[name=username]').fill('browser-operator');
-  await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[name=password]').fill('local-browser-test-password');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
@@ -30,7 +30,6 @@ test('Sign-in theme defaults to light, switches cleanly to dark, and syncs acros
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
   await page.locator('[name=username]').fill('browser-operator');
-  await page.getByRole('button', { name: 'Continue' }).click();
   await page.locator('[name=password]').fill('local-browser-test-password');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
@@ -187,4 +186,34 @@ test('environment detail renders telemetry, filters, sibling switcher, and respo
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('region', { name: 'Environment resources' })).toBeVisible();
   await expectNoHorizontalOverflow(page, 'environment-390');
+});
+
+test('sign-in uses the shared Waggle palette for the full form in both themes', async ({ page }) => {
+  await page.goto('/login/');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1462, height: 898 });
+  const rgb = (hex: string) => 'rgb(' + hex.slice(1).match(/../g)!.map(n => parseInt(n, 16)).join(', ') + ')';
+  for (const [scheme, tokens] of [['light', lightTokens], ['dark', darkTokens]] as const) {
+    await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
+    await expect(page.locator('.wg-auth-shell')).toHaveCSS('background-color', rgb(tokens['--wg-surface']));
+    await expect(page.locator('.wg-auth-title')).toHaveCSS('color', rgb(tokens['--wg-text']));
+    await expect(page.locator('.wg-auth-submit')).toHaveCSS('background-color', rgb(tokens['--wg-brand-fill']));
+    await expect(page.locator('.wg-auth-submit')).toHaveCSS('color', rgb(tokens['--wg-brand-text']));
+    await expect(page.locator('.wg-auth-product-preview')).toHaveCSS('background-color', rgb(staticTokens['--wg-console-bg']));
+    await expect(page.locator('.wg-auth-preview-icon').first()).toHaveCSS('color', rgb(staticTokens['--wg-powder-blue']));
+    await expect(page.locator('[name=username]')).toBeVisible();
+    await expect(page.locator('[name=password]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    if (scheme === 'light') {
+      await page.locator('[name=username]').fill('browser-operator');
+      await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+      await expect(page.locator('[name=username]')).toHaveValue('browser-operator');
+      await page.locator('[name=username]').clear();
+    }
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectNoHorizontalOverflow(page, 'mobile sign-in');
+  await expect(page.locator('[name=username]')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[name=password]')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeInViewport({ ratio: 1 });
 });
