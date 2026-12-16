@@ -117,6 +117,7 @@ export function SignIn({
                     label="Username"
                     value={username}
                     readOnly
+                    rightSectionWidth={72}
                     rightSection={<button type="button" className="wg-auth-change" onClick={() => { setStep(1); setClientError(null); }}>Change</button>}
                   />
                   <input type="hidden" name="username" value={username} />
