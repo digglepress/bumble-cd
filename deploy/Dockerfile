@@ -30,7 +30,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     WAGGLE_DATA_DIR=/var/lib/waggle
 
 ARG TARGETARCH=amd64
-ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_VERSION=29.10.2
 
 RUN apt-get update \
     && apt-get upgrade -y \
