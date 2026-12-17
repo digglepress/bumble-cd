@@ -1,4 +1,8 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
 const test = require('node:test');
 const { verifyFlow } = require('./git-flow.cjs');
 
@@ -39,8 +43,16 @@ function fixture(source, target, event = 'pull_request') {
       },
     },
   };
-  const git = ref => ({ HEAD: 'merge-commit', 'HEAD^{tree}': 'tested-tree' })[ref];
-  return { api, checks, pr, run: () => verifyFlow({ github: { rest: api }, context, git }) };
+  const mockGit = (command, ...args) => {
+    switch (command) {
+      case 'rev-parse': return args.at(-1) === 'HEAD' ? 'merge-commit' : 'tested-tree';
+      case 'show': return 'base-commit source-commit';
+      case 'merge-base': return 'base-commit';
+      case 'rev-list': return args.includes('--first-parent') ? 'promotion' : 'source-commit';
+      default: assert.fail('Unexpected git command ' + command);
+    }
+  };
+  return { api, checks, pr, run: (git = mockGit) => verifyFlow({ github: { rest: api }, context, git }) };
 }
 
 for (const event of ['pull_request', 'push']) {
@@ -65,6 +77,44 @@ for (const event of ['pull_request', 'push']) {
     }
   });
 }
+
+test('feature history excludes promotion commits even when the branch name is valid', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'waggle-flow-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', [
+    '-c', 'user.name=Waggle tests', '-c', 'user.email=ci@example.org', ...args,
+  ], { cwd, encoding: 'utf8', input: '' }).trim();
+  git('init', '--bare', '--quiet');
+  const tree = git('mktree');
+  const commit = (name, ...parents) => git('commit-tree', tree, '-m', name,
+    ...parents.flatMap(parent => ['-p', parent]));
+  const start = commit('start');
+  const dev = commit('development', start);
+  const testing = commit('testing', start, dev);
+  const main = commit('main', start, testing);
+  git('update-ref', 'refs/remotes/origin/testing', testing);
+  git('update-ref', 'refs/remotes/origin/main', main);
+
+  const feature = commit('feature started earlier', start);
+  const merge = commit('merge feature', dev, feature);
+  git('update-ref', 'HEAD', merge);
+  const pull = fixture('feature/title', 'development');
+  pull.pr.head.sha = feature;
+  assert.equal(await pull.run(git), 'integration');
+  const push = fixture('feature/title', 'development', 'push');
+  push.pr.head.sha = feature;
+  push.pr.merge_commit_sha = merge;
+  git('update-ref', 'refs/remotes/origin/testing', commit('later promotion', testing, merge));
+  assert.equal(await push.run(git), 'integration');
+  pull.pr.head.sha = main;
+  await assert.rejects(pull.run(git), /submitted feature/);
+  for (const head of [commit('from testing', testing), commit('from main', main),
+    commit('merged main', feature, main)]) {
+    git('update-ref', 'HEAD', commit('proposed merge', dev, head));
+    pull.pr.head.sha = head;
+    await assert.rejects(pull.run(git), /Start feature branches from development/);
+  }
+});
 
 test('a fork cannot impersonate a promotion branch', async () => {
   for (const [source, target] of [['development', 'testing'], ['testing', 'main']]) {

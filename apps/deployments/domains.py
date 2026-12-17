@@ -113,6 +113,15 @@ class DomainForm(forms.ModelForm):
         model = ServiceDomain
         fields = ["hostname", "target_port", "path_prefix"]
 
+    def clean(self):
+        from .resources.runtime import check_storage_route
+        data=super().clean()
+        try:
+            check_storage_route(self.app, data.get("target_port") or self.app.port, data.get("path_prefix"))
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from exc
+        return data
+
     def clean_path_prefix(self):
         try:
             return domain_path(self.cleaned_data["path_prefix"])

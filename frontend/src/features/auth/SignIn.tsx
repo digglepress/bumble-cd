@@ -1,20 +1,22 @@
 import { Link } from 'react-router-dom';
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Check, LockKeyhole } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { z } from 'zod';
 
 import type { Bootstrap } from '@/lib/api/contracts';
 import { WaggleMark, WaggleWordmark } from '@/ui/brand';
 import { AuthProductPanel } from './AuthProductPanel';
 import {
-  WaggleAlert, WaggleButton, WagglePasswordInput, WaggleProgress, WaggleText,
+  WaggleAlert, WaggleButton, WagglePasswordInput, WaggleText,
   WaggleTextInput,
 } from '@/ui';
 
-const usernameSchema = z.string().trim().min(1, 'Enter your username.');
-const passwordSchema = z.string().min(1, 'Enter your password.');
+const credentials = z.object({
+  username: z.string().trim().min(1, 'Enter your username.'),
+  password: z.string().min(1, 'Enter your password.'),
+});
 
-type Step = 1 | 2;
+type FieldErrors = Partial<Record<keyof z.infer<typeof credentials>, string>>;
 
 export function SignIn({
   bootstrap,
@@ -25,39 +27,27 @@ export function SignIn({
   scheme: 'light' | 'dark';
   onToggleScheme: () => void;
 }) {
-  const [step, setStep] = useState<Step>(1);
-  const [username, setUsername] = useState('');
-  const [clientError, setClientError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [showLoginError, setShowLoginError] = useState(bootstrap.loginError);
 
   function validateBeforeSubmit(event: FormEvent<HTMLFormElement>) {
-    const form = new FormData(event.currentTarget);
-    const candidateUsername = String(form.get('username') ?? username);
-
-    if (step === 1) {
-      const result = usernameSchema.safeParse(candidateUsername);
-      if (!result.success) {
-        event.preventDefault();
-        setClientError(result.error.issues[0]?.message ?? 'Enter your username.');
-        return;
-      }
-      event.preventDefault();
-      setUsername(result.data);
-      setClientError(null);
-      setStep(2);
-      return;
-    }
-
-    const result = passwordSchema.safeParse(form.get('password'));
-    if (!result.success) {
-      event.preventDefault();
-      setClientError(result.error.issues[0]?.message ?? 'Enter your password.');
-      return;
-    }
-    setClientError(null);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const result = credentials.safeParse({
+      username: fields.get('username'),
+      password: fields.get('password'),
+    });
+    if (result.success) return;
+    event.preventDefault();
+    const { username, password } = z.flattenError(result.error).fieldErrors;
+    setErrors({ username: username?.[0], password: password?.[0] });
+    form.querySelector<HTMLInputElement>(username ? '[name="username"]' : '[name="password"]')?.focus();
   }
 
-  const errorMessage = clientError ?? (bootstrap.loginError ? 'Username and password did not match.' : null);
-  const progress = step === 1 ? 50 : 100;
+  function clearError(name: keyof FieldErrors) {
+    setShowLoginError(false);
+    if (errors[name]) setErrors({ ...errors, [name]: undefined });
+  }
 
   return (
     <div className="wg-auth" data-enter="auth-shell">
@@ -74,82 +64,47 @@ export function SignIn({
           </div>
 
           <div className="wg-auth-form-wrap">
-            <WaggleText className="wg-auth-kicker">Waggle control plane</WaggleText>
             <h1 className="wg-auth-title">Welcome back</h1>
             <WaggleText className="wg-auth-lede">
               Sign in to deploy services, inspect workloads, and manage your Swarm cluster.
             </WaggleText>
 
-            <div className="wg-auth-progress" aria-label={`Authentication progress: step ${step} of 2`}>
-              <div className="wg-auth-progress-meta">
-                <WaggleText component="span">Authentication</WaggleText>
-                <WaggleText component="span">Step {step} of 2 ({progress}%)</WaggleText>
-              </div>
-              <WaggleProgress value={progress} size={5} radius="xl" aria-label={`${progress}% complete`} />
-            </div>
-
-            {errorMessage && (
-              <WaggleAlert color="red" role="alert">
-                {errorMessage}
-              </WaggleAlert>
+            {showLoginError && (
+              <WaggleAlert color="red" role="alert">Username and password did not match.</WaggleAlert>
             )}
 
             <form className="wg-auth-form" method="post" action={bootstrap.login} noValidate onSubmit={validateBeforeSubmit}>
               <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
               <input type="hidden" name="next" value={bootstrap.next} />
 
-              {step === 1 ? (
-                <WaggleTextInput
-                  label="Username"
-                  name="username"
-                  value={username}
-                  onChange={(event) => setUsername(event.currentTarget.value)}
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  required
-                  autoFocus
-                  error={clientError?.toLowerCase().includes('username') ? clientError : undefined}
-                />
-              ) : (
-                <>
-                  <WaggleTextInput
-                    label="Username"
-                    value={username}
-                    readOnly
-                    rightSection={<button type="button" className="wg-auth-change" onClick={() => { setStep(1); setClientError(null); }}>Change</button>}
-                  />
-                  <input type="hidden" name="username" value={username} />
-                  <WagglePasswordInput
-                    label="Password"
-                    name="password"
-                    autoComplete="current-password"
-                    required
-                    autoFocus
-                    error={clientError?.toLowerCase().includes('password') ? clientError : undefined}
-                  />
-                </>
-              )}
-
+              <WaggleTextInput
+                label="Username"
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                autoFocus
+                error={errors.username}
+                onChange={() => clearError('username')}
+              />
+              <WagglePasswordInput
+                label="Password"
+                name="password"
+                autoComplete="current-password"
+                required
+                error={errors.password}
+                onChange={() => clearError('password')}
+              />
               <WaggleButton
                 type="submit"
                 fullWidth
                 className="wg-auth-submit"
-                rightSection={step === 1 ? <ArrowRight size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
+                rightSection={<ArrowRight size={16} aria-hidden="true" />}
               >
-                {step === 1 ? 'Continue' : 'Sign in'}
+                Sign in
               </WaggleButton>
-
-              {step === 2 && (
-                <button type="button" className="wg-auth-back" onClick={() => { setStep(1); setClientError(null); }}>
-                  <ArrowLeft size={14} aria-hidden="true" /> Back
-                </button>
-              )}
             </form>
-
-            <WaggleText className="wg-auth-form-status" role="status" aria-live="polite">
-              <LockKeyhole size={14} aria-hidden="true" /> Your session stays on this Waggle host.
-            </WaggleText>
           </div>
 
           <WaggleText className="wg-auth-foot">Self-hosted control plane · Apache-2.0</WaggleText>

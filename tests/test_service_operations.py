@@ -116,6 +116,7 @@ class ServiceOperationsTests(TestCase):
         self.assertIsNotNone(fake.get_service(service_id))
 
     def test_database_cannot_be_deleted_through_service_deletion(self):
+        self.client.force_login(get_user_model().objects.create_superuser("db-owner"))
         self.app.database_engine = "postgres"
         self.app.save(update_fields=["database_engine"])
         url = reverse("deployments:delete_service", args=[self.app.pk])

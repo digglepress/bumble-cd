@@ -7,7 +7,27 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+RESOURCE_ACTIONS = {
+    "install": "Install a service template",
+    "inspect": "Inspect databases and storage",
+    "read": "Read records, keys and documents",
+    "insert": "Insert records, keys and documents",
+    "edit": "Change records, keys and documents",
+    "delete": "Delete records, keys and documents",
+    "create_database": "Create databases and collections",
+    "drop_database": "Drop databases and collections",
+    "indexes": "Manage indexes",
+    "accounts": "Manage users and access keys",
+    "grants": "Manage grants and policies",
+    "add_bucket": "Create buckets",
+    "delete_bucket": "Delete buckets",
+    "upload": "Upload and copy objects",
+    "download": "Read and download objects",
+    "delete_object": "Delete objects",
+    "credentials": "Read or change managed credentials",
+}
 TEAM_PERMISSIONS = (
+    *((f"resources.{key}", label, f"{label} on assigned resources.") for key, label in RESOURCE_ACTIONS.items()),
     # Bundled permissions remain available for backwards compatibility. The
     # granular entries below are what new roles should normally select.
     ("projects.view", "View projects and services", "Read project, environment, and service status."),

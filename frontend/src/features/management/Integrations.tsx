@@ -33,15 +33,31 @@ const registryList = integrationsPath + '#registries';
 export function Integrations({ bootstrap }: { bootstrap: Bootstrap }) {
   const location = useLocation();
   const manage = bootstrap.integrationPermissions.includes('integrations.manage');
+  const panels = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // The destination is mounted after the browser's initial fragment navigation.
     const id = location.hash.slice(1);
-    if (['git', 'registries', 's3'].includes(id)) document.getElementById(id)?.scrollIntoView();
+    const root = panels.current;
+    if (!root || !['git', 'registries', 's3'].includes(id)) return;
+    const target = root.querySelector('#' + id);
+    if (!target) return;
+    target.scrollIntoView();
+
+    // Earlier sections can push the destination off screen when their lists
+    // replace the loading placeholders. Correct the initial jump only once.
+    const pending = Array.from(root.querySelectorAll('section > [role="status"]'));
+    if (!pending.length) return;
+    const observer = new MutationObserver(() => {
+      if (pending.some((placeholder) => placeholder.isConnected)) return;
+      observer.disconnect();
+      target.scrollIntoView();
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, [location.hash]);
 
   return (
-    <WaggleStack className="wg-integrations" gap="xl">
+    <WaggleStack ref={panels} className="wg-integrations" gap="xl">
       <PageHeader eyebrow="Operate" title="Integrations" />
       {manage && <GitConnections bootstrap={bootstrap} />}
       {manage && <Registries />}
