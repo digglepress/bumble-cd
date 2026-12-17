@@ -3,6 +3,7 @@ from django.db import connection
 from django.middleware.csrf import _get_new_csrf_string, _mask_cipher_secret
 from django.test import Client, TestCase, override_settings
 
+from apps.core.models import TeamMemberAccess, TeamRole
 from apps.deployments.models import Application, Environment, Project
 
 
@@ -16,6 +17,14 @@ class DashboardApiTests(TestCase):
         self.app = Application.objects.create(
             scope=scope, slug="web", image="nginx:alpine", environment={"SECRET": "private-value"},
         )
+
+    def assign_operator(self):
+        self.app.assigned_members.add(self.staff)
+        role = TeamRole.objects.create(name="Operator", slug="operator", permissions=[
+            "services.view", "services.use_terminal", "services.browse_files", "backups.manage", "resources.credentials",
+            "projects.manage", "databases.manage",
+        ])
+        TeamMemberAccess.objects.create(user=self.staff, role=role)
 
     def test_read_endpoints_require_session_and_omit_secrets(self):
         url = f"/api/ui/v1/environments/{self.app.scope_id}/"
@@ -34,6 +43,7 @@ class DashboardApiTests(TestCase):
         database = Application.objects.create(
             scope=self.app.scope, slug="primary-db", image="postgres:17", database_engine="postgres",
         )
+        database.assigned_members.add(self.reader)
         self.client.force_login(self.reader)
         with patch("apps.deployments.ui_api.cluster_status", return_value=ClusterStatus(ok=False)):
             response = self.client.get("/api/ui/v1/overview/")
@@ -103,6 +113,7 @@ class DashboardApiTests(TestCase):
         from apps.deployments.models import DatabaseBackupRun
 
         self.client.force_login(self.staff)
+        self.assign_operator()
         self.app.database_engine = "postgres"
         self.app.save(update_fields=["database_engine"])
         base = f"/api/ui/v1/services/{self.app.pk}/"
@@ -139,6 +150,7 @@ class DashboardApiTests(TestCase):
 
     def test_runtime_settings_keep_encrypted_values_and_guard_the_database_mount(self):
         self.client.force_login(self.staff)
+        self.assign_operator()
         self.app.database_engine = "postgres"
         self.app.volumes = [{"name": "data", "target": "/var/lib/postgresql/data"}]
         self.app.save(update_fields=["database_engine", "volumes", "updated_at"])
@@ -238,6 +250,7 @@ class DashboardApiTests(TestCase):
 
         from apps.deployments.models import DatabaseBackupRun
 
+        self.assign_operator()
         self.app.database_engine = "postgres"
         self.app.save(update_fields=["database_engine"])
         source = DatabaseBackupRun.objects.create(application=self.app, state="ready")
@@ -297,6 +310,7 @@ class DashboardApiTests(TestCase):
         db = Application.objects.create(
             scope=self.app.scope, slug="cache", image="redis:8", port=6379, database_engine="redis",
         )
+        db.assigned_members.add(self.reader)
         cluster = ClusterStatus(
             ok=True,
             services=[

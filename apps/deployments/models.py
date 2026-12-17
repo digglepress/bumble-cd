@@ -69,6 +69,7 @@ class SourceConnection(TimeStampedModel):
 class BackupStorageConnection(TimeStampedModel):
     """An S3-compatible object store used for database backup archives."""
 
+    storage_service = models.ForeignKey("Application", on_delete=models.PROTECT, null=True, blank=True, related_name="bucket_connections")
     name = models.CharField(max_length=100, unique=True)
     endpoint = models.URLField(max_length=500, blank=True)
     bucket = models.CharField(max_length=255)
@@ -124,6 +125,20 @@ class Application(TimeStampedModel):
     )
     image = models.CharField(max_length=300, blank=True)
     database_engine = models.CharField(max_length=24, blank=True, editable=False)
+    template_key = models.CharField(max_length=32, blank=True, editable=False)
+    template_revision = models.PositiveIntegerField(default=1, editable=False)
+    database_dependency = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="consumers")
+    assigned_members = models.ManyToManyField("auth.User", blank=True, related_name="managed_resources")
+    persistent_acl = models.BooleanField(default=False)
+
+    @property
+    def backup_schedule(self):
+        return self.backup_schedules.get(database_name="")
+
+    @property
+    def engine(self):
+        return self.database_engine or self.template_key
+
     database_node_id = models.CharField(max_length=64, blank=True, editable=False)
     database_webhook_digest = models.CharField(max_length=64, blank=True, editable=False)
     repository = models.URLField(max_length=300, blank=True)
@@ -235,9 +250,16 @@ ACTIVE_DEPLOYMENT_STATES = (
 
 
 class DatabaseBackupSchedule(models.Model):
-    application = models.OneToOneField(Application, on_delete=models.CASCADE, related_name="backup_schedule")
+    application = models.ForeignKey(Application, on_delete=models.CASCADE, related_name="backup_schedules")
+    database_name = models.CharField(max_length=64, blank=True)
+    storage_connection = models.ForeignKey(BackupStorageConnection, null=True, blank=True, on_delete=models.PROTECT)
+    enabled = models.BooleanField(default=True)
+
     interval_hours = models.PositiveSmallIntegerField(default=24, choices=[(1, "Hourly"), (24, "Daily"), (168, "Weekly")])
     next_run = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["application", "database_name"], name="database_schedule")]
 
     def __str__(self):
         return f"Database backup schedule for {self.application_id}"
@@ -255,6 +277,7 @@ class DatabaseBackupRun(TimeStampedModel):
         BackupStorageConnection, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="backup_runs",
     )
+    database_name = models.CharField(max_length=64, blank=True)
     source = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT)
     target = models.CharField(max_length=32, blank=True)
     state = models.CharField(max_length=10, choices=State.choices, default=State.QUEUED)

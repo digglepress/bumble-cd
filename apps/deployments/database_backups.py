@@ -64,7 +64,7 @@ def execute(run):
     if not deployment:
         raise BackupError("No successful deployment was found.")
     env = deployment.spec["environment"]
-    database = env.get(engine.database_key, "")
+    database = run.database_name or env.get(engine.database_key, "")
     postgres = app.database_engine == "postgres"
     password = env.get(engine.password_key if postgres else engine.root_key)
     username = env.get(engine.username_key) if postgres else "root"
@@ -76,7 +76,7 @@ def execute(run):
     path = archive_path(run)
 
     if run.source_id:
-        if run.source.application_id != app.pk or run.source.state != run.State.READY or run.source.source_id:
+        if run.source.database_name != run.database_name or run.source.application_id != app.pk or run.source.state != run.State.READY or run.source.source_id:
             raise BackupError("This backup is unavailable.")
         if not TARGET.fullmatch(run.target) or run.target.casefold() == database.casefold():
             raise BackupError("Choose a fresh database name.")
@@ -164,7 +164,7 @@ def schedule_backups():
         state="failed", error="The worker did not finish the operation.", updated_at=now,
     )
     schedules = DatabaseBackupSchedule.objects.select_related("application").filter(
-        next_run__lte=now, application__database_engine__in=SUPPORTED,
+        enabled=True, next_run__lte=now, application__database_engine__in=SUPPORTED,
     )
     for schedule in schedules:
         try:
@@ -175,7 +175,8 @@ def schedule_backups():
                     continue
                 run = DatabaseBackupRun.objects.create(
                     application_id=schedule.application_id,
-                    storage_connection_id=schedule.application.backup_storage_id,
+                    database_name=schedule.database_name,
+                    storage_connection_id=schedule.storage_connection_id if schedule.database_name else schedule.application.backup_storage_id,
                 )
                 transaction.on_commit(lambda pk=run.pk: enqueue(DatabaseBackupRun(pk=pk)))
         except IntegrityError:

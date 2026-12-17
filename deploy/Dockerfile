@@ -1,15 +1,15 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS buildx
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS buildx
 
 ARG TARGETARCH
 WORKDIR /src
 
-# Buildx v0.39.1 still bundles go-archive v0.2.0 (CVE-2026-17106).
+# Override vulnerable go-archive and x/net versions in Buildx v0.39.1.
 RUN git init \
     && git fetch --depth=1 https://github.com/docker/buildx.git 334b63fe2bb0f0e89a8fd067704a0d113f57ec25 \
     && git checkout --detach FETCH_HEAD \
-    && go get github.com/moby/go-archive@v0.3.0 \
+    && go get github.com/moby/go-archive@v0.3.0 golang.org/x/net@v0.64.0 \
     && CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" go build -mod=mod -trimpath \
         -ldflags="-s -w -X github.com/docker/buildx/version.Version=v0.39.1 -X github.com/docker/buildx/version.Package=github.com/docker/buildx -X github.com/docker/buildx/version.Revision=334b63fe2bb0f0e89a8fd067704a0d113f57ec25" \
         -o /out/docker-buildx ./cmd/buildx
@@ -30,7 +30,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     WAGGLE_DATA_DIR=/var/lib/waggle
 
 ARG TARGETARCH=amd64
-ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_VERSION=29.10.2
 
 RUN apt-get update \
     && apt-get upgrade -y \

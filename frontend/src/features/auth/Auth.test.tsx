@@ -5,20 +5,35 @@ import { expect, it } from 'vitest';
 
 import { renderPage } from '@/test/render';
 
-it('keeps a blank username on the first sign-in step', async () => {
-  const user = userEvent.setup();
-  renderPage('/login/', { screen: 'login' });
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Enter your username.');
+it('shows both editable credentials and a single submit action on load', () => {
+  renderPage('/login/', { screen: 'login', next: '/apps/' });
+  const username = screen.getByRole('textbox', { name: /Username/ });
+  const password = screen.getByLabelText(/^Password/);
+  expect(username).toHaveAttribute('autocomplete', 'username');
+  expect(username).not.toHaveAttribute('readonly');
+  expect(password).toHaveAttribute('autocomplete', 'current-password');
+  expect(password).toHaveAttribute('type', 'password');
+  expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute('type', 'submit');
+  expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+  const fields = new FormData(username.closest('form')!);
+  expect(fields.get('next')).toBe('/apps/');
+  expect(fields.get('csrfmiddlewaretoken')).toBe('masked-token');
 });
 
-it('allows a user to return to the username step', async () => {
+it('validates both fields and keeps the username when the password is missing', async () => {
   const user = userEvent.setup();
   renderPage('/login/', { screen: 'login' });
-  await user.type(screen.getByRole('textbox', { name: /Username/ }), 'tester');
-  await user.click(screen.getByRole('button', { name: 'Continue' }));
-  await user.click(screen.getByRole('button', { name: 'Change' }));
-  expect(screen.getByRole('textbox', { name: /Username/ })).toHaveValue('tester');
+  const submit = screen.getByRole('button', { name: 'Sign in' });
+  await user.click(submit);
+  expect(screen.getByText('Enter your username.')).toBeVisible();
+  expect(screen.getByText('Enter your password.')).toBeVisible();
+  const username = screen.getByRole('textbox', { name: /Username/ });
+  expect(username).toHaveFocus();
+  await user.type(username, 'tester');
+  await user.click(submit);
+  expect(username).toHaveValue('tester');
+  expect(screen.queryByText('Enter your username.')).toBeNull();
+  expect(screen.getByLabelText(/^Password/)).toHaveFocus();
 });
 
 it('requests the setup token only when required', () => {

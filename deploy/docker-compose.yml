@@ -73,6 +73,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - waggle-data:/var/lib/waggle
+    networks: [default, paas_proxy]
     mem_limit: ${WAGGLE_WORKER_MEMORY:-256m}
     depends_on:
       web:

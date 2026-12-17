@@ -22,6 +22,7 @@ from apps.core.access import has_permission
 from apps.core.management_panels import form_schema, panel_response
 from apps.deployments.domains import DomainError, normalize_hostname
 from apps.deployments.models import BackupStorageConnection
+from apps.deployments.resources.access import storage_for
 
 from . import audit
 from .models import ControlPlaneBackupSchedule, DeploymentPolicy
@@ -70,9 +71,9 @@ class ControlPlaneBackupForm(forms.Form):
         help_text="Choose an S3 connection to copy each archive to object storage.",
     )
 
-    def __init__(self, *args, schedule=None, **kwargs):
+    def __init__(self, *args, user, schedule=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["storage_connection"].queryset = BackupStorageConnection.objects.all()
+        self.fields["storage_connection"].queryset = storage_for(user)
         if schedule and not self.is_bound:
             self.initial.setdefault("interval", schedule.interval_hours)
             self.initial.setdefault("storage_connection", schedule.storage_connection_id)
@@ -169,7 +170,7 @@ def upgrade(request):
     policy = DeploymentPolicy.current()
     policy_form = DeploymentPolicyForm(initial={name: getattr(policy, name) for name in DeploymentPolicyForm.base_fields})
     backup_schedule = ControlPlaneBackupSchedule.objects.select_related("storage_connection").filter(pk=1).first()
-    backup_form = ControlPlaneBackupForm(schedule=backup_schedule)
+    backup_form = ControlPlaneBackupForm(user=request.user, schedule=backup_schedule)
     installed = release_order(BUILD_TAG)
     available = latest_release() if not busy and installed else ""
     candidate = release_order(available)
@@ -186,7 +187,7 @@ def upgrade(request):
                 messages.success(request, "Deployment policy saved.")
                 return redirect("core:upgrade")
         elif action == "database_backup":
-            backup_form = ControlPlaneBackupForm(request.POST, schedule=backup_schedule)
+            backup_form = ControlPlaneBackupForm(request.POST, user=request.user, schedule=backup_schedule)
             if backup_form.is_valid():
                 hours = backup_form.cleaned_data["interval"]
                 if hours:

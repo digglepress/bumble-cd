@@ -68,6 +68,7 @@ const screenTitles: Record<Bootstrap['screen'], string> = {
   project: 'Project',
   environment: 'Environment',
   service: 'Service',
+  install: 'Install resource', manage: 'Manage',
   catalog: 'Add a resource',
   newProject: 'New project',
   newEnvironment: 'New environment',

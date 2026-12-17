@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { z } from 'zod';
@@ -14,7 +14,7 @@ import {
 
 const dataSchema = z.object({
   name: z.string(), supported: z.boolean(), interval: z.number(), next_run: z.string().nullable(),
-  storage_id: z.number().nullable(),
+  scheduled: z.array(z.string()).default([]), storage_id: z.number().nullable(),
   storage_connections: z.array(z.object({ id: z.number(), name: z.string(), endpoint: z.string(), bucket: z.string(), region: z.string() })),
   runs: z.array(z.object({
     id: z.number(), state: z.string(), label: z.string(), target: z.string(), error: z.string(), destination: z.string(),
@@ -24,9 +24,16 @@ const dataSchema = z.object({
 const targetSchema = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/, 'Use up to 32 lowercase letters, numbers, or underscores, starting with a letter.');
 
 export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
+  const [params, setParams] = useSearchParams();
+  const database = params.get('database') ?? '';
+  return <DatabaseBackups key={database} bootstrap={bootstrap} database={database} select={name => setParams(name ? { database: name } : {})} />;
+}
+
+function DatabaseBackups({ bootstrap, database, select }: { bootstrap: Bootstrap; database: string; select: (name: string) => void }) {
+  const [draft, setDraft] = useState(database);
   const endpoint = 'services/' + bootstrap.id + '/backups/';
   const [revision, setRevision] = useState(0);
-  const { data, error, refreshing } = useResource(endpoint + '?refresh=' + revision, dataSchema);
+  const { data, error, refreshing } = useResource(endpoint + '?database=' + encodeURIComponent(database) + '&refresh=' + revision, dataSchema);
   const [interval, setInterval] = useState<string>();
   const [storageId, setStorageId] = useState<string>();
   const [source, setSource] = useState<number>();
@@ -35,13 +42,13 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
 
-  async function save(body: unknown) {
+  async function save(body: object) {
     if (busy) return;
     setProblem('');
     setStatus('');
     setBusy(true);
     try {
-      const response = await request(endpoint, z.object({ message: z.string() }), undefined, { body, csrf: bootstrap.csrf });
+      const response = await request(endpoint, z.object({ message: z.string() }), undefined, { body: { ...body, database }, csrf: bootstrap.csrf });
       setStatus(response.message);
       setSource(undefined);
       setRevision((previous) => previous + 1);
@@ -57,7 +64,7 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
       <PageHeader
         eyebrow="Database / Protection"
         title="Database backups"
-        subtitle={data?.name}
+        subtitle={[data?.name, database].filter(Boolean).join(' / ')}
         actions={
           <WaggleGroup>
             {bootstrap.integrationPermissions.includes('backups.view') && (
@@ -70,6 +77,11 @@ export function Backups({ bootstrap }: { bootstrap: Bootstrap }) {
       />
 
       {(problem || (error && data)) && <WaggleAlert color="red">{problem || error?.message}</WaggleAlert>}
+      {data?.supported && <WaggleGroup align="end">
+        <WaggleTextInput label="Logical database" description="Leave blank for the original database." value={draft} onChange={e => setDraft(e.currentTarget.value)} />
+        <WaggleButton variant="default" onClick={() => select(draft.trim())}>View backups</WaggleButton>
+        {data.scheduled.map(name => <WaggleButton key={name} variant="light" onClick={() => select(name)}>{name}</WaggleButton>)}
+      </WaggleGroup>}
       {status && <WaggleAlert color="green">{status}</WaggleAlert>}
       {!data && !error && <LoadingState label="Loading backups" rows={3} />}
       {error && !data && (

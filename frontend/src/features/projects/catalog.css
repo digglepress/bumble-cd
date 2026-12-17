@@ -1,0 +1,12 @@
+.wg-template-grid, .wg-template-list { display: grid; gap: .6rem; }
+.wg-template-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: 1rem; }
+.wg-template-grid .wg-template, .wg-template-list .wg-template {
+  display: grid;
+  gap: .85rem;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.wg-template-grid .wg-template { grid-template-rows: auto 1fr auto; align-items: start; }
+@media (min-width: 65em) {
+  .wg-template-list .wg-template { grid-template-columns: minmax(10rem, .8fr) 2fr auto; }
+}
