@@ -37,6 +37,8 @@ def nodes():
 
 
 def catalog(scope, user):
+    from apps.deployments.stacks.api import list_stacks
+
     installed = available(user, scope.services.all()).only(
         "database_engine",
         "template_key",
@@ -52,6 +54,7 @@ def catalog(scope, user):
     }
     return {
         "name": scope.name,
+        "stacks": list_stacks(user) if user.is_staff and has_permission(user, "stacks.view") and has_permission(user, "stacks.use") else [],
         "project": scope.project.name,
         "engines": [
             dict(key=k, name=t.name, description=t.description)

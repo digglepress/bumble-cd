@@ -282,6 +282,32 @@ A named volume stays on that node, and stateful resources run one replica.
 - Keep a copy of important backups outside the cluster. A bucket on the same
   node as the database shares its storage failure risk.
 
+### Reuse a service with Stacks
+
+1. On a service overview, select **Save as Stack**. Choose sections, lock
+   fixed parameters and specify defaults or required inputs. Assign members
+   and save the first version. Environment values are excluded by default.
+   Only retain a value if every member of the Stack can read it.
+2. Open **Platform → Stacks → Create services**, or choose a Stack under
+   **Add a resource** to preselect the current environment. Pick a version
+   and add up to 25 services. Each can target a different project and
+   environment. Enter new hostnames and supply secrets for each service.
+3. Review **Generate plan**. Named volumes start empty and are scoped to each
+   service. Bind mounts can share host data and require confirmation. Managed
+   resources get fresh credentials. For an external database, select an
+   accessible compatible database in the destination environment and enter
+   the credentials for an existing account.
+4. Choose **Apply plan** within 15 minutes. Waggle saves the batch atomically
+   and queues each deployment separately. Clear **Deploy after creation** before
+   planning to save configurations only. Retry a failed deployment from the run
+   page. If the version, Git commit or target changes, generate a fresh plan.
+
+Stack access requires a member assignment and the matching role permissions,
+including permissions for the underlying service operations. Owners have full
+access. Editing or restoring a Stack creates a version. Existing services keep
+their configuration when the Stack changes or is deleted. Removing the source
+service also leaves saved versions intact. Stacks run entirely inside Waggle.
+
 ### Integrations
 
 Open **Operate → Integrations** to manage Git accounts, container registries, and S3 backup destinations.

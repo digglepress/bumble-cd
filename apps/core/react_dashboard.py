@@ -37,6 +37,11 @@ PAGES = {
 }
 
 STAFF_PAGES = {
+    "stacks": ("stacks", None),
+    "stack_save": ("stacks", Application),
+    "stack_detail": ("stacks", None),
+    "stack_use": ("stacks", None),
+    "stack_run": ("stacks", None),
     "deployments:history": ("history", Application),
     "deployments:logs": ("logs", Application),
     "deployments:tasks": ("containers", Application),
@@ -57,6 +62,8 @@ STAFF_PAGES = {
 }
 
 STAFF_ROUTE_PERMISSIONS = {
+    "stacks": "stacks.view", "stack_save": "stacks.create", "stack_detail": "stacks.view",
+    "stack_use": "stacks.use", "stack_run": "stacks.view",
     "deployments:history": "services.view", "deployments:logs": "services.view", "deployments:tasks": "services.view",
     "deployments:variables": "services.view", "deployments:volumes": "services.view",
     "deployments:health_checks": "services.view", "deployments:terminal": "services.use_terminal",
@@ -343,6 +350,7 @@ def _breadcrumbs(route, kwargs, screen):
         return [_crumb("Control plane")]
 
     labels = {
+        "stacks": "Stacks",
         "catalog": "Add a resource",
         "service": "Service",
         "projects": "Projects",
@@ -423,6 +431,8 @@ class ReactDashboardMiddleware:
         if job_id is not None:
             get_object_or_404(Deployment.objects.only("pk"), pk=job_id, application_id=pk)
         bootstrap = {
+            "stackPermissions": [action for action in ("view", "create", "change", "delete", "use", "manage_access")
+                                 if request.user.is_staff and has_permission(request.user, "stacks." + action)],
             "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
             "panelPath": "panels/" + panel.format(**kwargs) if panel else None, "csrf": get_token(request),
             "username": request.user.get_username(), "staff": request.user.is_staff,

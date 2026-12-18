@@ -1,0 +1,14 @@
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 36em) {
+  .wizard :global(.wg-stepper) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .wizard :global(.wg-step) {
+    flex-direction: column;
+    padding-inline: 0;
+  }
+}

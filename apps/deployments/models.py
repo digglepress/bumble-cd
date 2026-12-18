@@ -249,6 +249,63 @@ ACTIVE_DEPLOYMENT_STATES = (
 )
 
 
+class Stack(TimeStampedModel):
+    name = models.CharField(max_length=100, unique=True)
+    description = models.CharField(max_length=500, blank=True)
+    creator = models.ForeignKey("auth.User", null=True, on_delete=models.SET_NULL)
+    members = models.ManyToManyField("auth.User", related_name="assigned_stacks", blank=True)
+    source = models.ForeignKey(Application, null=True, on_delete=models.SET_NULL)
+    kind = models.CharField(max_length=32)
+    revision = models.PositiveIntegerField(default=1)
+
+    def __str__(self):
+        return self.name
+
+
+class StackVersion(models.Model):
+    stack = models.ForeignKey(Stack, related_name="versions", on_delete=models.CASCADE)
+    number = models.PositiveIntegerField()
+    definition = EncryptedJSONField()
+    notes = models.CharField(max_length=500, blank=True)
+    author = models.ForeignKey("auth.User", null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-number"]
+        constraints = [models.UniqueConstraint(fields=["stack", "number"], name="stack_revision")]
+
+    def __str__(self):
+        return f"{self.stack} v{self.number}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Stack versions are immutable.")
+        return super().save(*args, **kwargs)
+
+
+class StackRun(models.Model):
+    version = models.ForeignKey(StackVersion, related_name="runs", on_delete=models.CASCADE)
+    actor = models.ForeignKey("auth.User", null=True, on_delete=models.SET_NULL)
+    plan = EncryptedJSONField(null=True)
+    deploy = models.BooleanField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    applied_at = models.DateTimeField(null=True)
+
+    def __str__(self):
+        return f"Stack run #{self.pk}"
+
+
+class StackInstance(models.Model):
+    run = models.ForeignKey(StackRun, related_name="instances", on_delete=models.CASCADE)
+    service = models.OneToOneField(Application, on_delete=models.CASCADE)
+    overrides = EncryptedJSONField()
+    deployment = models.ForeignKey(Deployment, on_delete=models.SET_NULL, null=True)
+
+    def __str__(self):
+        return f"{self.run} · {self.service}"
+
+
 class DatabaseBackupSchedule(models.Model):
     application = models.ForeignKey(Application, on_delete=models.CASCADE, related_name="backup_schedules")
     database_name = models.CharField(max_length=64, blank=True)
