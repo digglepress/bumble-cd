@@ -172,12 +172,53 @@ async function storageBackup(env, id, sql, provider) {
   console.log('OK ' + provider + ' private S3 backup and remote recovery');
 }
 
+async function stackBatch(id, instances, deploy = true) {
+  const stack = await api('services/' + id + '/stacks/', { name: 'stack-' + run + '-' + id });
+  const path = 'stacks/' + stack.id + '/';
+  const review = await api(path + 'plan/', { version: stack.version, deploy, instances });
+  const applied = await api(path + 'apply/', { run: review.run });
+  const repeat = await api(path + 'apply/', { run: review.run });
+  assert.deepEqual(repeat.instances.map(i => i.service), applied.instances.map(i => i.service));
+  return applied;
+}
+
+async function stackDeployment(id, environment) {
+  const hostname = 'stack-' + run + '.example.org';
+  const batch = await stackBatch(id, [
+    { environment, slug: 'copy-' + run, domains: [{ hostname }], values: { replicas: 1 } },
+    { environment, slug: 'broken-' + run, values: { replicas: 1, container_entrypoint: '["/missing-program"]' } },
+  ]);
+  const [healthy, broken] = batch.instances;
+  await waitForDeployment(healthy.service, healthy.job);
+  await route(hostname);
+  const volume = (pk, slug) => engine('service', 'inspect', 'waggle-service-' + pk + '-' + slug,
+    '--format', '{{(index .Spec.TaskTemplate.ContainerSpec.Mounts 0).Source}}');
+  assert.notEqual(volume(id, 'web-' + run), volume(healthy.service, healthy.slug));
+  const partial = await until('one failed deployment, one healthy service', async () => {
+    const result = await api('stack-runs/' + batch.run + '/');
+    return result.state === 'partial' && result;
+  }, 420000);
+  assert.equal(partial.instances.find(i => i.service === broken.service).state, 'failed');
+  await route(hostname);
+  await lifecycle(broken.service, 'stop');
+  await lifecycle(healthy.service, 'stop');
+}
+
 async function database(env) {
   const node = engine('node', 'inspect', name + '-worker-2', '--format', '{{.ID}}');
   const created = await api('panels/environments/' + env + '/databases/postgres/', {
     slug: 'pg-' + run, node, username: 'waggle', database: 'waggle',
   });
   const id = created.url.split('/')[2];
+  const copies = await stackBatch(id, ['first', 'second'].map(prefix => ({
+    environment: env, slug: prefix + '-' + run, node,
+  })), false);
+  const ids = [Number(id), ...copies.instances.map(i => i.service)];
+  const control = engine('ps', '-q', '--filter', 'label=com.docker.compose.service=web');
+  engine('exec', control, 'python', 'manage.py', 'shell', '-c',
+    'from apps.deployments.models import Application; assert len({a.environment["POSTGRES_PASSWORD"] for a in Application.objects.filter(pk__in=' +
+    JSON.stringify(ids) + ')}) == 3');
+  console.log('OK independent generated PostgreSQL credentials');
   await lifecycle(id, 'deploy');
   const service = 'services/' + id + '/';
   const task = await until('database replica', async () => (await api(service + 'terminal/')).replicas[0]?.id);
@@ -246,6 +287,8 @@ try {
     await api('registries/', { name: 'Lab Docker Hub', host: 'docker.io' });
   const created = await api('panels/environments/' + env + '/new/registry/', {
     slug: 'web-' + run, connection: String(registry.id), image: 'traefik/whoami:v1.11', port: '80', replicas: '2',
+    'mounts-TOTAL_FORMS': '1', 'mounts-INITIAL_FORMS': '0', 'mounts-0-type': 'volume',
+    'mounts-0-name': 'cache', 'mounts-0-target': '/stack-cache',
   });
   const id = created.url.split('/')[2];
   await lifecycle(id, 'deploy');
@@ -257,6 +300,8 @@ try {
   }
   await route(hosts[0]);
   await route(hosts[1]);
+  await stackDeployment(id, env);
+  await route(hosts[0]);
   await route('unregistered-' + run + '.example.org', false);
   await page.goto('/apps/' + id + '/');
   for (const host of hosts) await expect(page.getByRole('link', { name: 'Open ' + host })).toBeVisible();

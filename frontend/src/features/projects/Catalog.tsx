@@ -21,11 +21,12 @@ const template = z.object({
   port: z.number(), health: z.string(),
 });
 export const catalogSchema = z.object({
+  stacks: z.array(z.object({ id: z.number(), name: z.string(), description: z.string(), version: z.number(), updated: z.string(), kind: z.string() })).default([]),
   name: z.string(), project: z.string(), templates: z.array(template).default([]),
   dependencies: z.array(z.object({ id: z.number(), name: z.string(), engine: z.string() })).default([]),
   nodes: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
 });
-const categories = ['Applications', 'Databases', 'Object Storage', 'Services'];
+const categories = ['Applications', 'Databases', 'Object Storage', 'Services', 'Stacks'];
 const icons: Record<string, typeof Database> = {
   git: GitBranch, registry: Box, redis: Layers, valkey: Boxes, keydb: Server, dragonfly: Zap,
   clickhouse: BarChart3, garage: HardDrive, silo: Cloud, 'uptime-kuma': Activity, n8n: Cable,
@@ -43,7 +44,9 @@ export function Catalog({ bootstrap }: { bootstrap: Bootstrap }) {
   const base = '/apps/environments/' + bootstrap.id + '/new/';
   const { data, error, loading, reload } = useResource('environments/' + bootstrap.id + '/catalog/', catalogSchema);
   const { grid, search, category } = useCatalog();
-  const matches = [...sources, ...(data?.templates ?? [])].filter(item =>
+  const stacks = data?.stacks.map(s => ({ ...s, key: String(s.id), category: 'Stacks', description: s.description || s.kind,
+    updated: s.updated.slice(0, 10), version: 'v' + s.version, outdated: false, docs: '', website: '' })) ?? [];
+  const matches = [...sources, ...(data?.templates ?? []), ...stacks].filter(item =>
     (category === 'All categories' || category === item.category)
     && [item.name, item.key, item.description, item.category, item.version].join(' ').toLowerCase().includes(search.toLowerCase().trim()));
   return (
@@ -70,7 +73,7 @@ export function Catalog({ bootstrap }: { bootstrap: Bootstrap }) {
           return items.length > 0 && <Section key={group} title={group}>
             <div className={grid ? 'wg-template-grid' : 'wg-template-list'}>
               {items.map(item => {
-                const Icon = icons[item.key] ?? Database;
+                const Icon = group === 'Stacks' ? Layers : icons[item.key] ?? Database;
                 const path = group === 'Applications' ? item.key : 'templates/' + item.key;
                 return <WaggleCard className="wg-template" key={item.key} withBorder padding="md">
                   <WaggleGroup wrap="nowrap" gap="sm">
@@ -87,11 +90,11 @@ export function Catalog({ bootstrap }: { bootstrap: Bootstrap }) {
                     </WaggleGroup>}
                   </WaggleStack>
                   <WaggleGroup gap="xs">
-                    <WaggleActionIcon component="a" href={item.docs} variant="subtle" target="_blank" rel="noreferrer"
-                      aria-label={item.name + ' documentation'}><BookOpen size={16} /></WaggleActionIcon>
-                    <WaggleActionIcon component="a" href={item.website} variant="subtle" target="_blank" rel="noreferrer"
-                      aria-label={item.name + ' website'}><Globe size={16} /></WaggleActionIcon>
-                    <WaggleButton component={Link} to={base + path + '/'} variant="default" size="xs" aria-label={'Configure ' + item.name}
+                    {item.docs && <WaggleActionIcon component="a" href={item.docs} variant="subtle" target="_blank" rel="noreferrer"
+                      aria-label={item.name + ' documentation'}><BookOpen size={16} /></WaggleActionIcon>}
+                    {item.website && <WaggleActionIcon component="a" href={item.website} variant="subtle" target="_blank" rel="noreferrer"
+                      aria-label={item.name + ' website'}><Globe size={16} /></WaggleActionIcon>}
+                    <WaggleButton component={Link} to={group === 'Stacks' ? '/stacks/' + item.key + '/create/?environment=' + bootstrap.id : base + path + '/'} variant="default" size="xs" aria-label={'Configure ' + item.name}
                       rightSection={<ArrowRight size={14} />}>Configure</WaggleButton>
                   </WaggleGroup>
                 </WaggleCard>;

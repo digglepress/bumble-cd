@@ -11,6 +11,7 @@ from .models import TEAM_PERMISSION_CODES, TEAM_PERMISSIONS, TeamMemberAccess, T
 OWNER_SLUG = "owner"
 
 PERMISSION_GROUPS = {
+    "stacks": "Stacks",
     "resources": "Resource managers",
     "projects": "Projects",
     "environments": "Environments",
@@ -99,7 +100,7 @@ def has_permission(user, codename: str) -> bool:
     access = member_access(user)
     if is_owner(user):
         return True
-    if access is None and codename.startswith("resources."):
+    if access is None and codename.startswith(("resources.", "stacks.")):
         return False
     if access is None:
         # Preserve access for operators created before role management was
