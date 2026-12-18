@@ -27,6 +27,12 @@ RESOURCE_ACTIONS = {
     "credentials": "Read or change managed credentials",
 }
 TEAM_PERMISSIONS = (
+    ("stacks.view", "View stacks", "Browse assigned stacks, versions and instances."),
+    ("stacks.create", "Create stacks", "Capture service configurations and duplicate stacks."),
+    ("stacks.change", "Change stacks", "Edit a stack or restore an earlier version."),
+    ("stacks.delete", "Delete stacks", "Remove a definition without deleting its services."),
+    ("stacks.use", "Use stacks", "Plan and create services from a saved version."),
+    ("stacks.manage_access", "Manage stack access", "Assign team members to stacks."),
     *((f"resources.{key}", label, f"{label} on assigned resources.") for key, label in RESOURCE_ACTIONS.items()),
     # Bundled permissions remain available for backwards compatibility. The
     # granular entries below are what new roles should normally select.

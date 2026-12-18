@@ -1,5 +1,5 @@
 import {
-  Bell, Boxes, Database, FolderKanban, GitBranch, House, KeyRound, Package,
+  Bell, Boxes, Database, FolderKanban, GitBranch, House, KeyRound, Layers, Package,
   Plug, ScrollText, Server, Settings2, ShieldCheck, Users, type LucideIcon,
 } from 'lucide-react';
 
@@ -17,12 +17,13 @@ export type NavGroup = { label: string; items: NavItem[] };
 
 export const integrationsPath = '/apps/integrations/';
 
-export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner' | 'integrationPermissions'>): NavGroup[] {
+export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner' | 'integrationPermissions' | 'stackPermissions'>): NavGroup[] {
   const groups: NavGroup[] = [{
     label: 'Platform',
     items: [
       { label: 'Dashboard', href: '/', icon: House },
       { label: 'Projects', href: '/apps/', icon: FolderKanban },
+      ...(bootstrap.stackPermissions?.includes('view') ? [{ label: 'Stacks', href: '/stacks/', icon: Layers }] : []),
       { label: 'Servers', href: '/servers/', icon: Server },
       { label: 'Cluster', href: '/cluster/', icon: Boxes },
     ],
@@ -65,6 +66,7 @@ const screenTitles: Record<Bootstrap['screen'], string> = {
   account: 'Account',
   dashboard: 'Dashboard',
   projects: 'Projects',
+  stacks: 'Stacks',
   project: 'Project',
   environment: 'Environment',
   service: 'Service',

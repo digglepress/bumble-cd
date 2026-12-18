@@ -20,6 +20,7 @@ import { useUiStore } from '@/stores/ui';
 import { App, Workspace } from './App';
 
 const Install = lazy(() => import('@/features/resources/Install'));
+const Stacks = lazy(() => import('@/features/stacks/Stacks'));
 const Manager = lazy(() => import('@/features/resources/Manager'));
 const RuntimeSettings = lazy(() => import('@/features/management/RuntimeSettings').then((module) => ({ default: module.RuntimeSettings })));
 const HealthChecks = lazy(() => import('@/features/management/Inspection').then((module) => ({ default: module.HealthChecks })));
@@ -83,6 +84,13 @@ export const routes: RouteObject[] = [{
       children: [
         { index: true, element: <Page component={Dashboard} /> },
         { path: 'cluster', Component: Cluster },
+        { path: 'stacks', handle: '/stacks/', children: [
+          { index: true, element: <Page component={Stacks} /> },
+          { path: 'save/:serviceId', element: <Page component={Stacks} /> },
+          { path: ':stackId', element: <Page component={Stacks} /> },
+          { path: ':stackId/create', element: <Page component={Stacks} /> },
+          { path: 'runs/:runId', element: <Page component={Stacks} /> },
+        ] },
         { path: 'servers', handle: '/servers/', children: [
           { index: true, element: <Page component={Servers} /> },
           { path: 'add', element: <Page component={Onboarding} /> },
