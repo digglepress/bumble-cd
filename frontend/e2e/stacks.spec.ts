@@ -73,6 +73,10 @@ test('save a service, revise it, review and create two independent services from
   await link('View Stack').click();
   await button('Created services').click();
   await expect(link('Open service')).toHaveCount(2);
+  await page.getByRole('link', { name: /^Run #/ }).first().click();
+  await expect(page.getByRole('heading', { name: /Stack run #/ })).toBeVisible();
+  await expect(link('Open service')).toHaveCount(2);
+  await link('View Stack').click();
   await link('All stacks').click();
   await expect(page.getByText(/2 services · Created by browser-operator/)).toBeVisible();
   await page.evaluate(() => localStorage.setItem('waggle_theme', 'light'));

@@ -58,7 +58,7 @@ export const plan = z.object({
 export type Plan = z.infer<typeof plan>;
 export const instances = z.object({
   instances: z.array(z.object({ id: z.number(), service: z.number(), slug: z.string(), project: z.string(), environment: z.string(),
-    version: z.number(), state: z.string(), job: z.number().nullable(), run: z.number() })),
+    version: z.number(), state: z.string(), job: z.number().nullable(), run: z.number().nullable() })),
 });
 export const run = instances.extend({ run: z.number(), stack: z.number(), version: z.number(), state: z.string() });
 export const label = (kind: string) => ({ git: 'Git repository', registry: 'Docker image' }[kind] ?? kind);

@@ -63,7 +63,9 @@ function Capture({ bootstrap, id }: Props & { id: number }) {
   return data ? <Editor bootstrap={bootstrap} source={id} {...data} /> : <LoadingState label="Reading configuration" />;
 }
 
-function Rows({ rows, retry, busy }: { rows: z.infer<typeof instances>['instances']; retry?: (id: number) => void; busy?: boolean }) {
+function Rows({ rows, showRuns, retry, busy }: {
+  rows: z.infer<typeof instances>['instances']; showRuns?: boolean; retry?: (id: number) => void; busy?: boolean;
+}) {
   return <WaggleStack gap="sm">
     {!rows.length && <WaggleText size="sm">No services to display.</WaggleText>}
     {rows.map(row => <WagglePaper key={row.id} withBorder p="md">
@@ -74,6 +76,7 @@ function Rows({ rows, retry, busy }: { rows: z.infer<typeof instances>['instance
         </WaggleStack>
         <WaggleGroup gap="xs">
           <StatusBadge state={row.state} />
+          {showRuns && row.run && <WaggleButton variant="default" component={Link} to={'/stacks/runs/' + row.run + '/'}>Run #{row.run}</WaggleButton>}
           {retry && row.state === 'failed' && <WaggleButton variant="default" disabled={busy} onClick={() => retry(row.id)}>Retry</WaggleButton>}
           {row.job && <WaggleButton variant="default" component={Link} to={'/apps/' + row.service + '/deployments/' + row.job + '/'}>Deployment #{row.job}</WaggleButton>}
           <WaggleButton variant="default" component={Link} to={'/apps/' + row.service + '/'}>Open service</WaggleButton>
@@ -86,7 +89,7 @@ function Rows({ rows, retry, busy }: { rows: z.infer<typeof instances>['instance
 function ServiceList({ id }: { id: number }) {
   const { data, error, reload } = useResource('stacks/' + id + '/instances/', instances);
   if (error) return <ErrorState title="Could not load services" description={errorDescription(error)} onRetry={reload} />;
-  return data ? <Rows rows={data.instances} /> : <LoadingState label="Loading created services" />;
+  return data ? <Rows rows={data.instances} showRuns /> : <LoadingState label="Loading created services" />;
 }
 
 function Results({ bootstrap, id }: Props & { id: number }) {

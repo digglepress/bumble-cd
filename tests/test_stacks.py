@@ -313,6 +313,25 @@ class Stacks(TestCase):
             self.post(self.path + "apply/", {"run": run}, 403)
         self.assertEqual(Application.objects.count(), 1)
 
+    def test_only_the_actor_and_owners_can_reopen_a_run(self):
+        self.save()
+        role = TeamRole.objects.create(name="Operator", slug="operator", permissions=["*"])
+        actor, peer = [
+            get_user_model().objects.create_user(name, is_staff=True) for name in ("actor", "peer")
+        ]
+        for member in (actor, peer):
+            TeamMemberAccess.objects.create(user=member, role=role)
+            self.stack.members.add(member)
+        self.client.force_login(actor)
+        plan = self.post(self.path + "plan/", self.plan)
+        self.post(self.path + "apply/", {"run": plan["run"]})
+        for member in (actor, self.user, peer):
+            self.client.force_login(member)
+            rows = self.client.get(BASE + self.path + "instances/").json()["instances"]
+            self.assertEqual(rows[0]["run"], None if member == peer else plan["run"])
+            response = self.client.get(BASE + f"stack-runs/{plan['run']}/")
+            self.assertEqual(response.status_code, 403 if member == peer else 200)
+
     def test_moving_git_head_requires_fresh_plan(self):
         git = SourceConnection.objects.create(
             name="GitHub",

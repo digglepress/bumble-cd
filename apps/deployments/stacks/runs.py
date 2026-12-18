@@ -31,6 +31,7 @@ class Conflict(APIException):
 
 def instances(user, queryset):
     allowed = visible(user, Application.objects.all())
+    owner = is_owner(user)
     records = (
         queryset.filter(service__in=allowed)
         .select_related("service__scope__project", "deployment", "run__version")
@@ -44,7 +45,7 @@ def instances(user, queryset):
             project=i.service.scope.project.name,
             environment=i.service.scope.name,
             version=i.run.version.number,
-            run=i.run_id,
+            run=i.run_id if owner or i.run.actor_id == user.pk else None,
             job=i.deployment_id,
             state=i.deployment.state if i.deployment_id else "created",
         )
