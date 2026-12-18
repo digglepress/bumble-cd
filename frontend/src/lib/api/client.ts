@@ -25,14 +25,14 @@ function errorMessage(body: unknown, status: number) {
 }
 
 export async function request<T>(
-  path: string, schema: z.ZodType<T>, signal?: AbortSignal, mutation?: { body: unknown; csrf: string },
+  path: string, schema: z.ZodType<T>, signal?: AbortSignal, mutation?: { body: unknown; csrf: string; method?: 'PATCH' | 'DELETE' },
 ): Promise<T> {
   let response: Response;
   try {
     response = await fetch('/api/ui/v1/' + path, {
       signal,
       credentials: 'same-origin',
-      method: mutation ? 'POST' : 'GET',
+      method: mutation ? mutation.method ?? 'POST' : 'GET',
       headers: mutation
         ? { 'Content-Type': 'application/json', 'X-CSRFToken': mutation.csrf }
         : undefined,
@@ -43,7 +43,10 @@ export async function request<T>(
     throw new ApiError('Waggle could not reach the control plane. Check your connection and try again.', 0);
   }
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(errorMessage(body, response.status), response.status);
+  if (!response.ok) {
+    const message = Array.isArray(body) && typeof body[0] === 'string' ? body[0] : errorMessage(body, response.status);
+    throw new ApiError(message, response.status);
+  }
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw new ApiError('The control plane returned data Waggle could not read.', response.status);
   return parsed.data;

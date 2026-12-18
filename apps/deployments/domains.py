@@ -140,6 +140,6 @@ class DomainForm(forms.ModelForm):
             raise forms.ValidationError(str(exc)) from exc
         if ServiceDomain.objects.filter(hostname=hostname).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError(f"{hostname} is already assigned to a service.")
-        if self.instance.pk is None and self.app.domains.count() >= MAX_DOMAINS:
+        if self.app.pk and self.instance.pk is None and self.app.domains.count() >= MAX_DOMAINS:
             raise forms.ValidationError(f"Use at most {MAX_DOMAINS} domains per service.")
         return hostname
