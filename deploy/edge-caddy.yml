@@ -3,19 +3,29 @@ name: waggle-edge
 services:
   traefik:
     image: traefik:v3.6
+    labels:
+      waggle.environment-access: edge
     restart: unless-stopped
     command:
       - --providers.swarm.endpoint=unix:///var/run/docker.sock
       - --providers.swarm.exposedbydefault=false
       - '--providers.swarm.constraints=Label(`waggle.managed`, `true`)'
+      - --providers.file.directory=/etc/traefik/dynamic
       - --entrypoints.web.address=:8080
+      - --entrypoints.wagglemetrics.address=127.0.0.1:9100
+      - --metrics.prometheus.entrypoint=wagglemetrics
       - --entrypoints.web.forwardedheaders.insecure=true
     ports:
       - "127.0.0.1:18080:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - waggle-routes:/etc/traefik/dynamic:ro
     networks:
       - proxy
+
+volumes:
+  waggle-routes:
+    external: true
 
 networks:
   proxy:

@@ -202,6 +202,24 @@ class FakeOrchestrator(Orchestrator):
             record["running"] = 0
         record["version"] += 1
 
+    def readiness_available(self):
+        return True
+
+    def repair_service(self, service, *, replicas, labels, limits, reservations=None):
+        record = self._find(service.id)
+        if record["version"] != service.version:
+            raise OrchestratorError("Service changed during reconciliation.")
+        resources = replace(record["spec"].resources, cpus=limits.get("NanoCPUs", 0) / 1e9 or None,
+                            memory_mb=limits.get("MemoryBytes", 0) // (1024 * 1024) or None)
+        if reservations:
+            resources = replace(
+                resources,
+                reserve_cpus=reservations["NanoCPUs"] / 1e9 if "NanoCPUs" in reservations else resources.reserve_cpus,
+                reserve_memory_mb=reservations["MemoryBytes"] // 1024**2 if "MemoryBytes" in reservations else resources.reserve_memory_mb,
+            )
+        spec = replace(record["spec"], labels=labels, replicas=replicas, resources=resources)
+        self.update_service(service.id, spec)
+
     def remove_service(self, name_or_id: str) -> None:
         self._record("remove_service", name_or_id)
         record = self._find(name_or_id)
@@ -257,6 +275,10 @@ class FakeOrchestrator(Orchestrator):
         lines = self.log_lines.get(record["spec"].name, [f"log line for {record['spec'].name}"])
         yield from lines[-tail:]
 
+    def previous_service_labels(self, name_or_id: str) -> dict[str, str]:
+        service = self.get_service(name_or_id)
+        return dict(service.labels) if service else {}
+
     def rollback_service(self, name_or_id: str) -> None:
         self._record("rollback_service", name_or_id)
 
@@ -311,12 +333,15 @@ class FakeOrchestrator(Orchestrator):
         *,
         availability: str | None = None,
         labels: dict[str, str] | None = None,
+        expected_labels: dict[str, str] | None = None,
         role: str | None = None,
     ) -> None:
         self._record("update_node", node_id, availability=availability, labels=labels, role=role)
         if node_id not in self.nodes:
             raise OrchestratorError(f"no such node: {node_id}")
         node = self.nodes[node_id]
+        if expected_labels is not None and node.labels != expected_labels:
+            raise OrchestratorError("Node labels changed. Reload and try again.")
         changes: dict[str, object] = {}
         if availability is not None:
             changes["availability"] = availability
@@ -362,8 +387,12 @@ class FakeOrchestrator(Orchestrator):
         return spec.replicas
 
     def _to_info(self, record: dict) -> ServiceInfo:
+        from .convert import placement_spec, resources_spec
         spec: ServiceSpec = record["spec"]
         return ServiceInfo(
+            limits=resources_spec(spec).get("Limits", {}),
+            reservations=resources_spec(spec).get("Reservations", {}),
+            placement=placement_spec(spec),
             id=record.get("id", ""),
             name=spec.name,
             image=spec.image,

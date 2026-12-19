@@ -34,6 +34,25 @@ class ResourceTests(TestCase):
             content_type="application/json",
         )
 
+    def test_catalog_reservations_and_quota_rejection_before_queueing(self):
+        self.env.max_memory_mb = 256
+        self.env.max_volumes = 1
+        self.env.save()
+        invalid = self.install("postgres", memory_mb=64, reserve_memory_mb=128)
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("reserve_memory_mb", invalid.json()["fields"])
+        response = self.install("postgres", memory_mb=256, reserve_memory_mb=64, reserve_cpu_millicores=50)
+        self.assertEqual(response.status_code, 201, response.content)
+        app = self.env.services.get()
+        spec = make_spec(app.deployments.get(), app.image)
+        self.assertEqual(spec.resources.reserve_memory_mb, 64)
+        self.assertEqual(spec.resources.reserve_cpus, 0.05)
+        self.assertEqual(spec.placement.constraints, ("node.id == node-id",))
+        rejected = self.install("redis", memory_mb=64)
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("quota", rejected.json()["error"])
+        self.assertEqual(self.env.services.count(), 1)
+
     def test_catalog_install_and_manager(self):
         response = self.client.get(self.base + "catalog/")
         self.assertCountEqual([r["key"] for r in response.json()["templates"]], TEMPLATES)

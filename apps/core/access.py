@@ -36,7 +36,7 @@ BUNDLED_PERMISSION_EXPANSIONS = {
         "services.restart_deployment", "services.redeploy", "services.redeploy_without_cache", "services.delete",
         "services.add_environment_variable", "services.change_environment_variable", "services.delete_environment_variable",
         "services.add_domain", "services.change_domain", "services.delete_domain", "services.add_volume",
-        "services.change_volume", "services.delete_volume", "services.change_healthcheck",
+        "services.change_volume", "services.delete_volume", "services.change_healthcheck", "services.reconcile",
     ),
     "servers.manage": ("servers.add", "servers.change", "servers.delete"),
     "integrations.manage": ("integrations.view", "integrations.add", "integrations.change", "integrations.delete"),
@@ -100,6 +100,8 @@ def has_permission(user, codename: str) -> bool:
     access = member_access(user)
     if is_owner(user):
         return True
+    if access is None and codename in {"environments.policy", "servers.labels", "services.scale", "services.manage_jobs"}:
+        return False
     if access is None and codename.startswith(("resources.", "stacks.")):
         return False
     if access is None:

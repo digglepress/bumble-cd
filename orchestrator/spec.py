@@ -128,6 +128,7 @@ class Placement:
 
     constraints: tuple[str, ...] = ()
     preferences: tuple[tuple[str, str], ...] = ()
+    max_per_node: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constraints", tuple(self.constraints))
@@ -160,6 +161,7 @@ class ServiceSpec:
     image: str
     replicas: int = 1
     global_mode: bool = False
+    single_run: bool = False
     command: tuple[str, ...] | None = None
     args: tuple[str, ...] | None = None
     env: dict[str, str] = field(default_factory=dict)
@@ -168,12 +170,14 @@ class ServiceSpec:
     #: Labels on the container itself (not used for routing).
     container_labels: dict[str, str] = field(default_factory=dict)
     networks: tuple[str, ...] = ()
+    network_aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)
     ports: tuple[PortMapping, ...] = ()
     mounts: tuple[Mount, ...] = ()
     secrets: tuple[FileRef, ...] = ()
     configs: tuple[FileRef, ...] = ()
     resources: Resources = field(default_factory=Resources)
     healthcheck: Healthcheck | None = None
+    disable_image_healthcheck: bool = False
     update_config: UpdateConfig = field(default_factory=UpdateConfig)
     rollback_config: RollbackConfig | None = None
     restart_policy: RestartPolicy = field(default_factory=RestartPolicy)

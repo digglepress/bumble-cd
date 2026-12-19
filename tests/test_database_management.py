@@ -41,7 +41,9 @@ class DatabaseBackupTests(TestCase):
         Deployment.objects.create(application=self.app, spec=snapshot(self.app), state="submitted")
         backup = DatabaseBackupRun.objects.create(application=self.app, state="ready")
         restore = DatabaseBackupRun(application=self.app, source=backup, target="recovered")
-        service = ServiceInfo("id", "postgres", self.app.image, "replicated", 1, 1)
+        network = snapshot(self.app)["network"]
+        service = ServiceInfo("id", "postgres", self.app.image, "replicated", 1, 1,
+                              labels={"waggle.environment-network": network})
         with TemporaryDirectory() as directory, self.settings(DATA_DIR=Path(directory)), (
             patch("apps.deployments.database_backups.owned_service", return_value=service)
         ), patch("apps.deployments.database_backups.client") as client:
@@ -50,6 +52,11 @@ class DatabaseBackupTests(TestCase):
 
             client.side_effect = dump
             execute(backup)
+            self.assertEqual(client.call_args.kwargs["network"], network)
+            service.labels["waggle.environment-network"] = "other"
+            with self.assertRaisesRegex(BackupError, "network"):
+                execute(backup)
+            service.labels["waggle.environment-network"] = network
             client.side_effect = None
             client.reset_mock()
             execute(restore)

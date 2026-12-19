@@ -31,6 +31,8 @@ x-waggle: &waggle
 services:
   web:
     <<: *waggle
+    labels:
+      waggle.environment-access: web
     ports:
       - "${WAGGLE_HTTP_PORT:-8000}:8000"
     volumes:
@@ -42,7 +44,7 @@ services:
       - ../.upgrade/status:/run/waggle-upgrade/status:ro
     networks:
       - default
-      # Shared with Traefik and every application service (M2).
+      # Legacy shared environments. The controller attaches private overlays separately.
       - paas_proxy
     mem_limit: ${WAGGLE_WEB_MEMORY:-384m}
     healthcheck:
@@ -63,16 +65,20 @@ services:
 
   worker:
     <<: *waggle
+    labels:
+      waggle.environment-access: worker
     command: ["huey_consumer", "config.worker.huey", "-w", "2", "-k", "thread"]
     environment:
       DJANGO_SETTINGS_MODULE: config.settings.prod
       WAGGLE_DATA_DIR: /var/lib/waggle
+      WAGGLE_READINESS_DIR: /run/waggle-routes
       WAGGLE_SKIP_MIGRATE: "1"
       DOCKER_CONFIG: /var/lib/waggle/docker-config
       HOME: /var/lib/waggle
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - waggle-data:/var/lib/waggle
+      - waggle-routes:/run/waggle-routes
     networks: [default, paas_proxy]
     mem_limit: ${WAGGLE_WORKER_MEMORY:-256m}
     depends_on:
@@ -80,6 +86,8 @@ services:
         condition: service_healthy
 
 volumes:
+  waggle-routes:
+    name: waggle-routes
   waggle-data:
 
 networks:

@@ -10,6 +10,8 @@ app_name = "core"
 
 urlpatterns = [
     path("", views.DashboardView.as_view(), name="dashboard"),
+    path("operations/", views.ClusterView.as_view(), name="operations"),
+    path("monitoring/", views.ClusterView.as_view(), name="monitoring"),
     path("cluster/", views.ClusterView.as_view(), name="cluster"),
     path("healthz", views.health, name="health"),
     path("readyz", views.ready, name="ready"),

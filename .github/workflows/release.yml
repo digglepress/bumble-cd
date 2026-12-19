@@ -130,6 +130,7 @@ jobs:
 
           tar -czf waggle-deploy.tar.gz \
             deploy/docker-compose.yml \
+            deploy/ha.yml \
             deploy/.env.example \
             deploy/install.sh \
             deploy/host-firewall.sh \

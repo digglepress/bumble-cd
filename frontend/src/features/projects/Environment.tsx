@@ -15,6 +15,8 @@ import {
   ReplicaGauge, SearchField, StatusBadge, StatusBand, WaggleAlert, WaggleButton, WaggleGroup,
 } from '@/ui';
 
+import { EnvironmentPolicy, policySchema } from './EnvironmentPolicy';
+
 const envDeploymentSchema = deploymentSchema.extend({
   operation: z.string().default('deploy'),
   created_at: z.string().optional(),
@@ -26,6 +28,7 @@ const envServiceSchema = serviceSchema.extend({
   revision: z.string().default(''),
   database_engine: z.string().default(''),
   database_label: z.string().default(''),
+  discovery: z.string().optional(),
   database_host: z.string().default(''),
   git_branch: z.string().default(''),
   latest_deployment: envDeploymentSchema.nullable(),
@@ -40,6 +43,7 @@ const environmentDetailSchema = z.object({
   siblings: z.array(z.object({ id: z.number(), name: z.string(), slug: z.string().default('') })).default([]),
   cluster_ready: z.boolean().default(true),
   services: z.array(envServiceSchema),
+  policy: policySchema.optional(),
 });
 
 type EnvService = z.infer<typeof envServiceSchema>;
@@ -167,22 +171,14 @@ function CopyAddressButton({ value }: { value: string }) {
 
 function SourceCell({ service }: { service: EnvService }) {
   const kind = resourceKind(service);
-  if (kind === 'database') {
-    const dns = service.database_host ? `${service.database_host}:${service.port}` : '';
-    return (
-      <div className="wg-env-source">
-        <code className="wg-env-source-code" title={service.image || undefined}>
-          {service.image || '—'}
-        </code>
-        {dns && (
-          <div className="wg-env-dns">
-            <code title={dns}>{dns}</code>
-            <CopyAddressButton value={dns} />
-          </div>
-        )}
-      </div>
-    );
-  }
+  const host = service.discovery || service.database_host;
+  const dns = host && host + ':' + service.port;
+  const address = dns && (
+    <div className="wg-env-dns">
+      <code title={dns}>{dns}</code>
+      <CopyAddressButton value={dns} />
+    </div>
+  );
   if (kind === 'git') {
     const shortRepo = formatRepository(service.repository);
     return (
@@ -199,6 +195,7 @@ function SourceCell({ service }: { service: EnvService }) {
             {service.revision && <span className="wg-mono">{service.revision.slice(0, 7)}</span>}
           </div>
         )}
+        {address}
       </div>
     );
   }
@@ -207,6 +204,7 @@ function SourceCell({ service }: { service: EnvService }) {
       <code className="wg-env-source-code" title={service.image || undefined}>
         {service.image || '—'}
       </code>
+      {address}
     </div>
   );
 }
@@ -392,6 +390,7 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
             >
               Refresh
             </WaggleButton>
+            {data?.policy && <EnvironmentPolicy key={data.policy.version} policy={data.policy} id={data.id} csrf={bootstrap.csrf} reload={reload} />}
             {bootstrap.staff && (
               <WaggleButton component={Link} to={base + 'new/'} leftSection={<Plus size={15} strokeWidth={1.75} />}>
                 Add a resource
@@ -405,6 +404,9 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
               state={clusterReady ? 'ready' : 'unavailable'}
               label={clusterReady ? 'Swarm ready' : 'Swarm unavailable'}
             />
+            {data.policy && <span className="wg-page-meta-item" title={data.policy.network}>
+              {data.policy.private ? 'Private network' : 'Shared network'}
+            </span>}
             {data.slug && <span className="wg-page-meta-item wg-mono">/{data.slug}</span>}
             <span className="wg-page-meta-item wg-mono">
               {allServices.length} {allServices.length === 1 ? 'resource' : 'resources'}

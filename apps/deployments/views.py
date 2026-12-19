@@ -60,6 +60,7 @@ from apps.deployments.queueing import (
     enqueue_deployment,
     queue_deployment,
 )
+from apps.deployments.scheduling import SCHEDULING_FIELDS, PolicyError, admit, lock_scope
 from apps.deployments.service_deletion import deletion_volumes
 from apps.deployments.services import (
     DeploymentError,
@@ -270,7 +271,10 @@ def edit(request, pk=None, env_id=None, kind=None):
         if not inline_env or not inline_env.errors:
             try:
                 with transaction.atomic():
+                    admit(form.instance)
                     item = form.save()
+            except PolicyError as exc:
+                form.add_error(None, str(exc))
             except IntegrityError:
                 form.add_error(None, "The service name or hostname is already in use.")
             else:
@@ -296,11 +300,12 @@ def edit(request, pk=None, env_id=None, kind=None):
             if kind == SourceConnection.Kind.GIT else ("slug", "connection", "image", "tags")
         )
         docker_fields = [
-            name for name in form.fields if name not in (*service_fields, *HEALTH_FIELDS, "container_init")
+            name for name in form.fields if name not in (*service_fields, *HEALTH_FIELDS, *SCHEDULING_FIELDS, "container_init")
         ]
         fields["groups"] = [
             {"title": "Service configuration", "names": service_fields},
             {"title": "Docker settings", "names": [*docker_fields, "container_init"]},
+            {"title": "Scheduling", "names": [key for key in SCHEDULING_FIELDS if key in form.fields]},
         ]
         extra = {"git_accounts": list(form.oauth_accounts)}
         if inline_env:
@@ -337,7 +342,7 @@ def health_checks(request, pk):
     form = HealthcheckForm(request.POST if request.method == "POST" else None, instance=app)
     if request.method == "POST" and form.is_valid():
         form.save(commit=False).save(update_fields=[*HEALTH_FIELDS, "updated_at"])
-        audit.record(request, "service.health_check", target=app, detail={"configured": bool(app.healthcheck)})
+        audit.record(request, "service.health_check", target=app, detail={"configured": bool(app.healthcheck or app.probes), "probes": sorted(app.probes)})
         messages.success(request, "Health check settings saved. Deploy the service to apply them.")
         return redirect("deployments:health_checks", pk=pk)
     return render(request, "deployments/health_checks.html", {"app": app, "form": form})
@@ -389,9 +394,17 @@ def volumes(request, pk):
         if not database_mounts_valid(app, mounts.mounts):
             messages.error(request, "Keep the original writable data volume mounted at the database data path.")
             return redirect("deployments:volumes", pk=pk)
-        if Application.objects.filter(pk=pk, updated_at=app.updated_at).update(
-            volumes=mounts.mounts, updated_at=timezone.now(),
-        ):
+        try:
+            with transaction.atomic():
+                app.volumes = mounts.mounts
+                admit(app)
+                changed = Application.objects.filter(pk=pk, updated_at=app.updated_at).update(
+                    volumes=app.volumes, updated_at=timezone.now(),
+                )
+        except PolicyError as exc:
+            messages.error(request, str(exc))
+            return redirect("deployments:volumes", pk=pk)
+        if changed:
             audit.record(request, "service.volumes", target=app, detail={"mount_count": len(mounts.mounts)})
             messages.success(request, "Volumes saved. Deploy the service to apply the changes.")
         else:
@@ -541,10 +554,17 @@ def delete_service(request, pk):
             remove_volumes = request.POST.get("remove_volumes") in {"1", "on"}
             try:
                 with transaction.atomic():
+                    lock_scope(app.scope_id)
+                    if app.rollouts.filter(finished=False).exists():
+                        raise PolicyError("Finish the staged deployment first.")
+                    if app.job_runs.filter(finished_at=None).exists():
+                        raise PolicyError("Wait for active jobs to finish or cancel them first.")
                     job = Deployment.objects.create(
                         application=app, operation=Deployment.Operation.DELETE,
                         spec={"delete_volumes": volumes if remove_volumes else None},
                     )
+            except PolicyError as exc:
+                messages.error(request, str(exc))
             except IntegrityError:
                 messages.error(request, "This service already has an operation in progress.")
             else:
@@ -608,8 +628,8 @@ def _queue(request, pk, operation, *, target=None):
     app = get_object_or_404(Application, pk=pk)
     try:
         job = queue_deployment(app, operation, target=target)
-    except DeploymentConflict:
-        messages.error(request, "This application already has a deployment in progress.")
+    except DeploymentConflict as exc:
+        messages.error(request, str(exc) or "This application already has a deployment in progress.")
         return redirect("deployments:detail", pk=pk)
     except DeploymentQueueError:
         messages.error(request, "Could not queue deployment.")
@@ -685,7 +705,7 @@ def runtime_stream(request, pk):
         service = owned_service(orchestrator, app)
         if service is None:
             return JsonResponse({"error": "No Swarm service found."}, status=404)
-        return JsonResponse({"output": runtime_tail(orchestrator, service.id)})
+        return JsonResponse({"output": runtime_tail(orchestrator, service.id, app)})
     except OrchestratorError:
         return JsonResponse({"error": "Runtime logs are temporarily unavailable."}, status=503)
 

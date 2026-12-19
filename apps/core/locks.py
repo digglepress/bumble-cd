@@ -1,7 +1,7 @@
 """Cross-process locks for operations that must be globally serialized.
 
 A module-level ``threading.Semaphore`` only limits one gunicorn worker. These
-locks live in the data directory, so every web and worker process shares them.
+locks use the local data directory or dedicated PostgreSQL sessions in HA mode.
 """
 
 from __future__ import annotations
@@ -19,6 +19,29 @@ class LockBusy(RuntimeError):
 
 @contextmanager
 def operation_lock(name: str):
+    if settings.HA:
+        import hashlib
+
+        from django.db import connections
+
+        # A dedicated session owns the lock, independent of request transaction lifetimes.
+        key = int.from_bytes(
+            hashlib.sha256(("waggle:" + name).encode()).digest()[:8], "big", signed=True
+        )
+        session = connections["default"].copy()
+        try:
+            with session.cursor() as cursor:
+                cursor.execute("SELECT pg_try_advisory_lock(%s)", [key])
+                if not cursor.fetchone()[0]:
+                    raise LockBusy(name)
+
+                def heartbeat():
+                    cursor.execute("SELECT 1")
+
+                yield heartbeat
+        finally:
+            session.close()
+        return
     path = Path(settings.LOCK_DIR) / f"{name}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)

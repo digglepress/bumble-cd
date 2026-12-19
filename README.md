@@ -32,7 +32,7 @@ The installer (`deploy/install.sh`) supports:
 - **Docker Swarm (between manager and worker nodes only — restrict to your private network or node IPs):**
   - `2377/tcp` — Swarm cluster management
   - `7946/tcp` and `7946/udp` — node communication
-  - `4789/udp` — VXLAN overlay network (`paas_proxy`)
+  - `4789/udp` — VXLAN overlay networks (environment networks and `paas_proxy`)
 
 ---
 
@@ -149,6 +149,13 @@ npx playwright install chromium
 npm run test:lab
 ~~~
 
+To narrow a diagnostic run, use `npm run test:lab -- --storage-only` for
+PostgreSQL backups and restores, optionally followed by `garage` or `silo`.
+Use `npm run test:lab -- --replica-failure` for a two-worker placement and
+recovery test. Use `npm run test:lab -- --ops-only` for a retained volume
+round trip, a multi-service Stack, shared file, staged traffic split and
+promotion, and a global workload. CI runs the complete workflow.
+
 The test checks the lab labels, Docker image, node count and loopback binding
 before signing in with the generated lab administrator. It loads the test
 images into the nested engines and runs Traefik on the manager's internal
@@ -159,8 +166,11 @@ Each run creates a project, deploys two web replicas, exercises domain updates,
 restarts and stops the service, and deploys PostgreSQL on a worker. It checks
 the terminal and file browser, exercises the PostgreSQL manager and restores
 backups from both Garage and SILO after moving the local archives aside.
-Each restore uses a new database and verifies that the original is unchanged. The manager temporarily accepts
-tasks during proxy setup and backup testing. A successful run leaves the
+Each restore uses a new database and verifies that the original is unchanged. The lab temporarily activates the
+manager so the web, worker and proxy containers can join the private overlays.
+The test verifies short DNS names, isolation between environments, placement
+labels, resource reservations, per-replica recovery and readiness routing.
+It restores the manager's original availability on exit. A successful run leaves the
 three nodes, dashboard, test records, backups and volumes available for
 inspection, with the test services scaled to zero. Repeat runs consume disk
 space. Use this workflow only on a dedicated local test lab.
@@ -329,6 +339,395 @@ Set the service’s initial health check in the **Health checks** section during
 Add mounts in the **Volumes** section during creation or the service’s **Volumes** tab afterward. Named volumes retain their service-scoped names and can use a Docker volume driver. Bind mount paths must exist on every eligible Swarm node. Temporary memory mounts can have a size limit. Removing a mount edits the service configuration and leaves stored data intact.
 
 Set runtime environment variables and attach existing Swarm secrets during creation or from **Environment Variables**. Waggle stores variable values encrypted. Swarm secrets are mounted as files in `/run/secrets`. Deploy the service after changing either setting.
+
+### Environment networking
+
+New environments use a dedicated, attachable Swarm overlay. Waggle creates it
+on first deployment. For example, an API can use `postgres:5432` in both
+Staging and Production and each resolves to the database in its own environment.
+Copy the address from the environment resource list. Waggle adds `.internal`
+to reserved names such as `web`, `worker` and names beginning with `waggle-`.
+Existing canonical service names continue to work within the environment.
+
+The Waggle manager's web and worker containers join private overlays for
+management, probes and backups. The installer-managed Traefik container joins
+an overlay when a service needs routing. Public domains still use the edge.
+Services sharing an overlay can reach each other's listening ports. Use
+separate environments for workloads that need separate networks.
+
+Existing environments keep the shared network and their services keep running
+after migration. To move one, first refresh the installer-managed Compose
+files and containers for web, worker and the edge. The manager must accept
+overlay attachments. A custom global Swarm proxy does not support automatic
+private network attachment. Keep that environment shared until the standard
+Compose edge is available. Review cross-environment dependencies and schedule
+downtime. Stop the environment's services, open **Network & quotas**, change
+the mode, confirm and save. Redeploy dependencies before their consumers.
+The change leaves existing volumes and backup history in place.
+
+### Scheduling and quotas
+
+Under **Servers → server → Placement labels**, enter labels such as
+`region=lagos, zone=a, storage=ssd`. Label changes take effect in Swarm
+immediately and can reschedule running tasks. Waggle preserves system labels.
+
+Under **Service configuration → Scheduling**, set CPU and memory reservations
+per replica. A reservation tells Swarm how much capacity a replica needs.
+The Docker limits cap its consumption. A reservation cannot exceed that limit.
+Choose eligible node roles, require matching labels, spread replicas across
+a label such as `zone`, or cap replicas per node. Spreading is a preference.
+A hard cap needs enough eligible nodes and uses stop-first rolling updates.
+Managed resources remain pinned to their storage node. Redeploy to apply edits.
+
+Use **Network & quotas** to cap service count, CPU in millicores, memory
+in MiB and named volume count. Leave a field blank for unlimited allocation.
+Zero prevents new allocation of that resource. A CPU or memory quota requires
+a matching limit on every service. Waggle multiplies limits by replica count
+and charges the largest saved, queued or running allocation per service.
+A smaller draft only frees running capacity after rollout or stop. Saved
+services count even when stopped. Stack plans and applies check the entire
+batch. The volume quota counts named mounts in service configurations.
+Disk bytes, bind mounts and volumes retained after removal are outside this quota.
+
+Owners have access by default. Grant **Manage environment policies** or
+**Manage node labels** and the relevant project or server view permission
+to delegate these settings.
+
+### One-off and scheduled jobs
+
+Open **Jobs** on a Git or Docker image service. Choose **New job**, enter a
+unique name, a timeout in seconds and a shell command, then save it. Leave
+the schedule empty to run it manually. Use **Run now** to start a run, or
+enter a five-field cron schedule in UTC. For example, `0 6 * * 1-5` runs at
+06:00 UTC from Monday through Friday. The fields are minute, hour, day of
+month, month and day of week. Use numeric values, lists, ranges and steps
+such as `*/15 * * * *`. Use 0 or 7 for Sunday. When both day fields are
+restricted, either match triggers a run.
+
+* A job starts one Swarm task with `/bin/sh -c`. The image must include
+  a shell. It uses the running image reference and the last successful
+  deployment's environment, user, working directory, placement, resource
+  limits and network. It has no service mounts, public routes, discovery
+  aliases or published ports. Draft changes take effect after deployment.
+  A job can still modify databases and other resources reachable with the
+  deployed credentials.
+* Saving or resuming a schedule activates it from the next matching UTC minute.
+  Pause stops future scheduled runs. Manual runs are still available.
+  The worker skips overlapping runs, stopped services, deployments in
+  progress and runs that exceed quotas. Each active job counts as one service
+  and one replica's CPU and memory until cleanup. Missed minutes are not
+  replayed when the worker comes back. Queued runs expire after five minutes.
+* The worker checks progress about every five seconds. The timeout covers
+  startup and execution, and is enforced while the worker and Swarm manager
+  are reachable. Cancellation and timeout remove the job. Neither reverses
+  earlier changes. Waggle does not automatically retry a failed command.
+  Check its effects before rerunning it. Finish or cancel all active jobs
+  before deleting their parent service.
+* **Run history** shows active runs and up to 50 recent results. Finished
+  runs are retained for 14 days, including after deleting a job definition.
+  **View output** shows the submitted command and up to the last 200 log
+  lines (32,768 characters). Commands and output are encrypted in Waggle's
+  database. Avoid embedding or printing secrets. They can appear in Docker
+  metadata and logs or be read by authorized operators.
+* Staff need **View services**, **Use service terminal** and **Manage jobs**.
+  Scheduled runs use the last editor or the operator who resumed the schedule.
+  The controller checks access again during execution. Revoking access
+  stops future dispatch and requests cleanup of active jobs.
+
+Run `npm run test:lab -- --jobs-only` in `frontend/` against a disposable
+three-node lab to check job output, failure, cancellation, scheduling and
+cleanup while the serving task stays in place.
+
+### Monitoring and replica scaling
+
+Open **Monitoring** in the sidebar to check CPU, memory, root filesystem use,
+node availability and unreserved scheduling capacity. A service's **Monitoring**
+tab shows CPU and memory by replica, traffic through the edge, network rates
+and recent health, replica and scaling events. Choose the last 15 minutes,
+hour or six hours. The worker samples about every 30 seconds and prunes
+samples older than six hours hourly. Missing readings appear as gaps.
+
+* The worker reads host CPU and memory from Linux and root disk use from
+  the filesystem visible to the collector. Containers sharing a kernel or disk
+  may report the same host totals. Network rates cover measured Waggle
+  containers. CPU for a service is in millicores (1,000 m is one core).
+* Remote sampling uses the same pinned SSH access as probes. Refresh the
+  restricted SSH guard on lab workers. No monitoring agent is required.
+* For HTTP statistics, refresh the installer-managed Traefik Compose
+  configuration. The worker reads the [Traefik service metrics](https://doc.traefik.io/traefik/reference/install-configuration/observability/metrics/)
+  on loopback inside the edge container. No metrics port is published.
+  Request rate, mean response time and the share of HTTP 5xx responses
+  are computed from successive samples. Idle routes have no response time.
+* Cluster monitoring requires server view access. Service monitoring uses
+  service view access and the same managed resource assignments as the overview.
+
+**Scaling** is available on stateless Git and Docker image services with no
+mounts. Use automatic recovery and a running deployment. Owners can delegate
+the **Manage scaling** permission separately. Existing services remain manual.
+
+1. Set CPU and/or memory limits in the service configuration and deploy them.
+2. In **Scaling**, choose **Automatic**, set minimum and maximum replicas
+   and enter a target percentage for at least one deployed limit.
+3. Save the policy. Review the current target, readings and scaling history.
+   For example, a 70% CPU target on a 500 m limit means 350 m per replica.
+
+Waggle uses the higher demand from CPU and memory. It compares average
+usage per replica with the selected targets and ignores fluctuations within
+10%. The default increase is at most two replicas per change, with at least
+30 seconds between changes. Downscaling removes one replica after five
+minutes of sustained lower demand by default. Explicit bounds take priority.
+Quotas are checked before reserving capacity. A decrease frees the previous
+allocation only after Swarm confirms convergence.
+
+Scaling waits for a healthy, converged deployment and recent readings from
+every running replica. Recovery pauses, stopped services, incompatible
+deployments and missing metrics suspend automatic scaling. To turn it off,
+select **Manual** and save a replica count. This changes the running target.
+The next deployment starts from its saved replica count. An enabled automatic
+policy resumes once that deployment is healthy and fresh readings arrive.
+Stack definitions and deployment snapshots are unchanged.
+
+Run `npm run test:lab -- --scaling-only` in `frontend/` against a disposable
+three-node lab to exercise monitoring, scale-up, routing and stabilization.
+
+### Service recovery and advanced health checks
+
+The Waggle worker checks the cluster every 15 seconds. It compares each service
+with its **last successful deployment**. Editing a service or a Stack leaves the
+running configuration alone until you deploy. Docker Swarm continues to schedule
+tasks and replace crashed containers.
+
+Choose a **Recovery policy** on the service overview. Owners can delegate this
+setting with the `services.reconcile` permission. Resource assignments still apply.
+
+| Policy | Behaviour |
+| --- | --- |
+| Automatic | Restore replica counts, CPU and memory limits, configured reservations and Waggle routing labels. Report changed placement for operator review. Replace a replica after repeated startup or liveness failures. Default for new services. |
+| Monitor only | Report drift and probe results without modifying the Swarm service. Default for services present at upgrade. |
+| Paused | Suspend drift recovery. Configured probes still protect routed traffic. |
+
+Waggle respects stopped services, zero replicas, maintenance and active rollouts.
+It recreates a missing service only when the applied image is pinned by digest,
+there are no mounts or managed resources, and all nodes are available. Unexpected
+ownership, image or revision changes require review. Automatic repairs back off
+for 30, 60 and 120 seconds. After three unsuccessful attempts, resolve the cause
+and use **Retry recovery**. Errors go to the configured notification webhook.
+
+The service overview shows recent events and probe states. **Cluster → Cluster
+events** also shows node changes and manager connectivity. Events are retained
+for 14 days. A deployment left queued for five minutes can be requeued. Waggle
+marks an interrupted running job failed only after its worker lock is free.
+
+Each advanced check supports **HTTP**, **HTTPS**, **TCP** or **Command**, with
+its own delay, interval, timeout and consecutive pass/fail thresholds.
+
+| Check | Effect |
+| --- | --- |
+| Startup | Gates traffic and the other probes until the task starts successfully. Runs once per task until it passes. |
+| Readiness | Removes unready replicas from Waggle's public routes, then adds them back when ready. Private Swarm DNS clients bypass this filter. |
+| Liveness | In Automatic mode requests replacement of the failed replica only. |
+
+Startup or liveness takes over from the Docker image or custom health check.
+Readiness alone leaves Docker health checks in place. Deployments wait for all
+configured checks and follow the control plane's automatic rollback setting.
+Allow enough convergence time for startup and consecutive successes.
+
+Network checks target the replica on the proxy overlay. HTTP status 200–399
+passes. The optional Host is used for the HTTP header and HTTPS certificate
+verification. Commands run inside the replica and need `/bin/sh` and `timeout`.
+Remote commands and replacement require a worker with pinned SSH access.
+Use commands without embedded credentials.
+
+**Upgrades.** Apply the updated worker and Traefik Compose definitions before
+enabling startup or readiness on a routed service. Both must share the
+`waggle-routes` volume on the same manager, mounted read-only for Traefik at
+`/etc/traefik/dynamic`. The worker uses `WAGGLE_READINESS_DIR=/run/waggle-routes`.
+The standard installer configures this. A multi-manager edge needs a shared
+directory across all ingress nodes. If the worker is offline, Traefik retains
+its last published targets. Refresh any separately installed restricted SSH
+guard from `apps/deployments/terminal-guard.sh` to support probes.
+
+### Global workloads and deployment order
+
+Choose **Global workload** before the first deployment to run one task on each
+eligible Swarm node. Placement rules still apply. Global workloads cannot use a
+per-node replica cap or a fixed CPU or memory quota for the environment. Stopping
+one removes its Swarm service and keeps the Waggle configuration. Deploy to
+resume. **Recreate on deploy** stops all old replicas before starting new ones.
+Expect downtime when using this option.
+
+### Operations for Owners
+
+Open **Operations** in the sidebar. These tools are restricted to Owners in
+both the dashboard and `/api/ui/v1/operations/`. Apply the database migrations
+and restart the web and worker processes together on upgrade. Existing services
+start in monitor-only mode and keep their current networks until explicitly
+changed.
+
+#### Shared values
+
+Create a configuration value or secret at installation, project or environment
+scope. Bind it explicitly to a Git or Docker image service using an environment
+key or a file path under `/run/secrets/`. Prefer a file for credentials. Processes
+with access to the container can read its environment and mounted files. Grant
+service editing, jobs and terminal access accordingly.
+
+Values and deployment snapshots are encrypted in Waggle's database. Each
+deployment pins a version. Rotation or restoration creates a new version.
+Choose whether to deploy affected services immediately. Removing a reference
+takes effect on the next deployment. Earlier deployment snapshots and Swarm
+secret versions can still be needed for rollback. Revoke retired credentials
+at the issuing system.
+
+#### Volumes
+
+Create a retained volume on a ready node. Attach it at an unused absolute
+path on a stopped, single-replica application, then deploy. Waggle pins the
+service to the volume's node and verifies the volume identity before deployment.
+Removing the application preserves the retained volume. Volumes managed by
+database templates keep their existing backup and restore workflow.
+
+Use **Measure usage** for disk usage. Stop writers before snapshot, detach or migration.
+Snapshots are compressed file archives in `WAGGLE_DATA_DIR/volume-archives`.
+Protect this directory as application data, budget space for copies and back
+it up separately. Restore verifies the archive checksum and creates a fresh
+volume. A move copies the data to the selected node, keeps the original under
+a separate name and requires a fresh deployment. Detach additional volumes
+before moving. Remote nodes require a pinned administrative SSH connection.
+The helper runs `alpine:3.22` on the selected node.
+
+The default driver is `local`. Operators can allow installed Docker volume
+plugins with `WAGGLE_VOLUME_DRIVERS` (comma separated) or define profiles
+through `WAGGLE_VOLUME_PROFILES`. For example, the following NFS profile
+requires storage that provisions a distinct export directory for each
+generated volume name. Configure the same profiles on all managers.
+
+~~~dotenv
+WAGGLE_VOLUME_PROFILES='{"team-nfs":{"driver":"local","options":{"type":"nfs","o":"addr=192.0.2.12,rw","device":":/team/{volume}"}}}'
+~~~
+
+#### Stack plans and Git sync
+
+Under **Stack plans**, select one environment, paste a manifest and generate
+a plan. Check the target, operations, images, replica counts and domains
+before applying. This workflow coexists with reusable single-service Stacks.
+
+~~~yaml
+apiVersion: waggle.io/v1
+kind: Stack
+metadata:
+  name: storefront
+services:
+  web:
+    image: nginx:alpine
+    replicas: 2
+    port: 80
+    resources: {cpu: 250m, memory: 64Mi}
+    health:
+      readiness: {path: /}
+    autoscaling: {minReplicas: 1, maxReplicas: 4, targetCPU: 70}
+    environment:
+      REGION: "east"
+  worker:
+    image: alpine:3.22
+    command: ["sleep", "86400"]
+~~~
+
+Swarm images require a matching registry connection. Set `registry` to its
+numeric ID when more than one connection matches. Use `domains` for a list
+of hostnames. Managed databases use a template and a ready Swarm node ID,
+for example `cache: {template: redis, node: "your-node-id"}`. Database
+credentials are generated on installation. The node and engine stay fixed.
+Grant shared values separately. Keep credentials out of Git.
+
+A manifest supports 1–25 services and up to 64 KiB of YAML. Duplicate keys,
+tags, aliases, anchors and expression interpolation are rejected. Stack names
+are unique per environment. Waggle rejects adoption of unrelated services
+and retains services omitted from an update. Plans expire after 24 hours.
+Only the latest plan can be approved. Swarm deployments are queued after the
+configuration transaction commits. Follow each deployment link for results.
+
+For Git sync, put `waggle.yaml` at the repository root. Connect the branch,
+environment and matching Stack name. The controller checks the branch every
+minute and verifies the commit again at approval. Approval is required by
+default. Enabling automatic deployment gives writers on the selected branch
+control over these workloads. Disconnecting leaves deployed services in place.
+
+#### Staged deployments
+
+Save the new configuration of a running, stateless Git or image service.
+Keep its port, network and root domains unchanged. Use replicated mode without
+mounts, automatic scaling or command probes. Reserve enough capacity for both
+versions. Use the Compose edge with the private metrics endpoint and file
+provider enabled.
+
+Start a candidate with zero public traffic. Waggle checks the revision using
+the configured probes or a TCP probe on the service port. Promote directly
+for blue-green deployment or choose 5%, 10%, 25%, 50% or 100% for a canary.
+Promotion is manual. While staging, a failed health check, loss of required
+traffic metrics or a 5xx rate at or above the threshold (default 5% after
+at least 10 requests) withdraws the candidate. **Abort** also returns traffic
+to the stable service. Promotion temporarily directs traffic to the candidate
+while the primary service rolls out. Review the deployment log if it fails.
+
+#### Optional high-availability configuration
+
+The default remains one control plane with SQLite and a local queue.
+[deploy/ha.yml](deploy/ha.yml) is an opt-in Compose overlay for operators who
+already have a redundant Swarm manager group, PostgreSQL, persistent Redis,
+a shared filesystem, and a load balancer with managed TLS. It does not
+provision these dependencies or migrate an existing SQLite database.
+
+1. Back up the database, data directory and secret key. Provision the external
+   Docker volume `waggle-ha-data` on each manager backed by the same writable
+   filesystem with coherent reads and atomic rename. Keep `waggle-routes`
+   local to each manager. Use the same application version and secret key.
+2. Configure `WAGGLE_DATABASE_URL` for PostgreSQL, `WAGGLE_REDIS_URL` for the
+   shared broker and `WAGGLE_SHARED_DATA=1` on every manager. The overlay sets
+   `WAGGLE_HA=1`. Use a session-preserving PostgreSQL connection for advisory
+   locks. Run migrations and collect static files once on the primary before
+   bringing up replicas. Keep the HA overlay enabled for upgrades. The single-host
+   upgrade agent does not manage this topology. From the deploy directory with the release image
+   available, run the first command on one manager and the second on each.
+
+~~~bash
+docker compose -f docker-compose.yml -f ha.yml run --rm --no-deps -e WAGGLE_SKIP_MIGRATE=0 web true
+docker compose -f docker-compose.yml -f ha.yml up -d --no-build
+~~~
+
+3. Start the Compose edge on each manager, check `/readyz`, and verify an
+   application route on every ingress before sending traffic. Every worker
+   maintains local overlay membership and mirrors shared routes to its local
+   Traefik volume. A PostgreSQL session lock elects one controller. Standbys
+   retry every ten seconds. Worker tasks share the Redis queue. Test leader
+   handover and database, broker, filesystem and ingress failure in staging.
+   HTTP metrics currently cover the elected controller's local edge. Use a
+   single active ingress for traffic-based decisions until metrics from all
+   ingress nodes are aggregated.
+
+#### Optional Kubernetes target
+
+Set `WAGGLE_KUBE_API` to an HTTPS Kubernetes API endpoint and
+`WAGGLE_KUBE_NAMESPACE` to a dedicated, existing namespace. Mount the
+service account token and CA certificate read-only at `WAGGLE_KUBE_TOKEN_FILE`
+and `WAGGLE_KUBE_CA_FILE`. The account needs get, create and patch for
+Secrets, Services and Deployments in that namespace. Configure pull access
+and namespace quotas on the cluster.
+
+Select **Kubernetes** when generating a new Stack plan. This initial target
+supports internal image services, resource limits, probes and environment
+variables. It performs server-side dry runs, checks ownership and updates
+objects with a resource version precondition. Apply reports API acceptance.
+Check pod readiness in the target cluster. Kubernetes writes are sequential,
+so review any partial result before retrying. Removed entries are retained.
+Git sync, managed databases, volume management, public routes, autoscaling
+and service lifecycle controls remain Swarm features.
+
+To exercise the Kubernetes API locally, run
+`WAGGLE_TEST_K3S=1 python manage.py test tests.test_kubernetes_live` with a
+local Docker engine. This starts a disposable agentless K3s container, tests
+creation and updates with a namespace-scoped account and removes the container.
+It does not use your kubeconfig or start application pods.
 
 ### `deploy/install.sh` Flags
 

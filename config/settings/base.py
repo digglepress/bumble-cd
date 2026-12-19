@@ -6,6 +6,7 @@ image runs in development, in CI and in production without edits.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -196,6 +197,19 @@ DOCKER_URL = env("WAGGLE_DOCKER_URL") or None
 DOCKER_TIMEOUT = env_int("WAGGLE_DOCKER_TIMEOUT", 30)
 
 #: Overlay network shared by the edge proxy and every application.
+READINESS_DIR = env("WAGGLE_READINESS_DIR", "")
+LOCAL_ROUTES_DIR = env("WAGGLE_LOCAL_ROUTES_DIR", "")
+VOLUME_PROFILES = json.loads(env("WAGGLE_VOLUME_PROFILES", "{}"))
+VOLUME_DRIVERS = ("local", *filter(None, env("WAGGLE_VOLUME_DRIVERS", "").split(",")), *VOLUME_PROFILES)
+HA = env_bool("WAGGLE_HA")
+REDIS_URL = env("WAGGLE_REDIS_URL")
+if HA and not (database_url and REDIS_URL and env("WAGGLE_DATA_DIR") and env_bool("WAGGLE_SHARED_DATA")):
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured("HA requires PostgreSQL, Redis and a shared WAGGLE_DATA_DIR with WAGGLE_SHARED_DATA=1.")
+KUBE_API = env("WAGGLE_KUBE_API", "")
+KUBE_NAMESPACE = env("WAGGLE_KUBE_NAMESPACE", "waggle")
+KUBE_TOKEN_FILE = env("WAGGLE_KUBE_TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token")
+KUBE_CA_FILE = env("WAGGLE_KUBE_CA_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 PROXY_NETWORK = env("WAGGLE_PROXY_NETWORK", "paas_proxy")
 
 #: Prefix for every Docker object Waggle creates. Lets Waggle own its namespace.

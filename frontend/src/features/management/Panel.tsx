@@ -1,3 +1,4 @@
+import { ProbeEditor, probesSchema } from './ProbeEditor';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -289,7 +290,7 @@ function sectionId(title: string) {
 }
 
 function fullWidthField(item: Field) {
-  return ['variables', 'submodule_connections', 'container_init'].includes(item.name);
+  return ['variables', 'submodule_connections', 'container_init', 'probes'].includes(item.name);
 }
 
 function ServiceSections({ section, initialMounts, renderField, children }: {
@@ -396,6 +397,18 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
   }
 
   function renderField(item: Field) {
+    if (item.name === 'probes') {
+      const raw = String(fieldValue(item) || '{}');
+      let decoded: unknown;
+      try { decoded = JSON.parse(raw); } catch { decoded = null; }
+      const parsed = probesSchema.safeParse(decoded);
+      return (
+        <WaggleStack key={item.name} gap="sm">
+          {item.errors[0] && <WaggleText size="sm" c="red" role="alert">{item.errors[0]}</WaggleText>}
+          <ProbeEditor value={parsed.data ?? {}} onChange={value => update('probes', JSON.stringify(value))} />
+        </WaggleStack>
+      );
+    }
     if (item.name === 'variables') {
       return (
         <WaggleStack key={item.name} gap="sm">

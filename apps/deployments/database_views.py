@@ -32,6 +32,7 @@ from apps.deployments.models import (
     Environment,
 )
 from apps.deployments.queueing import DeploymentConflict, DeploymentQueueError, queue_deployment
+from apps.deployments.scheduling import PolicyError, admit
 from apps.deployments.views import staff_required
 from orchestrator.errors import OrchestratorError
 
@@ -99,12 +100,16 @@ def configure(request, env_id, engine_id):
                 environment[engine.root_key] = secrets.token_urlsafe(32)
             try:
                 with transaction.atomic():
-                    app = Application.objects.create(
+                    app = Application(
                         scope=scope, slug=values["slug"], image=engine.image, port=engine.port,
                         database_engine=engine_id, database_node_id=values["node"], environment=environment,
                         volumes=[{"name": "data", "target": engine.data_path, "read_only": False}],
                         healthcheck=engine.healthcheck, health_start_period=90,
                     )
+                    admit(app)
+                    app.save()
+            except PolicyError as exc:
+                form.add_error(None, str(exc))
             except IntegrityError:
                 form.add_error("slug", "This service name is already in use.")
             else:

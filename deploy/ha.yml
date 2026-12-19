@@ -1,0 +1,18 @@
+# Optional overlay for externally provisioned HA installations.
+# Run one Compose project per Swarm manager alongside edge-caddy.yml.
+# Provide WAGGLE_DATABASE_URL, WAGGLE_REDIS_URL and WAGGLE_SHARED_DATA=1 in .env.
+services:
+  web:
+    environment:
+      WAGGLE_HA: "1"
+      WAGGLE_SKIP_MIGRATE: "1"
+  worker:
+    environment:
+      WAGGLE_HA: "1"
+      WAGGLE_READINESS_DIR: /var/lib/waggle/routes
+      WAGGLE_LOCAL_ROUTES_DIR: /run/waggle-routes
+
+volumes:
+  waggle-data:
+    name: waggle-ha-data
+    external: true

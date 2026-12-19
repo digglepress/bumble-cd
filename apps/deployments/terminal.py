@@ -88,7 +88,7 @@ def ssh_options(node_id, cluster_id):
     return None
 
 
-def run_terminal(orchestrator, app, task_id, command):
+def run_terminal(orchestrator, app, task_id, command, *, probe_timeout=None, replace=False):
     task = next((item for item in select_tasks(orchestrator, app) if item.id == task_id), None)
     if not task:
         raise TerminalError("This replica is not running. Refresh and select another replica.")
@@ -96,12 +96,30 @@ def run_terminal(orchestrator, app, task_id, command):
     if not swarm or not swarm.control_available:
         raise TerminalError("Terminal access requires a Swarm manager.")
     args = [task.node_id, task.service_id, task.id, task.container_id, command]
+    if replace:
+        args.append("replace")
+    elif probe_timeout is not None:
+        args.append(str(probe_timeout))
     if task.node_id == swarm.node_id:
         return _run_local(args)
     ssh = ssh_options(task.node_id, swarm.cluster_id)
     if not ssh:
         raise TerminalError("This worker has no SSH credentials with a pinned host key.")
     return _run_ssh(ssh, args)
+
+
+def node_stats(node_id, swarm):
+    args = [node_id, "-", "-", "-", "usage", "stats"]
+    if node_id == swarm.node_id:
+        result = _run_local(args)
+    else:
+        ssh = ssh_options(node_id, swarm.cluster_id)
+        if not ssh:
+            raise TerminalError("Missing pinned SSH access.")
+        result = _run_ssh(ssh, args)
+    if result["exit_code"] or result["truncated"]:
+        raise TerminalError("Node statistics unavailable.")
+    return result["output"]
 
 
 def _run_local(args):
@@ -136,8 +154,9 @@ def _run_local(args):
 
 def _run_ssh(options, args):
     if options.restricted:
-        encoded = base64.b64encode(args[-1].encode()).decode()
-        command = shlex.join(["waggle-terminal", *args[:-1], encoded])
+        encoded = base64.b64encode(args[4].encode()).decode()
+        protocol = "waggle-probe" if len(args) == 6 else "waggle-terminal"
+        command = shlex.join([protocol, *args[:4], encoded, *args[5:]])
     else:
         sudo = [] if options.user == "root" else ["sudo", "-n"]
         command = shlex.join([*sudo, "sh", "-c", GUARD.read_text(), "waggle-terminal", *args])

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Activity, Boxes, RefreshCw, SearchX, Server as ServerIcon } from 'lucide-react';
 import { z } from 'zod';
 
+import { Events, eventsSchema, useRuntimeRefresh } from '@/features/services/Runtime';
 import { errorDescription, useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
 import { useUrlFilter } from '@/lib/hooks';
@@ -12,6 +13,7 @@ import {
 } from '@/ui';
 
 const cluster = z.object({
+  events: eventsSchema.optional(),
   ready: z.boolean(),
   nodes: z.array(z.object({
     id: z.string(), hostname: z.string(), role: z.string(), state: z.string(), availability: z.string(),
@@ -22,6 +24,7 @@ const servers = z.array(z.object({ id: z.number(), name: z.string(), status: z.s
 
 export function Cluster() {
   const { data, error, loading, refreshing, reload } = useResource('cluster/', cluster);
+  useRuntimeRefresh(!!data?.events && !refreshing, reload);
   const readyNodes = data?.nodes.filter((node) => node.state === 'ready').length ?? 0;
   const managers = data?.nodes.filter((node) => node.role === 'manager').length ?? 0;
   const workers = data?.nodes.filter((node) => node.role !== 'manager').length ?? 0;
@@ -163,6 +166,7 @@ export function Cluster() {
               </div>
             )}
           </Section>
+          {data.events && <Events events={data.events} cluster />}
         </>
       )}
     </div>

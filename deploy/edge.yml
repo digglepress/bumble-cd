@@ -20,6 +20,7 @@ services:
         mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - waggle-routes:/etc/traefik/dynamic:ro
     networks:
       - proxy
     deploy:
@@ -28,6 +29,10 @@ services:
         constraints: [node.role == manager]
       update_config:
         order: stop-first
+
+volumes:
+  waggle-routes:
+    external: true
 
 networks:
   proxy:

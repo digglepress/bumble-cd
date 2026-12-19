@@ -1,5 +1,5 @@
-import { Link } from 'react-router-dom';
-import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   AlertTriangle, ArrowRight, Check, CheckCircle2, CircleSlash, Copy, Download,
   Inbox, RefreshCw, Search, ShieldAlert, WrapText,
@@ -7,7 +7,7 @@ import {
 
 import {
   WaggleAlert, WaggleAnchor, WaggleButton, WaggleCard, WaggleGroup, WaggleModal,
-  WaggleProgress, WaggleSimpleGrid, WaggleSkeleton, WaggleStack, WaggleText, WaggleTextInput, WaggleTitle,
+  WaggleNativeSelect, WaggleProgress, WaggleSimpleGrid, WaggleSkeleton, WaggleStack, WaggleText, WaggleTextInput, WaggleTitle,
 } from './primitives';
 
 /* ------------------------------- Headers ------------------------------- */
@@ -648,8 +648,30 @@ export function ResourceTabs({ items, label = 'Resource sections' }: {
   items: ResourceTab[];
   label?: string;
 }) {
+  const navigate = useNavigate();
+  const strip = useRef<HTMLElement>(null);
+  const active = items.find(item => item.current)?.href;
+  useLayoutEffect(() => {
+    const container = strip.current;
+    const tab = container?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!container || !tab) return;
+    const reveal = () => {
+      const bounds = container.getBoundingClientRect();
+      const selected = tab.getBoundingClientRect();
+      if (selected.left < bounds.left || selected.right > bounds.right) {
+        container.scrollLeft += selected.left - bounds.left - (bounds.width - selected.width) / 2;
+      }
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [active]);
   return (
-    <nav className="wg-tabs" aria-label={label}>
+    <nav ref={strip} className="wg-tabs" aria-label={label}>
+      <WaggleNativeSelect className="wg-tab-picker" aria-label={label} value={active ?? ''}
+        data={items.map(item => ({ value: item.href, label: item.label }))}
+        onChange={event => void navigate(event.currentTarget.value)} />
       {items.map((item) => (
         <Link key={item.href} className="wg-tab" to={item.href} aria-current={item.current ? 'page' : undefined}>
           {item.label}
