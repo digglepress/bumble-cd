@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 
+import { NodeLabels } from './NodeLabels';
 import { useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
 import {
@@ -12,6 +13,7 @@ import {
 
 const schema = z.object({
   name: z.string(), address: z.string(), status: z.string(), role: z.string(), availability: z.string(),
+  can_label: z.boolean().optional(),
   can_bootstrap: z.boolean(), is_local: z.boolean(), busy: z.boolean(), has_node: z.boolean(),
   memory_limit: z.number().nullable(), error: z.string(),
   steps: z.array(z.object({ name: z.string(), state: z.string() })),
@@ -121,6 +123,8 @@ export function ServerDetail({ bootstrap }: { bootstrap: Bootstrap }) {
                 )}
               </WaggleCard>
             </Section>
+
+            {data.can_label && data.has_node && <NodeLabels key={bootstrap.id} path={'servers/' + bootstrap.id + '/labels/'} csrf={bootstrap.csrf} />}
 
             {!data.is_local && !data.busy && (
               <Section title="Removal">

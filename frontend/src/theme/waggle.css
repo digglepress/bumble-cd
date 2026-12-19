@@ -1757,7 +1757,7 @@ a.wg-list-title:hover {
   gap: 4px;
   overflow-x: auto;
   scrollbar-width: none;
-  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  scroll-padding-inline: 12px;
 }
 
 .wg-tabs::-webkit-scrollbar {
@@ -3783,12 +3783,31 @@ html[data-theme="dark"] .wg-toolbar {
 }
 
 .wg-tabs {
-  gap: 6px;
+  gap: 4px;
+}
+
+.wg-tab-picker {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .wg-tabs .wg-tab {
+    display: none;
+  }
+
+  .wg-tabs .wg-tab-picker {
+    display: block;
+    width: 100%;
+  }
+}
+
+[data-theme="dark"] .mantine-InputWrapper-required {
+  color: var(--wg-danger);
 }
 
 .wg-tab {
   min-height: 42px;
-  padding-inline: 13px;
+  padding-inline: clamp(6px, 0.5vw, 12px);
   border-radius: 9px 9px 0 0;
 }
 

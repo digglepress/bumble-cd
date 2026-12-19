@@ -64,10 +64,15 @@ def deployment_events(job_id, last_id=""):
         time.sleep(0.75)
 
 
-def runtime_tail(orchestrator, service_id):
+def runtime_tail(orchestrator, service_id, app):
+    from .shared import redact
     logs = orchestrator.service_logs(service_id, tail=200, timestamps=True)
     try:
-        return "\n".join(line[:8192] for line in islice(logs, 400))[-64 * 1024:]
+        text = "\n".join(line[:8192] for line in islice(logs, 400))
+        # Swarm logs may include old tasks after rotation or removal of a binding.
+        for spec in app.deployments.exclude(operation__in=["restart", "stop", "delete"]).values_list("spec", flat=True).iterator():
+            text = redact(text, spec)
+        return text[-64 * 1024:]
     finally:
         close = getattr(logs, "close", None)
         if close:

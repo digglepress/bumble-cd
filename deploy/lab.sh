@@ -233,7 +233,7 @@ docker exec "$manager" sh -eu -c '
     grep -q '^WAGGLE_SSL_REDIRECT=' .env || printf 'WAGGLE_SSL_REDIRECT=0\n' >> .env
     # A drained Swarm node cannot reliably attach a standalone container to
     # its overlay. The lab UI only needs the isolated local Compose bridge;
-    # application tasks still attach to paas_proxy on the workers.
+    # tests activate the manager before attaching private environment overlays.
     printf "services:\n  web:\n    image: %s\n    networks: !override [default]\n  worker:\n    image: %s\n    networks: !override [default]\n" \
         "$1" "$1" > lab-compose.yml
 ' sh "$image"

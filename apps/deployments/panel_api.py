@@ -81,6 +81,10 @@ class ManagementPanel(SessionView):
             if not is_owner(request.user):
                 self.permission_denied(request)
         else:
+            if (panel == "service" and request.method == "POST"
+                    and isinstance(request.data, dict) and request.data.get("probes") not in (None, "", "{}")
+                    and not has_permission(request.user, "services.change_healthcheck")):
+                self.permission_denied(request)
             required = panel_permission(request, panel, kwargs)
             if required and not has_permission(request.user, required):
                 self.permission_denied(request)

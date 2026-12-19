@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ExternalLink, FileText, FolderOpen, RefreshCw, Sliders, Square, TerminalSquare } from 'lucide-react';
 import { z } from 'zod';
 
+import { Events, eventsSchema, Recovery, runtimeSchema, useRuntimeRefresh } from './Runtime';
 import { errorDescription, request, useResource } from '@/lib/api/client';
 import { deploymentSchema, operationSchema, serviceSchema } from '@/lib/api/contracts';
 import type { Bootstrap, Operation } from '@/lib/api/contracts';
@@ -13,6 +14,7 @@ import {
 } from '@/ui';
 
 const detailSchema = serviceSchema.extend({
+  runtime: runtimeSchema.optional(), events: eventsSchema.optional(),
   database_engine: z.string(),
   database_host: z.string(),
   cluster_ready: z.boolean(),
@@ -37,6 +39,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
   const path = 'services/' + bootstrap.id + '/';
   const base = '/apps/' + bootstrap.id + '/';
   const { data, error, loading, refreshing, reload } = useResource(path, detailSchema);
+  useRuntimeRefresh(!!data?.runtime && !refreshing, reload);
   const [actionError, setActionError] = useState('');
   const [pending, setPending] = useState<Operation>();
   const [confirmStop, setConfirmStop] = useState(false);
@@ -64,7 +67,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
       : 'Container image';
 
   return (
-    <>
+    <WaggleStack gap="lg">
       <PageHeader
         eyebrow={data ? data.project + ' / ' + data.environment : 'Service'}
         title={data?.slug ?? 'Service'}
@@ -127,6 +130,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
       {data && (
         <div className="wg-sidebar-grid">
           <Section title="Runtime & configuration">
+            {data.runtime && <Recovery key={data.id} runtime={data.runtime} path={path} csrf={bootstrap.csrf} reload={reload} />}
             <WaggleCard>
               <WaggleGroup justify="space-between" align="center" wrap="wrap">
                 <div>
@@ -279,6 +283,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
         </div>
       )}
 
+      {data?.events && <Events events={data.events} />}
       <ConfirmDialog
         opened={confirmStop}
         onClose={() => setConfirmStop(false)}
@@ -293,6 +298,6 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
           </span>
         )}
       />
-    </>
+    </WaggleStack>
   );
 }

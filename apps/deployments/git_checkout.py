@@ -9,7 +9,7 @@ from apps.deployments.git_oauth import PROVIDERS, SHA, GitProviderError, access_
 from apps.deployments.sources import repository_host
 
 
-def checkout(destination, repository, revision, connections, *, timeout):
+def checkout(destination, repository, revision, connections, *, timeout, submodules=True):
     # Keep provider credentials out of the build session and the checkout.
     repository_host(repository)
     if not SHA.fullmatch(revision):
@@ -39,7 +39,7 @@ def checkout(destination, repository, revision, connections, *, timeout):
         ("submodule", "update", "--init", "--recursive", "--depth=1"),
     )
     try:
-        for command in commands:
+        for command in (commands if submodules else commands[:-1]):
             subprocess.run(
                 ["git", *command], cwd=destination, env=env, check=True, timeout=timeout,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

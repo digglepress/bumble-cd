@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 
 from apps.deployments.git_oauth import resolve_branch
 from apps.deployments.models import Deployment
+from apps.deployments.scheduling import PolicyError, check_revision, lock_scope, network_name
 from apps.deployments.services import snapshot
 from apps.deployments.tasks import deploy_application
 
@@ -29,11 +30,28 @@ def queue_deployment(app, operation, *, target=None) -> Deployment:
 
 
 def create_deployment(app, operation, *, target=None, resolved_revision=None) -> Deployment:
-    spec = target.spec if target else snapshot(app)
+    # Historical builds inherit the destination network, never a retired shared network.
+    revision = None
     if not target and operation in {Deployment.Operation.DEPLOY, Deployment.Operation.NO_CACHE} and app.git_branch:
-        spec["revision"] = resolved_revision or resolve_branch(app.connection, app.repository, app.git_branch)
+        revision = resolved_revision or resolve_branch(app.connection, app.repository, app.git_branch)
     try:
         with transaction.atomic():
+            scope = lock_scope(app.scope_id)
+            app.scope = scope
+            spec = {**target.spec, "network": network_name(scope)} if target else snapshot(app)
+            if revision:
+                spec["revision"] = revision
+            if operation != Deployment.Operation.STOP and app.storage.exclude(
+                state__in=["available", "failed", "measure", "restore"]
+            ).exists():
+                raise DeploymentConflict("Wait for the volume operation to finish.")
+            if app.rollouts.filter(finished=False).exists():
+                raise DeploymentConflict("Finish or abort the staged deployment first.")
+            if operation == Deployment.Operation.DELETE:
+                if app.job_runs.filter(finished_at=None).exists():
+                    raise DeploymentConflict("Wait for active jobs to finish or cancel them first.")
+            if operation in (Deployment.Operation.DEPLOY, Deployment.Operation.NO_CACHE, Deployment.Operation.ROLLBACK):
+                check_revision(app, spec)
             return Deployment.objects.create(
                 application=app,
                 operation=operation,
@@ -41,6 +59,8 @@ def create_deployment(app, operation, *, target=None, resolved_revision=None) ->
                 rollback_target=target,
                 image=target.image if target else "",
             )
+    except PolicyError as exc:
+        raise DeploymentConflict(str(exc)) from exc
     except IntegrityError as exc:
         raise DeploymentConflict from exc
 

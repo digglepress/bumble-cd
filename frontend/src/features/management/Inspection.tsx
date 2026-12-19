@@ -3,17 +3,19 @@ import { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { z } from 'zod';
 
+import { ProbeEditor, probesSchema, type Probes } from './ProbeEditor';
 import { request, useResource } from '@/lib/api/client';
 import { useUnsavedChanges } from '@/lib/hooks';
 import { deploymentSchema } from '@/lib/api/contracts';
 import type { Bootstrap } from '@/lib/api/contracts';
 import {
-  ConfirmDialog, ConsoleView, EmptyState, ErrorState, FormActions, FormSection, LoadingState,
+  ConfirmDialog, ConsoleView, EmptyState, ErrorState, FormActions, FormFieldGrid, FormSection, LoadingState,
   PageHeader, PaginationControls, PartialNotice, StatusBadge, StickyActionBar, WaggleAlert,
   WaggleButton, WaggleStack, WaggleTextInput,
 } from '@/ui';
 
 const healthSettings = z.object({
+  probes: probesSchema.optional(),
   healthcheck: z.string().max(500),
   health_interval: z.coerce.number().int().min(1),
   health_timeout: z.coerce.number().int().min(1),
@@ -31,10 +33,10 @@ const inspection = z.object({
 });
 const message = z.object({ message: z.string() });
 const fields = [
-  ['health_interval', 'Interval (s)', 1],
-  ['health_timeout', 'Timeout (s)', 1],
-  ['health_start_period', 'Start period (s)', 0],
-  ['health_retries', 'Retries', 1],
+  ['health_interval', 'Interval (s)', 1, 'Time between Docker checks.'],
+  ['health_timeout', 'Timeout (s)', 1, 'Time allowed for each check.'],
+  ['health_start_period', 'Start period (s)', 0, 'Startup grace period for failures.'],
+  ['health_retries', 'Retries', 1, 'Failures before Docker replaces a task.'],
 ] as const;
 
 export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
@@ -43,6 +45,7 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
   const [status, setStatus] = useState('');
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
+  const [probes, setProbes] = useState<Probes>();
   const [dirty, setDirty] = useState(false);
   useUnsavedChanges(dirty);
   useEffect(() => { if (status) setDirty(false); }, [status]);
@@ -50,7 +53,7 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
   async function save(form: HTMLFormElement) {
     if (busy) return;
     setStatus('');
-    const parsed = healthSettings.safeParse(Object.fromEntries(new FormData(form)));
+    const parsed = healthSettings.safeParse({ ...Object.fromEntries(new FormData(form)), probes: probes ?? data?.settings.probes });
     if (!parsed.success) {
       setProblem('Enter a valid command and positive health check timings.');
       return;
@@ -84,11 +87,11 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
       {data && (
         <FormSection title="Container probe" description="Configure Swarm health check command and timing thresholds.">
           <form
-            className="wg-form"
+            className="wg-form wg-form-wide"
             onChange={() => setDirty(true)}
             onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}
           >
-            <WaggleStack gap="sm">
+            <WaggleStack gap="lg">
               <WaggleTextInput
                 name="healthcheck"
                 label="Health check command"
@@ -96,19 +99,21 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
                 defaultValue={data.settings.healthcheck}
                 description="Leave blank to use the image default."
               />
-              <div className="wg-grid wg-grid-2">
-                {fields.map(([name, label, minimum]) => (
+              <FormFieldGrid>
+                {fields.map(([name, label, minimum, description]) => (
                   <WaggleTextInput
                     key={name}
                     name={name}
                     label={label}
+                    description={description}
                     type="number"
                     min={minimum}
                     required
                     defaultValue={data.settings[name]}
                   />
                 ))}
-              </div>
+              </FormFieldGrid>
+              <ProbeEditor value={probes ?? data.settings.probes ?? {}} onChange={value => { setDirty(true); setProbes(value); }} />
               {dirty ? (
                 <StickyActionBar dirty={dirty} hint="Unsaved health check changes">
                   <WaggleButton type="submit" loading={busy} disabled={busy}>Save health check</WaggleButton>

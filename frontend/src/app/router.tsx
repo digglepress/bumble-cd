@@ -19,6 +19,10 @@ import { integrationsPath } from '@/lib/routes';
 import { useUiStore } from '@/stores/ui';
 import { App, Workspace } from './App';
 
+const Operations = lazy(() => import('@/features/operations/Operations'));
+const Monitoring = lazy(() => import('@/features/monitoring/Monitoring'));
+const Jobs = lazy(() => import('@/features/jobs/Jobs'));
+const Scaling = lazy(() => import('@/features/monitoring/Scaling'));
 const Install = lazy(() => import('@/features/resources/Install'));
 const Stacks = lazy(() => import('@/features/stacks/Stacks'));
 const Manager = lazy(() => import('@/features/resources/Manager'));
@@ -84,6 +88,8 @@ export const routes: RouteObject[] = [{
       children: [
         { index: true, element: <Page component={Dashboard} /> },
         { path: 'cluster', Component: Cluster },
+        { path: 'operations', element: <Page component={Operations} /> },
+        { path: 'monitoring', element: <Page component={Monitoring} /> },
         { path: 'stacks', handle: '/stacks/', children: [
           { index: true, element: <Page component={Stacks} /> },
           { path: 'save/:serviceId', element: <Page component={Stacks} /> },
@@ -133,6 +139,9 @@ export const routes: RouteObject[] = [{
             { path: 'domains/:domainId?', element: <Page component={ManagementPanel} /> },
             { path: 'variables', element: <Page component={RuntimeSettings} /> },
             { path: 'volumes', element: <Page component={RuntimeSettings} /> },
+            { path: 'monitoring', element: <Page component={Monitoring} /> },
+            { path: 'jobs', element: <Page component={Jobs} /> },
+            { path: 'scaling', element: <Page component={Scaling} /> },
             { path: 'health-checks', element: <Page component={HealthChecks} /> },
             { path: 'history', element: <Page component={Inspection} /> },
             { path: 'logs', element: <Page component={Inspection} /> },

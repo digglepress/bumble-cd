@@ -46,3 +46,12 @@ def deployment_finished(job) -> None:
         _post(url, payload)
     except Exception:  # noqa: BLE001 - notifications must not break deployments
         logger.exception("Could not deliver the deployment notification")
+
+
+def recovery_failed(app, message):
+    url = getattr(settings, "NOTIFY_WEBHOOK_URL", "")
+    if url:
+        try:
+            _post(url, {"text": f"Waggle · {app.scope.project.name} / {app.scope.name} / {app.slug}\n{message}"})
+        except Exception:
+            logger.warning("Could not deliver recovery notification for service %s", app.pk)

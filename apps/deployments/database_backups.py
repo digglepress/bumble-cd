@@ -33,12 +33,12 @@ def archive_path(run):
     return settings.DATA_DIR / "database-backups" / f"{run.application_id}-{run.pk}.dump"
 
 
-def client(service, program, args, credentials, *, stdin=None, stdout=subprocess.DEVNULL):
+def client(service, program, args, credentials, *, network, stdin=None, stdout=subprocess.DEVNULL):
     name = f"waggle-backup-{uuid4().hex}"
     flags = [flag for key in credentials for flag in ("--env", key)]
     try:
         result = subprocess.run(
-            ["docker", "run", "--rm", "--name", name, "--network", settings.PROXY_NETWORK,
+            ["docker", "run", "--rm", "--name", name, "--network", network,
              "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
              "--entrypoint", program, *flags, *(["-i"] if stdin else []), service.image, *args],
             env={**os.environ, **credentials}, stdin=stdin or subprocess.DEVNULL,
@@ -63,6 +63,9 @@ def execute(run):
     deployment = app.deployments.filter(state="submitted").exclude(operation__in=["stop", "restart"]).order_by("-updated_at", "-pk").first()
     if not deployment:
         raise BackupError("No successful deployment was found.")
+    network = deployment.spec.get("network", settings.PROXY_NETWORK)
+    if service.labels.get("waggle.environment-network", settings.PROXY_NETWORK) != network:
+        raise BackupError("The database network differs from its deployment. Check its network before retrying.")
     env = deployment.spec["environment"]
     database = run.database_name or env.get(engine.database_key, "")
     postgres = app.database_engine == "postgres"
@@ -88,13 +91,13 @@ def execute(run):
                 raise BackupError("The backup checksum did not match.")
             dump.seek(0)
             if postgres:
-                client(service, "createdb", [*args, "--", run.target], auth)
+                client(service, "createdb", [*args, "--", run.target], auth, network=network)
                 client(service, "pg_restore",
                        [*args, "--dbname", run.target, "--single-transaction", "--no-owner", "--no-acl"],
-                       auth, stdin=dump)
+                       auth, network=network, stdin=dump)
             else:
-                client(service, sql, [*args, "--execute", f"CREATE DATABASE `{run.target}`"], auth)
-                client(service, sql, [*args, "--database", run.target, "--binary-mode"], auth, stdin=dump)
+                client(service, sql, [*args, "--execute", f"CREATE DATABASE `{run.target}`"], auth, network=network)
+                client(service, sql, [*args, "--database", run.target, "--binary-mode"], auth, network=network, stdin=dump)
         return
 
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -102,12 +105,12 @@ def execute(run):
     try:
         with os.fdopen(os.open(temporary, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "wb") as dump:
             if postgres:
-                client(service, "pg_dump", [*args, "--format=custom", "--dbname", database], auth, stdout=dump)
+                client(service, "pg_dump", [*args, "--format=custom", "--dbname", database], auth, network=network, stdout=dump)
             else:
                 program = "mariadb-dump" if sql == "mariadb" else "mysqldump"
                 flags = ["--set-gtid-purged=OFF"] if sql == "mysql" else []
                 client(service, program, [*args, *flags, "--single-transaction", "--quick", "--no-tablespaces",
-                                          "--skip-add-drop-table", "--", database], auth, stdout=dump)
+                                          "--skip-add-drop-table", "--", database], auth, network=network, stdout=dump)
             dump.flush()
             os.fsync(dump.fileno())
         run.size = temporary.stat().st_size

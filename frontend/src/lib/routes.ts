@@ -1,5 +1,5 @@
 import {
-  Bell, Boxes, Database, FolderKanban, GitBranch, House, KeyRound, Layers, Package,
+  Activity, Bell, Boxes, Workflow, Database, FolderKanban, GitBranch, House, KeyRound, Layers, Package,
   Plug, ScrollText, Server, Settings2, ShieldCheck, Users, type LucideIcon,
 } from 'lucide-react';
 
@@ -17,7 +17,7 @@ export type NavGroup = { label: string; items: NavItem[] };
 
 export const integrationsPath = '/apps/integrations/';
 
-export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner' | 'integrationPermissions' | 'stackPermissions'>): NavGroup[] {
+export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner' | 'canMonitor' | 'integrationPermissions' | 'stackPermissions'>): NavGroup[] {
   const groups: NavGroup[] = [{
     label: 'Platform',
     items: [
@@ -26,6 +26,8 @@ export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' |
       ...(bootstrap.stackPermissions?.includes('view') ? [{ label: 'Stacks', href: '/stacks/', icon: Layers }] : []),
       { label: 'Servers', href: '/servers/', icon: Server },
       { label: 'Cluster', href: '/cluster/', icon: Boxes },
+      ...(bootstrap.owner ? [{ label: 'Operations', href: '/operations/', icon: Workflow }] : []),
+      ...(bootstrap.canMonitor ? [{ label: 'Monitoring', href: '/monitoring/', icon: Activity }] : []),
     ],
   }];
   if (bootstrap.staff) {
@@ -76,6 +78,10 @@ const screenTitles: Record<Bootstrap['screen'], string> = {
   newEnvironment: 'New environment',
   deployment: 'Deployment',
   cluster: 'Cluster',
+  operations: 'Operations',
+  monitoring: 'Monitoring',
+  jobs: 'Jobs',
+  scaling: 'Scaling',
   servers: 'Servers',
   terminal: 'Terminal',
   files: 'Container files',

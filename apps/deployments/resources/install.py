@@ -17,7 +17,14 @@ from apps.deployments.database_views import DatabaseForm
 from apps.deployments.domains import DomainForm
 from apps.deployments.envvars import parse_dotenv
 from apps.deployments.models import Application, Deployment, Environment
-from apps.deployments.queueing import DeploymentQueueError, create_deployment, enqueue_deployment
+from apps.deployments.probes import validate_probes
+from apps.deployments.queueing import (
+    DeploymentConflict,
+    DeploymentQueueError,
+    create_deployment,
+    enqueue_deployment,
+)
+from apps.deployments.scheduling import PolicyError, admit, scheduling_errors
 from apps.deployments.services import service_name
 from apps.deployments.ui_api import SessionView
 from orchestrator.errors import OrchestratorError
@@ -90,6 +97,16 @@ class InstallInput(serializers.Serializer):
     )
     memory_mb = serializers.IntegerField(min_value=16, allow_null=True, default=None)
     cpu_millicores = serializers.IntegerField(min_value=1, allow_null=True, default=None)
+    reserve_cpu_millicores = serializers.IntegerField(min_value=1, max_value=2147483647, allow_null=True, default=None)
+    reserve_memory_mb = serializers.IntegerField(min_value=6, max_value=2147483647, allow_null=True, default=None)
+    probes = serializers.JSONField(default=dict)
+
+    def validate_probes(self, value):
+        try:
+            return validate_probes(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
     healthcheck = serializers.CharField(allow_blank=True, max_length=500, required=False)
     health_interval = serializers.IntegerField(min_value=1, max_value=3600, default=15)
     health_timeout = serializers.IntegerField(min_value=1, max_value=3600, default=5)
@@ -237,7 +254,7 @@ class Install(SessionView):
             required.append("services.add_domain")
         if data["environment"]:
             required.append("services.add_environment_variable")
-        if data.get("healthcheck", template.health) != template.health:
+        if data["probes"] or data.get("healthcheck", template.health) != template.health:
             required.append("services.change_healthcheck")
         if not request.user.is_staff or not all(has_permission(request.user, c) for c in required):
             raise PermissionDenied
@@ -245,13 +262,18 @@ class Install(SessionView):
         ready = nodes()
         if data["node"] not in [n.id for n in ready]:
             return Response({"error": "Select a ready storage node."}, status=400)
+        if errors := scheduling_errors(data, managed=True):
+            return Response({"error": next(iter(errors.values())), "fields": errors}, status=400)
         app = Application(
             scope=scope,
+            reserve_cpu_millicores=data["reserve_cpu_millicores"],
+            reserve_memory_mb=data["reserve_memory_mb"],
             database_node_id=data["node"],
             image=template.image,
             port=template.port,
             template_revision=template.revision,
             health_start_period=90,
+            probes=data["probes"],
             **{
                 k: data[k]
                 for k in (
@@ -267,6 +289,7 @@ class Install(SessionView):
         try:
             configure(app, data, request.user, ready)
             with transaction.atomic():
+                admit(app)
                 app.save()
                 app.assigned_members.add(request.user)
                 if data["domain"]:
@@ -279,8 +302,12 @@ class Install(SessionView):
                 job = create_deployment(app, Deployment.Operation.DEPLOY)
                 transaction.on_commit(lambda: enqueue_deployment(job))
                 audit.record(request, "resource.install", target=app, detail={"template": key})
+        except PolicyError as exc:
+            return Response({"error": str(exc)}, status=400)
         except ValidationError as exc:
             return Response({"error": str(exc.detail[0])}, status=400)
+        except DeploymentConflict as exc:
+            return Response({"error": str(exc) or "The deployment changed. Reload before retrying."}, status=409)
         except DeploymentQueueError:
             # Creation was committed. Direct the user to the recorded job instead of retrying installation.
             return Response({"id": app.pk, "job": job.pk}, status=202)

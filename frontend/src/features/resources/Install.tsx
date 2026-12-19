@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
+import { ProbeEditor, type Probes } from '@/features/management/ProbeEditor';
+import styles from './Install.module.css';
 import { catalogSchema } from '@/features/projects/Catalog';
 import { request, useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
@@ -24,6 +26,7 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
   const { data, error, loading, reload } = useResource(base + 'catalog/', catalogSchema);
   const item = data?.templates.find(t => t.key === template);
   const navigate = useNavigate();
+  const [probes, setProbes] = useState<Probes>();
   const [values, setValues] = useState<Fields>({});
   const [names, setNames] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
@@ -66,8 +69,9 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
     setProblem('');
     setPending(true);
     try {
-      const body = { ...Object.fromEntries(Object.entries(fields).filter(([k]) => !item.settings.includes(k))), template, dependency: fields.dependency || null, cpu_millicores: fields.cpu_millicores || null,
-        memory_mb: fields.memory_mb || null, settings: Object.fromEntries(item.settings.map(key => [key, fields[key] ?? ''])) };
+      const body = { probes, ...Object.fromEntries(Object.entries(fields).filter(([k]) => !item.settings.includes(k))), template, dependency: fields.dependency || null, cpu_millicores: fields.cpu_millicores || null,
+        memory_mb: fields.memory_mb || null, reserve_cpu_millicores: fields.reserve_cpu_millicores || null,
+        reserve_memory_mb: fields.reserve_memory_mb || null, settings: Object.fromEntries(item.settings.map(key => [key, fields[key] ?? ''])) };
       const created = await request(base + 'install/', response, undefined, { body, csrf: bootstrap.csrf });
       await navigate('/apps/' + created.id + '/deployments/' + created.job + '/');
     } catch (e) {
@@ -109,13 +113,15 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
           </>}
         </>)}
         {!db && section('Domains', <WaggleTextInput label="Hostname" description="Optional. Point DNS at the manager." placeholder="service.example.org" {...bind('domain')} />)}
-        {section('Environment variables', <WaggleTextarea style={{ gridColumn: '1 / -1' }} label="Additional variables" description="One NAME=value per line. Template credentials are managed separately." minRows={4} autosize {...bind('environment')} />)}
+        {section('Environment variables', <WaggleTextarea className={styles.fullWidth} label="Additional variables" description="One NAME=value per line. Template credentials are managed separately." minRows={4} autosize {...bind('environment')} />)}
         {section('Persistent storage', <>
           <WaggleNativeSelect required label="Storage node" description="The writable volume stays on this node." data={data.nodes.map(n => ({ value: n.id, label: n.name }))} {...bind('node')} />
           <WaggleTextInput label="Data directory" description="Persistent volume mount inside the container." readOnly value={item.path} />
         </>)}
         {section('Resource limits', <>
           <WaggleTextInput label="Memory (MiB)" description="Optional per-container limit." type="number" min={16} {...bind('memory_mb')} />
+          <WaggleTextInput label="Reserve memory (MiB)" description="Minimum memory on the storage node." type="number" min={6} placeholder="128" {...bind('reserve_memory_mb')} />
+          <WaggleTextInput label="Reserve CPU (millicores)" description="Reserved CPU on the storage node." type="number" min={1} placeholder="250" {...bind('reserve_cpu_millicores')} />
           <WaggleTextInput label="CPU (millicores)" description="1,000 millicores equal one CPU." type="number" min={1} {...bind('cpu_millicores')} />
         </>)}
         {section('Health checks', <>
@@ -123,6 +129,9 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
           <WaggleTextInput label="Interval" description="Seconds between checks." type="number" {...bind('health_interval')} />
           <WaggleTextInput label="Timeout" description="Seconds allowed per check." type="number" {...bind('health_timeout')} />
           <WaggleTextInput label="Retries" description="Failures before marking unhealthy." type="number" {...bind('health_retries')} />
+          <WaggleStack className={styles.fullWidth}>
+            <ProbeEditor value={probes ?? {}} onChange={setProbes} />
+          </WaggleStack>
         </>)}
       </WaggleAccordion>
     </WaggleCard>

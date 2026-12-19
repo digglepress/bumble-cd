@@ -7,5 +7,6 @@ export default defineConfig({
     command: (process.env.WAGGLE_BROWSER_PYTHON || 'python') + ' e2e/server.py' + (port === 8769 ? ' --setup' : ''),
     url: 'http://127.0.0.1:' + port + '/readyz',
     reuseExistingServer: false,
+    timeout: 180000,
   })),
 });

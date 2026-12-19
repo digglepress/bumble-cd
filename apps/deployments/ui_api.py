@@ -1,7 +1,7 @@
 """Session-authenticated endpoints used by the Waggle dashboard."""
 from django.conf import settings
-from django.db import IntegrityError
-from django.db.models import Count
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
 from rest_framework import serializers
@@ -17,8 +17,25 @@ from apps.deployments import api
 from apps.deployments.database_templates import DATABASE_TEMPLATES
 from apps.deployments.domains import service_hostnames, service_tls_enabled
 from apps.deployments.forms import NameForm
-from apps.deployments.models import Application, Deployment, Environment, Project
+from apps.deployments.models import (
+    ACTIVE_DEPLOYMENT_STATES,
+    Application,
+    ClusterEvent,
+    Deployment,
+    Environment,
+    Project,
+    ServiceRuntime,
+)
 from apps.deployments.resources.access import visible, visible_swarm_services
+from apps.deployments.scheduling import (
+    QUOTAS,
+    PolicyError,
+    check_quota,
+    discovery_alias,
+    lock_scope,
+    network_name,
+    usage,
+)
 from apps.deployments.services import service_name
 from apps.servers.models import Server
 
@@ -123,6 +140,51 @@ class Projects(SessionView):
         } for project in projects])
 
 
+def policy_summary(scope, user):
+    can_manage = has_permission(user, "environments.policy")
+    result = {"private": scope.private_network, "network": network_name(scope), "can_manage": can_manage}
+    if can_manage:
+        result.update(version=scope.updated_at.isoformat(), usage=usage(scope),
+                      limits={key: getattr(scope, "max_" + key) for key in QUOTAS})
+    return result
+
+
+class EnvironmentPolicy(SessionView):
+    @transaction.atomic
+    def post(self, request, pk):
+        if not all(has_permission(request.user, code) for code in ("projects.view", "environments.policy")):
+            self.permission_denied(request)
+        try:
+            scope = lock_scope(pk)
+        except Environment.DoesNotExist:
+            return Response({"error": "Environment not found."}, status=404)
+        data = request.data
+        if not isinstance(data, dict) or data.get("version") != scope.updated_at.isoformat():
+            return Response({"error": "Environment changed. Reload before saving."}, status=409)
+        private, limits = data.get("private"), data.get("limits")
+        if type(private) is not bool or not isinstance(limits, dict) or set(limits) != set(QUOTAS):
+            return Response({"error": "Include the network mode and all four quotas."}, status=400)
+        if private != scope.private_network:
+            if data.get("confirm_network") is not True:
+                return Response({"error": "Confirm the network change before saving."}, status=400)
+            if (scope.services.filter(job_runs__isnull=False, job_runs__finished_at=None).exists()
+                    or scope.services.filter(deployments__state__in=ACTIVE_DEPLOYMENT_STATES).exists()
+                    or scope.services.filter(deployments__state="submitted").exclude(runtime__stopped=True).exists()):
+                return Response({"error": "Stop all deployed services in this environment before switching networks."}, status=409)
+            scope.private_network = private
+        for key, value in limits.items():
+            if value is not None and (type(value) is not int or not 0 <= value <= 2147483647):
+                return Response({"error": "Use whole numbers from 0 to 2147483647 or leave quotas blank."}, status=400)
+            setattr(scope, "max_" + key, value)
+        try:
+            check_quota(scope)
+        except PolicyError as exc:
+            return Response({"error": str(exc)}, status=400)
+        scope.save()
+        audit.record(request, "environment.policy", target=scope, detail={"private": private, "limits": limits})
+        return Response(policy_summary(scope, request.user))
+
+
 class EnvironmentDetail(SessionView):
     def get(self, request, pk):
         if not has_permission(request.user, "projects.view"):
@@ -142,6 +204,7 @@ class EnvironmentDetail(SessionView):
                 "database_engine": app.database_engine,
                 "database_label": db_template.name if db_template else app.database_engine,
                 "database_host": service_name(app) if app.database_engine else "",
+                "discovery": discovery_alias(app.slug) if scope.private_network else service_name(app),
                 "git_branch": app.git_branch,
                 "live": {"running": live.replicas_running, "desired": live.replicas_desired} if live else None,
             })
@@ -156,9 +219,57 @@ class EnvironmentDetail(SessionView):
             "slug": scope.slug,
             "project": {"id": scope.project_id, "name": scope.project.name, "slug": scope.project.slug},
             "siblings": siblings,
+            "policy": policy_summary(scope, request.user),
             "cluster_ready": cluster.ok,
             "services": services,
         })
+
+
+def recent_events(user, app=None):
+    events = ClusterEvent.objects.all()
+    if app:
+        events = events.filter(application=app)
+    else:
+        allowed = Q(pk__in=[])
+        if has_permission(user, "servers.view"):
+            allowed |= Q(application__isnull=True)
+        if has_permission(user, "services.view"):
+            allowed |= Q(application__in=visible(user, Application.objects.all()))
+        events = events.filter(allowed)
+    return list(events.values("id", "created_at", "level", "code", "message", "application_id",
+                              "application__slug")[:25 if app else 50])
+
+
+def runtime_data(app, user):
+    runtime = ServiceRuntime.objects.filter(application=app).first() or ServiceRuntime(application=app)
+    return {
+        "policy": runtime.policy, "state": runtime.state, "message": runtime.message,
+        "checked_at": runtime.checked_at, "applied_id": runtime.applied_id,
+        "can_manage": has_permission(user, "services.reconcile"),
+        "replicas": [
+            {"task": task[:12], "checks": {kind: check["state"] for kind, check in checks.items()}}
+            for task, checks in runtime.replicas.items() if checks
+        ],
+    }
+
+
+class RecoveryPolicy(SessionView):
+    def post(self, request, pk):
+        if not all(has_permission(request.user, code) for code in ("services.view", "services.reconcile")):
+            self.permission_denied(request)
+        app = get_object_or_404(visible(request.user, Application.objects.all()), pk=pk)
+        policy = request.data.get("policy") if isinstance(request.data, dict) else None
+        if policy not in ServiceRuntime.Policy.values:
+            raise serializers.ValidationError({"policy": "Choose a recovery policy."})
+        runtime, _ = ServiceRuntime.objects.update_or_create(
+            application=app,
+            defaults={"policy": policy, "attempts": 0, "retry_at": None, "checked_at": None,
+                      "message": "", "state": "paused" if policy == ServiceRuntime.Policy.PAUSED else "pending"},
+        )
+        ClusterEvent.objects.create(application=app, code="recovery.policy",
+                                    message=f"Recovery policy set to {runtime.get_policy_display()}.")
+        audit.record(request, "service.reconciliation", target=app, detail={"policy": policy})
+        return Response({"message": "Recovery policy saved."})
 
 
 class ServiceDetail(SessionView):
@@ -175,6 +286,8 @@ class ServiceDetail(SessionView):
             "route_tls": bool(live and (settings.CADDY_EDGE or service_tls_enabled(live.labels))),
             "database_engine": app.database_engine,
             "scope_id": app.scope_id,
+            "runtime": runtime_data(app, request.user),
+            "events": recent_events(request.user, app),
             "database_host": service_name(app) if app.database_engine else "",
             "live": {"running": live.replicas_running, "desired": live.replicas_desired} if live else None,
             "cluster_ready": cluster.ok,
@@ -234,6 +347,7 @@ class Cluster(SessionView):
         cluster = cluster_status(include_services=True)
         return Response({
             "ready": cluster.ok,
+            "events": recent_events(request.user),
             "nodes": [{"id": node.id, "hostname": node.hostname, "role": node.role,
                        "state": node.state, "availability": node.availability}
                       for node in cluster.nodes],
@@ -251,6 +365,7 @@ class Servers(SessionView):
 urlpatterns = [
     path("cluster/", Cluster.as_view()),
     path("servers/", Servers.as_view()),
+    path("environments/<int:pk>/policy/", EnvironmentPolicy.as_view()),
     path("environments/<int:pk>/catalog/", ResourceCatalog.as_view()),
     path("services/<int:pk>/deployments/<int:job_id>/", DeploymentDetail.as_view()),
     path("overview/", Overview.as_view()),
@@ -258,5 +373,6 @@ urlpatterns = [
     path("projects/<int:pk>/", Projects.as_view()),
     path("environments/<int:pk>/", EnvironmentDetail.as_view()),
     path("services/<int:pk>/", ServiceDetail.as_view()),
+    path("services/<int:pk>/reconciliation/", RecoveryPolicy.as_view()),
     path("services/<int:pk>/actions/", ServiceAction.as_view()),
 ]

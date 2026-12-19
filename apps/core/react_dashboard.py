@@ -21,6 +21,10 @@ PAGE_MEDIA_TYPE = "application/vnd.waggle.page+json"
 
 PAGES = {
     "password_change": ("account", None),
+    "core:operations": ("operations", None),
+    "core:monitoring": ("monitoring", None),
+    "deployments:monitoring": ("monitoring", Application),
+    "deployments:scaling": ("scaling", Application),
     "core:cluster": ("cluster", None),
     "servers:list": ("servers", None),
     "core:dashboard": ("dashboard", None),
@@ -42,6 +46,7 @@ STAFF_PAGES = {
     "stack_detail": ("stacks", None),
     "stack_use": ("stacks", None),
     "stack_run": ("stacks", None),
+    "deployments:jobs": ("jobs", Application),
     "deployments:history": ("history", Application),
     "deployments:logs": ("logs", Application),
     "deployments:tasks": ("containers", Application),
@@ -62,8 +67,10 @@ STAFF_PAGES = {
 }
 
 STAFF_ROUTE_PERMISSIONS = {
+    "core:monitoring": "servers.view", "deployments:monitoring": "services.view", "deployments:scaling": "services.view",
     "stacks": "stacks.view", "stack_save": "stacks.create", "stack_detail": "stacks.view",
     "stack_use": "stacks.use", "stack_run": "stacks.view",
+    "deployments:jobs": "services.manage_jobs",
     "deployments:history": "services.view", "deployments:logs": "services.view", "deployments:tasks": "services.view",
     "deployments:variables": "services.view", "deployments:volumes": "services.view",
     "deployments:health_checks": "services.view", "deployments:terminal": "services.use_terminal",
@@ -145,6 +152,9 @@ SERVICE_TABS = [
     ("manage", "Manage", "manage/"),
     ("deployments", "Deployments", "history/"),
     ("logs", "Logs", "logs/"),
+    ("monitoring", "Monitoring", "monitoring/"),
+    ("scaling", "Scaling", "scaling/"),
+    ("jobs", "Jobs", "jobs/"),
     ("configuration", "Configuration", "edit/"),
     ("variables", "Environment variables", "variables/"),
     ("volumes", "Volumes", "volumes/"),
@@ -163,6 +173,9 @@ SERVICE_ROUTE_TAB = {
     "deployments:job": "deployments",
     "deployments:history": "deployments",
     "deployments:logs": "logs",
+    "deployments:monitoring": "monitoring",
+    "deployments:scaling": "scaling",
+    "deployments:jobs": "jobs",
     "deployments:tasks": "containers",
     "deployments:variables": "variables",
     "deployments:volumes": "volumes",
@@ -206,6 +219,7 @@ def _service_crumbs(application):
 def _service_tabs(application, active, user):
     if not user.is_staff:
         return []
+    from apps.deployments.jobs import authorized
     from apps.deployments.resources.access import assigned
     from apps.deployments.resources.actions import actions
     if application.engine and not assigned(user, application):
@@ -213,12 +227,17 @@ def _service_tabs(application, active, user):
     database = bool(application.database_engine)
     tabs = []
     required = {
+        "monitoring": "services.view", "scaling": "services.view",
         "deployments": "services.view", "logs": "services.view", "configuration": "services.change_configuration",
         "variables": "services.view", "volumes": "services.view", "health": "services.view",
         "domains": "services.view", "backups": "backups.view", "webhooks": "databases.view",
         "terminal": "services.use_terminal", "files": "services.browse_files", "containers": "services.view",
     }
     for key, label, suffix in SERVICE_TABS:
+        if key == "jobs" and (application.engine or not authorized(user)):
+            continue
+        if key == "scaling" and (application.engine or application.global_mode or application.volumes):
+            continue
         if key == "manage" and (not application.engine or not (is_owner(user) or actions(application, user))):
             continue
         if application.engine and key in {"variables","volumes","health","terminal","files","configuration","containers"} and not has_permission(user,"resources.credentials"):
@@ -243,6 +262,10 @@ def _breadcrumbs(route, kwargs, screen):
         return [_crumb("Account")]
     if route == "core:dashboard":
         return [_crumb("Dashboard")]
+    if route == "core:operations":
+        return [_crumb("Operations")]
+    if route == "core:monitoring":
+        return [_crumb("Monitoring")]
     if route == "core:cluster":
         return [_crumb("Cluster")]
     if route == "servers:list":
@@ -291,6 +314,8 @@ def _breadcrumbs(route, kwargs, screen):
             crumbs.append(_crumb("Variables"))
         elif route == "deployments:volumes":
             crumbs.append(_crumb("Volumes"))
+        elif route in {"deployments:monitoring", "deployments:scaling", "deployments:jobs"}:
+            crumbs.append(_crumb(screen.title()))
         elif route == "deployments:health_checks":
             crumbs.append(_crumb("Health checks"))
         elif route == "deployments:terminal":
@@ -383,6 +408,8 @@ class ReactDashboardMiddleware:
         if not request.user.is_authenticated:
             return None
         route = request.resolver_match.view_name
+        if route == "core:operations" and not is_owner(request.user):
+            raise PermissionDenied
         panel = PANEL_ROUTES.get(route)
         if panel:
             if route == "core:team" and not is_owner(request.user):
@@ -399,6 +426,12 @@ class ReactDashboardMiddleware:
             raise PermissionDenied
         if route in STAFF_ROUTE_PERMISSIONS and not has_permission(request.user, STAFF_ROUTE_PERMISSIONS[route]):
             raise PermissionDenied
+        if route == "deployments:jobs":
+            from apps.deployments.jobs import authorized
+
+            if not authorized(request.user):
+                raise PermissionDenied
+            get_object_or_404(Application, pk=kwargs["pk"], database_engine="", template_key="")
         if route == "deployments:git_setup":
             if not is_owner(request.user):
                 raise PermissionDenied
@@ -431,6 +464,7 @@ class ReactDashboardMiddleware:
         if job_id is not None:
             get_object_or_404(Deployment.objects.only("pk"), pk=job_id, application_id=pk)
         bootstrap = {
+            "canMonitor": has_permission(request.user, "servers.view"),
             "stackPermissions": [action for action in ("view", "create", "change", "delete", "use", "manage_access")
                                  if request.user.is_staff and has_permission(request.user, "stacks." + action)],
             "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),

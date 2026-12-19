@@ -12,6 +12,8 @@ wrappers over ``POST /services/create`` and ``POST /services/{id}/update``.
 from __future__ import annotations
 
 import functools
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -32,6 +34,9 @@ from .types import (
 )
 
 _MANAGED_LABEL = {"waggle.managed": "true"}
+# The worker pool and controller can attach the same management containers
+# concurrently. Keep a bounded set of locks shared by all SDK clients.
+_OVERLAY_LOCKS = tuple(threading.Lock() for _ in range(64))
 
 
 def _explain(exc: Exception) -> str:
@@ -133,7 +138,7 @@ class SwarmOrchestrator(Orchestrator):
     def ensure_network(
         self, name: str, *, attachable: bool = True, encrypted: bool = False
     ) -> str:
-        existing = self.client.networks.list(names=[name])
+        existing = [n for n in self.client.networks.list(names=[name]) if n.name == name]
         if existing:
             return existing[0].id
         options = {"encrypted": ""} if encrypted else None
@@ -146,10 +151,82 @@ class SwarmOrchestrator(Orchestrator):
         )
         return network.id
 
+    @_wrap("attach environment network")
+    def ensure_environment_network(self, name: str, *, routed: bool) -> str:
+        with _OVERLAY_LOCKS[hash(name) % len(_OVERLAY_LOCKS)]:
+            return self._attach_environment_network(name, routed=routed)
+
+    def _attach_environment_network(self, name: str, *, routed: bool) -> str:
+        def find_overlay():
+            matches = [n for n in self.client.networks.list(names=[name]) if n.name == name]
+            if len(matches) > 1:
+                raise OrchestratorError("Duplicate environment network names. Check Swarm networks.")
+            return matches[0] if matches else None
+
+        network = find_overlay()
+        if network is None:
+            try:
+                network = self.client.networks.create(
+                    name, driver="overlay", attachable=True, check_duplicate=True,
+                    labels={**_MANAGED_LABEL, "waggle.environment": name},
+                )
+            except APIError as exc:
+                # Another worker process may have just created the same overlay.
+                # SwarmKit also reports simultaneous creates as an RPC error (HTTP 500).
+                if exc.status_code not in (409, 500):
+                    raise
+                network = find_overlay()
+                if network is None:
+                    raise
+
+        # Swarm can return an empty driver while allocating the new overlay.
+        # Re-inspect the same ID and fail closed if it never becomes ready.
+        for delay in (0.05, 0.1, 0.2, 0.4):
+            if network.attrs.get("Driver"):
+                break
+            time.sleep(delay)
+            network.reload()
+
+        attrs = network.attrs
+        labels = attrs.get("Labels") or {}
+        if (
+            network.name != name
+            or attrs.get("Driver") != "overlay"
+            or attrs.get("Scope") != "swarm"
+            or not attrs.get("Attachable")
+            or labels.get("waggle.environment") != name
+            or labels.get("waggle.managed") != "true"
+        ):
+            raise OrchestratorError("Environment network is not a Waggle-owned attachable overlay.")
+        # Only standalone management containers explicitly marked by our Compose
+        # bundles may bridge environments. Never attach another workload.
+        required = {"web", "worker"}
+        if routed:
+            required.add("edge")
+        found = set()
+        for c in self.client.containers.list(filters={"label": "waggle.environment-access"}):
+            labels = c.labels
+            role = labels.get("waggle.environment-access")
+            if role not in required or "com.docker.swarm.task.id" in labels:
+                continue
+            attached = c.attrs["NetworkSettings"]["Networks"]
+            if name not in attached:
+                try:
+                    network.connect(c.id)
+                except APIError:
+                    c.reload()
+                    if name not in c.attrs["NetworkSettings"]["Networks"]:
+                        raise
+            found.add(role)
+        if found != required:
+            raise OrchestratorError("Refresh the Waggle Compose services and edge for private networking.")
+        return network.id
+
     @_wrap("remove network")
     def remove_network(self, name: str) -> None:
         for network in self.client.networks.list(names=[name]):
-            network.remove()
+            if network.name == name:
+                network.remove()
 
     @_wrap("list networks")
     def list_networks(self) -> list[NetworkInfo]:
@@ -225,7 +302,7 @@ class SwarmOrchestrator(Orchestrator):
             raise OrchestratorError("The service changed before the action could be applied. Try again.")
         spec = service.attrs["Spec"]
         replicas = spec["Mode"].get("Replicated")
-        if replicas is None:
+        if replicas is None and (stop or "Global" not in spec["Mode"]):
             raise OrchestratorError("This action requires a replicated service.")
         if stop:
             replicas["Replicas"] = 0
@@ -236,6 +313,35 @@ class SwarmOrchestrator(Orchestrator):
             self.api._url(f"/services/{service_id}/update"),
             data=spec,
             params={"version": version, "registryAuthFrom": "spec"},
+        )
+        self.api._raise_for_status(response)
+
+    @_wrap("inspect routing provider")
+    def readiness_available(self) -> bool:
+        return any(
+            any(mount.get("Name") == "waggle-routes" and mount.get("Destination") == "/etc/traefik/dynamic"
+                for mount in info.get("Mounts", []))
+            and "--providers.file.directory=/etc/traefik/dynamic" in (info.get("Config", {}).get("Cmd") or [])
+            for info in (c.attrs for c in self.client.containers.list(filters={"volume": "waggle-routes"}))
+        )
+
+    @_wrap("repair service")
+    def repair_service(self, service, *, replicas, labels, limits, reservations=None):
+        # A version conflict aborts the repair. Never overwrite a concurrent rollout.
+        current = self.client.services.get(service.id)
+        if current.attrs["Version"]["Index"] != service.version:
+            raise OrchestratorError("Service changed during reconciliation.")
+        spec = current.attrs["Spec"]
+        spec["Labels"] = labels
+        if "Replicated" in spec["Mode"]:
+            spec["Mode"]["Replicated"]["Replicas"] = replicas
+        resources = spec["TaskTemplate"].setdefault("Resources", {})
+        resources["Limits"] = limits
+        if reservations:
+            resources.setdefault("Reservations", {}).update(reservations)
+        response = self.api._post_json(
+            self.api._url(f"/services/{service.id}/update"), data=spec,
+            params={"version": service.version, "registryAuthFrom": "spec"},
         )
         self.api._raise_for_status(response)
 
@@ -263,7 +369,27 @@ class SwarmOrchestrator(Orchestrator):
 
     @_wrap("list tasks")
     def service_tasks(self, service_id: str) -> list[TaskInfo]:
-        raw_tasks = self.api.tasks(filters={"service": service_id})
+        return self._parse_tasks(self.api.tasks(filters={"service": service_id}))
+
+    @_wrap("list active tasks")
+    def active_tasks(self):
+        return self._parse_tasks(self.api.tasks(filters={"desired-state": "running"}))
+
+    @_wrap("read private edge metrics")
+    def edge_metrics(self):
+        containers = self.client.containers.list(filters={"label": "waggle.environment-access=edge"})
+        for edge in containers:
+            if "com.docker.swarm.task.id" in edge.labels:
+                continue
+            if "--metrics.prometheus.entrypoint=wagglemetrics" not in (edge.attrs["Config"]["Cmd"] or []):
+                continue
+            status, output = edge.exec_run(["wget", "-T", "3", "-qO-", "http://127.0.0.1:9100/metrics"])
+            if status == 0:
+                return output.decode("utf-8", "replace")
+        return None
+
+    @staticmethod
+    def _parse_tasks(raw_tasks):
         tasks = []
         for task in raw_tasks:
             status = task.get("Status") or {}
@@ -277,6 +403,14 @@ class SwarmOrchestrator(Orchestrator):
                     desired_state=task.get("DesiredState", ""),
                     error=status.get("Err", "") or "",
                     message=status.get("Message", "") or "",
+                    reservations=((task.get("Spec") or {}).get("Resources") or {}).get("Reservations") or {},
+                    addresses={
+                        network["Network"]["Spec"]["Name"]: address.split("/")[0]
+                        for network in task.get("NetworksAttachments") or []
+                        if (network.get("Network") or {}).get("Spec", {}).get("Name")
+                        for address in network.get("Addresses") or [] if ":" not in address
+                    },
+                    exit_code=(status.get("ContainerStatus") or {}).get("ExitCode"),
                     container_id=(status.get("ContainerStatus") or {}).get("ContainerID", ""),
                     force_update=int((task.get("Spec") or {}).get("ForceUpdate", 0)),
                 )
@@ -413,10 +547,13 @@ class SwarmOrchestrator(Orchestrator):
         *,
         availability: str | None = None,
         labels: dict[str, str] | None = None,
+        expected_labels: dict[str, str] | None = None,
         role: str | None = None,
     ) -> None:
         node = self.client.nodes.get(node_id)
         node_spec = dict(node.attrs["Spec"])
+        if expected_labels is not None and (node_spec.get("Labels") or {}) != expected_labels:
+            raise OrchestratorError("Node labels changed. Reload and try again.")
         if availability is not None:
             node_spec["Availability"] = availability
         if labels is not None:
@@ -453,8 +590,10 @@ class SwarmOrchestrator(Orchestrator):
             if target.startswith("net_"):
                 resolved.append(entry)
                 continue
-            matches = self.client.networks.list(names=[target])
-            resolved.append({"Target": matches[0].id if matches else target})
+            matches = [n for n in self.client.networks.list(names=[target]) if n.name == target]
+            if len(matches) > 1:
+                raise OrchestratorError("Ambiguous network name.")
+            resolved.append({**entry, "Target": matches[0].id if matches else target})
         task_template = dict(task_template)
         task_template["Networks"] = resolved
         return task_template
@@ -500,6 +639,9 @@ class SwarmOrchestrator(Orchestrator):
             update_state=(attrs.get("UpdateStatus") or {}).get("State", ""),
             labels=dict(spec.get("Labels") or {}),
             ports=tuple(ports),
+            limits=(task_template.get("Resources") or {}).get("Limits") or {},
+            reservations=(task_template.get("Resources") or {}).get("Reservations") or {},
+            placement=task_template.get("Placement") or {},
             force_update=int((spec.get("TaskTemplate") or {}).get("ForceUpdate", 0)),
         )
 

@@ -1,23 +1,16 @@
-"""The Huey task queue.
-
-SQLite-backed, no Redis. The consumer is a separate process::
-
-    huey_consumer config.worker.huey -w 2 -k thread
-
-``config.worker`` calls ``django.setup()`` before importing this module, so
-tasks can import models freely.
-"""
-
-from __future__ import annotations
+"""Use the shared broker only for explicitly configured HA installations."""
 
 from django.conf import settings
-from huey import SqliteHuey
+from huey import RedisHuey, SqliteHuey
 
-huey = SqliteHuey(
+options = dict(
     name="waggle",
-    filename=str(settings.DATA_DIR / "huey.sqlite3"),
     results=True,
     store_none=False,
     immediate=getattr(settings, "HUEY_IMMEDIATE", False),
     utc=True,
 )
+if settings.HA:
+    huey = RedisHuey(url=settings.REDIS_URL, **options)
+else:
+    huey = SqliteHuey(filename=str(settings.DATA_DIR / "huey.sqlite3"), **options)

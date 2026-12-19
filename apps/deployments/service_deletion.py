@@ -53,8 +53,10 @@ def _node_command(executor, script, node_id, names=()):
     )
 
 
-def delete_service(job, *, log):
+def delete_service(job, *, log, on_removed=None):
     app = job.application
+    if app.job_runs.filter(finished_at=None).exists():
+        raise DeploymentError("Wait for active jobs to finish or cancel them first.")
     if app.bucket_connections.exists() or app.consumers.exists():
         raise DeploymentError('Disconnect dependent services or backup connections first.')
     if app.database_engine:
@@ -93,6 +95,8 @@ def delete_service(job, *, log):
         if service:
             orchestrator.remove_service(service.id)
             log("Swarm service removed.")
+        if on_removed:
+            on_removed()
         if names:
             # Docker may briefly retain a stopped task's container. Retry without
             # forcing removal, so volumes still mounted by another service are safe.
