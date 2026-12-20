@@ -51,7 +51,7 @@ for (const preview of [false, true]) {
           .replace(/\]\(\/docs\/(?!preview\/)/g, '](/docs/preview/')
           .replace('## Install the latest release', '## Install the development checkout')
           .replace(
-            /curl -fsSL .*releases\/download\/development\/install.sh .*/,
+            'curl -fsSL ' + repo + '/releases/latest/download/install.sh | sudo bash',
             [
               'sudo git clone --branch development --single-branch ' + repo + '.git /opt/bumblecd',
               'cd /opt/bumblecd',
@@ -71,10 +71,6 @@ for (const preview of [false, true]) {
           .replaceAll('BumbleCD', 'Waggle')
           .replaceAll('digglepress/bumble-cd/.github/workflows', 'digglepress/waggle/.github/workflows')
           .replaceAll('`digglepress/bumble-cd`', '`digglepress/waggle`')
-          .replaceAll(
-            'bash waggle-install.sh --version',
-            'bash waggle-install.sh --repo digglepress/bumble-cd --version',
-          )
           .replaceAll('--branch development', '--branch ' + stable)
         if (slug === 'testing')
           content = content.split('| Focused command')[0].replace(', and cluster operations', '')

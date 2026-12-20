@@ -119,13 +119,7 @@ function Tour() {
 
 export default function Home() {
   const { stable, repo } = useRelease()
-  const install =
-    'curl -fsSL ' +
-    repo +
-    '/releases/download/' +
-    stable +
-    '/install.sh | sudo bash -s -- --repo digglepress/bumble-cd --version ' +
-    stable
+  const install = `curl -fsSL ${repo}/releases/latest/download/install.sh | sudo bash`
   return (
     <Layout
       title="Deploy on your own servers"

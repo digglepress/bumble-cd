@@ -29,7 +29,7 @@ BumbleCD is for a trusted team. The control plane has access to the manager's Do
 Run this on the manager in an interactive terminal.
 
 ```bash
-curl -fsSL https://github.com/digglepress/bumble-cd/releases/download/{ref}/install.sh | sudo bash -s -- --repo digglepress/bumble-cd --version {ref}
+curl -fsSL https://github.com/digglepress/bumble-cd/releases/latest/download/install.sh | sudo bash
 ```
 
 The installer downloads the release bundle and digest-pinned image, prepares Swarm, and starts the dashboard, background worker and application proxy. The standard installation lives in `/opt/bumblecd`.

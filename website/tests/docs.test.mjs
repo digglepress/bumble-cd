@@ -27,7 +27,8 @@ test('every generated guide has its own output, correct channel and full screens
 })
 test('installers and cluster features follow the selected release', () => {
   const tag = process.env.STABLE_TAG || 'v1.0.39'
-  assert.ok(source('install.mdx').includes('releases/download/' + tag + '/install.sh'))
+  const command = 'curl -fsSL https://github.com/digglepress/bumble-cd/releases/latest/download/install.sh | sudo bash'
+  assert.equal(source('install.mdx').split('\n').find((line) => line.startsWith('curl ')), command)
   assert.match(source('preview/install.mdx'), /git clone --branch development/)
   assert.match(source('preview/health.mdx'), /Monitor only/)
   if (tag === 'v1.0.39') {

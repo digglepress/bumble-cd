@@ -5,7 +5,9 @@ test('tour, full screenshot, linked guide and installer', async ({ page, context
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/', { waitUntil: 'networkidle' })
   await page.getByRole('button', { name: 'Copy install command' }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('/install.sh | sudo bash')
+  const command = 'curl -fsSL https://github.com/digglepress/bumble-cd/releases/latest/download/install.sh | sudo bash'
+  await expect(page.locator('.command code')).toHaveText(command)
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command)
   await page.getByRole('button', { name: 'Backups', exact: true }).click()
   await page.getByRole('button', { name: /Expand Backups/ }).click()
   const dialog = page.getByRole('dialog')
