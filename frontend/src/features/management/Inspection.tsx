@@ -3,17 +3,19 @@ import { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { z } from 'zod';
 
+import { ProbeEditor, probesSchema, type Probes } from './ProbeEditor';
 import { request, useResource } from '@/lib/api/client';
 import { useUnsavedChanges } from '@/lib/hooks';
 import { deploymentSchema } from '@/lib/api/contracts';
 import type { Bootstrap } from '@/lib/api/contracts';
 import {
-  ConfirmDialog, ConsoleView, EmptyState, ErrorState, FormActions, FormSection, LoadingState,
-  PageHeader, PaginationControls, PartialNotice, StatusBadge, StickyActionBar, WaggleAlert,
-  WaggleButton, WaggleStack, WaggleTextInput,
+  ConfirmDialog, ConsoleView, EmptyState, ErrorState, FormActions, FormFieldGrid, FormSection, LoadingState,
+  PageHeader, PaginationControls, PartialNotice, StatusBadge, StickyActionBar, BumbleCDAlert,
+  BumbleCDButton, BumbleCDStack, BumbleCDTextInput,
 } from '@/ui';
 
 const healthSettings = z.object({
+  probes: probesSchema.optional(),
   healthcheck: z.string().max(500),
   health_interval: z.coerce.number().int().min(1),
   health_timeout: z.coerce.number().int().min(1),
@@ -31,10 +33,10 @@ const inspection = z.object({
 });
 const message = z.object({ message: z.string() });
 const fields = [
-  ['health_interval', 'Interval (s)', 1],
-  ['health_timeout', 'Timeout (s)', 1],
-  ['health_start_period', 'Start period (s)', 0],
-  ['health_retries', 'Retries', 1],
+  ['health_interval', 'Interval (s)', 1, 'Time between Docker checks.'],
+  ['health_timeout', 'Timeout (s)', 1, 'Time allowed for each check.'],
+  ['health_start_period', 'Start period (s)', 0, 'Startup grace period for failures.'],
+  ['health_retries', 'Retries', 1, 'Failures before Docker replaces a task.'],
 ] as const;
 
 export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
@@ -43,6 +45,7 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
   const [status, setStatus] = useState('');
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
+  const [probes, setProbes] = useState<Probes>();
   const [dirty, setDirty] = useState(false);
   useUnsavedChanges(dirty);
   useEffect(() => { if (status) setDirty(false); }, [status]);
@@ -50,7 +53,7 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
   async function save(form: HTMLFormElement) {
     if (busy) return;
     setStatus('');
-    const parsed = healthSettings.safeParse(Object.fromEntries(new FormData(form)));
+    const parsed = healthSettings.safeParse({ ...Object.fromEntries(new FormData(form)), probes: probes ?? data?.settings.probes });
     if (!parsed.success) {
       setProblem('Enter a valid command and positive health check timings.');
       return;
@@ -68,15 +71,15 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
   }
 
   return (
-    <WaggleStack gap="lg">
+    <BumbleCDStack gap="lg">
       <PageHeader
         eyebrow="Service / Runtime"
         title="Health checks"
         subtitle={data?.name}
-        actions={<WaggleButton component={Link} to={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</WaggleButton>}
+        actions={<BumbleCDButton component={Link} to={'/apps/' + bootstrap.id + '/'} variant="default">Service overview</BumbleCDButton>}
       />
-      {(problem || (error && data)) && <WaggleAlert color="red">{problem || error?.message}</WaggleAlert>}
-      {status && <WaggleAlert color="green">{status}</WaggleAlert>}
+      {(problem || (error && data)) && <BumbleCDAlert color="red">{problem || error?.message}</BumbleCDAlert>}
+      {status && <BumbleCDAlert color="green">{status}</BumbleCDAlert>}
       {!data && !error && <LoadingState label="Loading health checks" rows={1} />}
       {error && !data && (
         <ErrorState title="Health checks could not load" description={error.message} onRetry={reload} />
@@ -84,45 +87,47 @@ export function HealthChecks({ bootstrap }: { bootstrap: Bootstrap }) {
       {data && (
         <FormSection title="Container probe" description="Configure Swarm health check command and timing thresholds.">
           <form
-            className="wg-form"
+            className="wg-form wg-form-wide"
             onChange={() => setDirty(true)}
             onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}
           >
-            <WaggleStack gap="sm">
-              <WaggleTextInput
+            <BumbleCDStack gap="lg">
+              <BumbleCDTextInput
                 name="healthcheck"
                 label="Health check command"
                 maxLength={500}
                 defaultValue={data.settings.healthcheck}
                 description="Leave blank to use the image default."
               />
-              <div className="wg-grid wg-grid-2">
-                {fields.map(([name, label, minimum]) => (
-                  <WaggleTextInput
+              <FormFieldGrid>
+                {fields.map(([name, label, minimum, description]) => (
+                  <BumbleCDTextInput
                     key={name}
                     name={name}
                     label={label}
+                    description={description}
                     type="number"
                     min={minimum}
                     required
                     defaultValue={data.settings[name]}
                   />
                 ))}
-              </div>
+              </FormFieldGrid>
+              <ProbeEditor value={probes ?? data.settings.probes ?? {}} onChange={value => { setDirty(true); setProbes(value); }} />
               {dirty ? (
                 <StickyActionBar dirty={dirty} hint="Unsaved health check changes">
-                  <WaggleButton type="submit" loading={busy} disabled={busy}>Save health check</WaggleButton>
+                  <BumbleCDButton type="submit" loading={busy} disabled={busy}>Save health check</BumbleCDButton>
                 </StickyActionBar>
               ) : (
                 <FormActions>
-                  <WaggleButton type="submit" loading={busy} disabled={busy}>Save health check</WaggleButton>
+                  <BumbleCDButton type="submit" loading={busy} disabled={busy}>Save health check</BumbleCDButton>
                 </FormActions>
               )}
-            </WaggleStack>
+            </BumbleCDStack>
           </form>
         </FormSection>
       )}
-    </WaggleStack>
+    </BumbleCDStack>
   );
 }
 
@@ -151,12 +156,12 @@ export function Inspection({ bootstrap }: { bootstrap: Bootstrap }) {
   const title = section === 'history' ? 'Deployment history' : section === 'logs' ? 'Runtime logs' : 'Containers';
 
   return (
-    <WaggleStack gap="lg">
+    <BumbleCDStack gap="lg">
       <PageHeader
         eyebrow="Service / Inspection"
         title={title}
         subtitle={data?.name}
-        actions={<WaggleButton component={Link} to={base} variant="default">Service overview</WaggleButton>}
+        actions={<BumbleCDButton component={Link} to={base} variant="default">Service overview</BumbleCDButton>}
         meta={refreshing ? <span className="wg-page-meta-item">Refreshing…</span> : undefined}
       />
 
@@ -254,13 +259,13 @@ export function Inspection({ bootstrap }: { bootstrap: Bootstrap }) {
                   <td><StatusBadge state={job.state} label={job.state_label} /></td>
                   <td className="wg-numeric">
                     {job.state === 'submitted' && job.image && (
-                      <WaggleButton
+                      <BumbleCDButton
                         variant="default"
                         size="xs"
                         onClick={() => setRollbackJob({ id: job.id, image: job.image })}
                       >
                         Roll back to this
-                      </WaggleButton>
+                      </BumbleCDButton>
                     )}
                   </td>
                 </tr>
@@ -296,6 +301,6 @@ export function Inspection({ bootstrap }: { bootstrap: Bootstrap }) {
           </span>
         )}
       />
-    </WaggleStack>
+    </BumbleCDStack>
   );
 }

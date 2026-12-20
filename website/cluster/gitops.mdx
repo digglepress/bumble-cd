@@ -1,0 +1,47 @@
+# Stack plans and Git sync
+
+Under **Stack plans**, select one environment, paste a manifest and generate
+a plan. Check the target, operations, images, replica counts and domains
+before applying. This workflow coexists with reusable single-service Stacks.
+
+```yaml
+apiVersion: bumblecd.io/v1
+kind: Stack
+metadata:
+  name: storefront
+services:
+  web:
+    image: nginx:alpine
+    replicas: 2
+    port: 80
+    resources: {cpu: 250m, memory: 64Mi}
+    health:
+      readiness: {path: /}
+    autoscaling: {minReplicas: 1, maxReplicas: 4, targetCPU: 70}
+    environment:
+      REGION: "east"
+  worker:
+    image: alpine:3.22
+    command: ["sleep", "86400"]
+```
+
+Swarm images require a matching registry connection. This example uses
+Docker Hub (`docker.io`). Set `registry` to its
+numeric ID when more than one connection matches. Use `domains` for a list
+of hostnames. Managed databases use a template and a ready Swarm node ID,
+for example `cache: {template: redis, node: "your-node-id"}`. Database
+credentials are generated on installation. The node and engine stay fixed.
+Grant shared values separately. Keep credentials out of Git.
+
+A manifest supports 1–25 services and up to 64 KiB of YAML. Duplicate keys,
+tags, aliases, anchors and expression interpolation are rejected. Stack names
+are unique per environment. BumbleCD rejects adoption of unrelated services
+and retains services omitted from an update. Plans expire after 24 hours.
+Only the latest plan can be approved. Swarm deployments are queued after the
+configuration transaction commits. Follow each deployment link for results.
+
+For Git sync, put `bumblecd.yaml` at the repository root. Connect the branch,
+environment and matching Stack name. The controller checks the branch every
+minute and verifies the commit again at approval. Approval is required by
+default. Enabling automatic deployment gives writers on the selected branch
+control over these workloads. Disconnecting leaves deployed services in place.

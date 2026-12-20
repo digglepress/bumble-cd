@@ -1,0 +1,20 @@
+# Object storage
+
+Choose **Add a resource → Object storage** and configure SILO or Garage. Pin its volume to a ready node with room for growth. After deployment, check **Manage** for health, bucket count and object usage.
+
+## Store an object
+
+1. In **Buckets**, create a unique lowercase name such as `storefront-assets`. Open it in **Object browser**.
+2. Drag a file onto the upload area. Follow progress or cancel an unfinished transfer. Navigate prefixes with breadcrumbs and advance through result pages for large buckets.
+3. Try the text editor with a small `readme.txt`. Download it and check its contents before copying or moving objects. A move changes the object key that clients use.
+4. To retire a bucket, check all prefixes and consumers, retain a separate copy of required data and empty the bucket before confirming removal.
+
+## Connect an application
+
+Create an access key and set bucket read or write privileges under **Permissions**. Use the private endpoint inside the network. For external clients, configure a [domain](/docs/domains/) on the S3 port and test a signed request. Keep the administration endpoint private. An HTTPS hostname alone does not grant object access.
+
+To rotate credentials, provision a replacement, update the client, test it, then disable or revoke the old key. Available actions vary by engine.
+
+## Back up to a bucket
+
+Select **Use for BumbleCD backups** on the chosen bucket. Find the resulting entry in **Integrations → S3 connections**, select it in a [backup schedule](/docs/backups/) and check that a test archive arrives. Keep an independent copy outside that node.

@@ -1,4 +1,4 @@
-"""Waggle roles and permission checks."""
+"""BumbleCD roles and permission checks."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ BUNDLED_PERMISSION_EXPANSIONS = {
         "services.restart_deployment", "services.redeploy", "services.redeploy_without_cache", "services.delete",
         "services.add_environment_variable", "services.change_environment_variable", "services.delete_environment_variable",
         "services.add_domain", "services.change_domain", "services.delete_domain", "services.add_volume",
-        "services.change_volume", "services.delete_volume", "services.change_healthcheck",
+        "services.change_volume", "services.delete_volume", "services.change_healthcheck", "services.reconcile",
     ),
     "servers.manage": ("servers.add", "servers.change", "servers.delete"),
     "integrations.manage": ("integrations.view", "integrations.add", "integrations.change", "integrations.delete"),
@@ -63,7 +63,7 @@ def permission_catalog() -> list[dict[str, str]]:
 def owner_role() -> TeamRole:
     role, _ = TeamRole.objects.get_or_create(
         slug=OWNER_SLUG,
-        defaults={"name": "Owner", "description": "Full access to every Waggle capability.", "permissions": ["*"], "is_system": True},
+        defaults={"name": "Owner", "description": "Full access to every BumbleCD capability.", "permissions": ["*"], "is_system": True},
     )
     return role
 
@@ -81,7 +81,7 @@ def member_access(user):
     if not getattr(user, "is_authenticated", False):
         return None
     try:
-        return user.waggle_access
+        return user.bumblecd_access
     except TeamMemberAccess.DoesNotExist:
         return ensure_owner_access(user) if user.is_superuser else None
 
@@ -100,6 +100,8 @@ def has_permission(user, codename: str) -> bool:
     access = member_access(user)
     if is_owner(user):
         return True
+    if access is None and codename in {"environments.policy", "servers.labels", "services.scale", "services.manage_jobs"}:
+        return False
     if access is None and codename.startswith(("resources.", "stacks.")):
         return False
     if access is None:
@@ -174,7 +176,7 @@ def role_permissions(role: TeamRole) -> list[str]:
     return sorted(values)
 
 
-class WagglePermission(BasePermission):
+class BumbleCDPermission(BasePermission):
     """Session permission that honors Owner roles and per-member overrides."""
 
     def has_permission(self, request, view):

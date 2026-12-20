@@ -36,6 +36,13 @@ class EncryptedTextField(models.TextField):
 class EncryptedJSONField(EncryptedTextField):
     """Opaque JSON: persisted as authenticated ciphertext, not queryable JSON."""
 
+    def to_python(self, value):
+        # ModelForm validation must preserve structured input until get_prep_value
+        # serializes it. TextField otherwise turns a dict into its Python repr.
+        if isinstance(value, (dict, list)):
+            return value
+        return super().to_python(value)
+
     def from_db_value(self, value, expression, connection):
         raw = super().from_db_value(value, expression, connection)
         return json.loads(raw) if raw is not None else None

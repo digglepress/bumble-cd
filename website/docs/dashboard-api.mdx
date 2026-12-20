@@ -1,0 +1,33 @@
+# Dashboard API and React features
+
+The browser uses `/api/ui/v1/`. These session endpoints evolve with the dashboard. For a standalone script or external CI job, use the [token API](/docs/api/). Keep the trailing slashes shown here.
+
+## Find the handler
+
+| Path under the dashboard prefix | Source and responsibility |
+| --- | --- |
+| `overview/`, `cluster/`, `servers/` | Summary views in [ui_api.py](https://github.com/digglepress/bumble-cd/blob/{ref}/apps/deployments/ui_api.py) |
+| `projects/`, `projects/{id}/`, `environments/{id}/` | Project navigation and environment resources |
+| `environments/{id}/catalog/` and `environments/{id}/install/` | List templates for a target environment and install one through [resources/api.py](https://github.com/digglepress/bumble-cd/blob/{ref}/apps/deployments/resources/api.py) |
+| `services/{id}/`, `services/{id}/actions/` | Service details and lifecycle requests |
+| `services/{id}/deployments/{job_id}/` | One rollout on the specified service |
+| `services/{id}/manage/` and `services/{id}/manage/{manager}/` | Discover management capabilities and run a supported operation |
+| `services/{id}/stacks/` and `stacks/` | Save a service configuration or list reusable definitions |
+| `stacks/{id}/versions/`, `options/` and `instances/` below a Stack | Version history, permitted choices and resulting services |
+| `stacks/{id}/plan/` and `stacks/{id}/apply/` | Review and execute a batch using [Stacks handlers](https://github.com/digglepress/bumble-cd/blob/{ref}/apps/deployments/stacks/api.py) |
+| `stack-runs/{id}/` | Monitor individual deployment results |
+| `account/password/` | Change the current account's password |
+
+See the [URL configuration](https://github.com/digglepress/bumble-cd/blob/{ref}/config/urls.py) for access control, administrative panels and callback routes. Login, OAuth redirects, downloads and streaming responses have their own HTTP handlers.
+
+## Build a typed view
+
+1. Start with an authorized server response and its denied counterpart. Validate input with the server serializer or form and check both operation permission and resource assignment. Look up nested records through their parent.
+2. Define a Zod response schema near the feature or in [contracts.ts](https://github.com/digglepress/bumble-cd/blob/{ref}/frontend/src/lib/api/contracts.ts). Represent missing and nullable values separately. Use fictional response fixtures to test both cases.
+3. Use the shared [request helper](https://github.com/digglepress/bumble-cd/blob/{ref}/frontend/src/lib/api/client.ts). Supply a relative path, response schema and optional abort signal. The helper supplies the prefix and same-origin credentials. For writes supply the CSRF token and JSON body. The default write method is POST.
+4. Register the feature in [React Router](https://github.com/digglepress/bumble-cd/blob/{ref}/frontend/src/app/router.tsx). Keep addressable state such as project, service and tab in the route. Keep form drafts local. Use Zustand for preferences shared across screens.
+5. Import components through `@/ui`. Preserve keyboard focus, describe required inputs, and show empty and denied states separately. Cancel an obsolete request when the user changes selection. Never log secrets while debugging a validation error.
+
+## Exercise failures
+
+Check expired sessions, forbidden resources, missing records, field-level validation and a deployment already in progress. After a timeout, refresh from the server before repeating a write. For operations with delayed results, test the queued, running, failed and successful states. Verify the final state with a fresh page load.

@@ -32,6 +32,7 @@ from apps.deployments.models import (
     Environment,
 )
 from apps.deployments.queueing import DeploymentConflict, DeploymentQueueError, queue_deployment
+from apps.deployments.scheduling import PolicyError, admit
 from apps.deployments.views import staff_required
 from orchestrator.errors import OrchestratorError
 
@@ -39,8 +40,8 @@ from orchestrator.errors import OrchestratorError
 class DatabaseForm(StyledForm, forms.Form):
     slug = forms.RegexField(r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z", max_length=40, label="Service name")
     node = forms.ChoiceField(label="Storage node")
-    username = forms.RegexField(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z", max_length=32, initial="waggle")
-    database = forms.RegexField(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z", max_length=32, initial="waggle")
+    username = forms.RegexField(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z", max_length=32, initial="bumblecd")
+    database = forms.RegexField(r"\A[a-zA-Z_][a-zA-Z0-9_]*\Z", max_length=32, initial="bumblecd")
     password = forms.CharField(
         required=False, max_length=128, strip=False, widget=forms.PasswordInput,
         help_text="Leave blank to generate a password.",
@@ -99,12 +100,16 @@ def configure(request, env_id, engine_id):
                 environment[engine.root_key] = secrets.token_urlsafe(32)
             try:
                 with transaction.atomic():
-                    app = Application.objects.create(
+                    app = Application(
                         scope=scope, slug=values["slug"], image=engine.image, port=engine.port,
                         database_engine=engine_id, database_node_id=values["node"], environment=environment,
                         volumes=[{"name": "data", "target": engine.data_path, "read_only": False}],
                         healthcheck=engine.healthcheck, health_start_period=90,
                     )
+                    admit(app)
+                    app.save()
+            except PolicyError as exc:
+                form.add_error(None, str(exc))
             except IntegrityError:
                 form.add_error("slug", "This service name is already in use.")
             else:

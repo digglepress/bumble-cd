@@ -14,6 +14,7 @@ from apps.deployments.forms import ApplicationForm
 from apps.deployments.models import Application, Environment
 from apps.deployments.resources.catalog import TEMPLATES
 from apps.deployments.resources.install import InstallInput, configure, nodes
+from apps.deployments.scheduling import PolicyError, check_quota, network_name
 from apps.deployments.volume_forms import MountForm
 from orchestrator.errors import OrchestratorError
 
@@ -129,7 +130,9 @@ def prepare(user, definition, row, ready):
             raise ValidationError("A numeric input is out of range.")
     if any(not v.isdecimal() or len(v) > 10 for v in attrs["submodule_connections"]):
         raise ValidationError("Select valid submodule connections.")
-    if attrs.get("healthcheck"):
+    if definition.get("probes"):
+        attrs["probes"] = definition["probes"]
+    if attrs.get("healthcheck") or attrs.get("probes"):
         require(user, "services.change_healthcheck")
     app = Application(scope=scope)
     if template:
@@ -193,6 +196,7 @@ def prepare(user, definition, row, ready):
         slug=app.slug,
         environment=scope.name,
         project=scope.project.name,
+        network=network_name(scope),
         revision=app.revision,
         image=app.image,
         domains=domains,
@@ -260,4 +264,10 @@ def prepare_batch(user, definition, data):
         except ValidationError as exc:
             message = exc.detail[0] if isinstance(exc.detail, list) else "Check resource settings."
             raise ValidationError(f"Service {pos} — {message}") from exc
+    scopes = {item.form.scope.pk: item.form.scope for item in results}
+    for scope in scopes.values():
+        try:
+            check_quota(scope, [item.form.instance for item in results if item.form.scope.pk == scope.pk])
+        except PolicyError as exc:
+            raise ValidationError(str(exc)) from exc
     return results

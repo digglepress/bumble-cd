@@ -1,0 +1,14 @@
+# Shared values
+
+Create a configuration value or secret at installation, project or environment
+scope. Bind it explicitly to a Git or Docker image service using an environment
+key or a file path under `/run/secrets/`. Prefer a file for credentials. Processes
+with access to the container can read its environment and mounted files. Grant
+service editing, jobs and terminal access accordingly.
+
+Values and deployment snapshots are encrypted in BumbleCD's database. Each
+deployment pins a version. Rotation or restoration creates a new version.
+Choose whether to deploy affected services immediately. Removing a reference
+takes effect on the next deployment. Earlier deployment snapshots and Swarm
+secret versions can still be needed for rollback. Revoke retired credentials
+at the issuing system.

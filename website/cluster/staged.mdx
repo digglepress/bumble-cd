@@ -1,0 +1,17 @@
+# Staged deployments
+
+Save the new configuration of a running, stateless Git or image service.
+Keep its port, network and root domains unchanged. Use at least one domain
+without custom ports or path prefixes. Finish pending deployments and jobs.
+Use replicated mode without mounts, automatic scaling or command probes. Reserve enough capacity for both
+versions. Use the Compose edge with the private metrics endpoint and file
+provider enabled.
+
+Start a candidate with zero public traffic. BumbleCD checks the revision using
+the configured probes or a TCP probe on the service port. Promote directly
+for blue-green deployment or choose 5%, 10%, 25%, 50% or 100% for a canary.
+Promotion is manual. While staging, a failed health check, loss of required
+traffic metrics or a 5xx rate at or above the threshold (default 5% after
+at least 10 requests) withdraws the candidate. **Abort** also returns traffic
+to the stable service. Promotion temporarily directs traffic to the candidate
+while the primary service rolls out. Review the deployment log if it fails.

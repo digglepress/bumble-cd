@@ -43,6 +43,7 @@ TEAM_PERMISSIONS = (
     ("projects.delete", "Delete projects", "Remove a project and its environments."),
     ("environments.create", "Create environments", "Create deployment environments."),
     ("environments.change", "Change environments", "Update environment settings."),
+    ("environments.policy", "Manage environment policies", "Change private networks and resource quotas."),
     ("environments.delete", "Delete environments", "Remove deployment environments."),
     ("services.view", "View services", "Inspect service status and configuration."),
     ("services.change_configuration", "Change service configuration", "Edit image, build, runtime, and resource settings."),
@@ -61,6 +62,9 @@ TEAM_PERMISSIONS = (
     ("services.add_volume", "Add volume", "Add a persistent or temporary mount."),
     ("services.change_volume", "Change volume", "Update a service mount."),
     ("services.delete_volume", "Delete volume", "Remove a service mount."),
+    ("services.manage_jobs", "Manage jobs", "Run and schedule commands in isolated service jobs. Requires terminal access."),
+    ("services.scale", "Manage scaling", "Set replica counts and automatic scaling rules for stateless services."),
+    ("services.reconcile", "Manage recovery", "Pause, monitor or automatically repair service drift."),
     ("services.change_healthcheck", "Change health check", "Configure service health checks."),
     ("services.use_terminal", "Use service terminal", "Run commands in service containers."),
     ("services.browse_files", "Browse service files", "Browse files in service containers."),
@@ -70,8 +74,9 @@ TEAM_PERMISSIONS = (
     ("databases.delete", "Delete databases", "Remove a database resource."),
     ("servers.view", "View servers and cluster", "Inspect nodes, servers, and cluster status."),
     ("servers.add", "Add servers", "Onboard a Swarm server."),
+    ("servers.labels", "Manage node labels", "Edit Swarm scheduling labels on a server."),
     ("servers.change", "Change servers", "Update server settings and memory limits."),
-    ("servers.delete", "Delete servers", "Remove a server from Waggle."),
+    ("servers.delete", "Delete servers", "Remove a server from BumbleCD."),
     ("servers.manage", "Manage servers", "Onboard, configure, and remove Swarm servers."),
     ("integrations.view", "View integrations", "View connected Git providers and registries."),
     ("integrations.add", "Add integrations", "Connect a Git provider or registry."),
@@ -87,7 +92,7 @@ TEAM_PERMISSIONS = (
     ("backups.manage", "Manage backups", "Schedule, create, and restore database backups."),
     ("terminal.execute", "Use terminal and files", "Run commands and browse files in service containers."),
     ("audit.view", "View audit log", "Inspect the control-plane audit history."),
-    ("control_plane.manage", "Manage control plane", "Change Waggle control-plane settings and upgrades."),
+    ("control_plane.manage", "Manage control plane", "Change BumbleCD control-plane settings and upgrades."),
     ("team.manage", "Manage team access", "Create roles and assign role or member permissions."),
 )
 TEAM_PERMISSION_CODES = tuple(code for code, _label, _description in TEAM_PERMISSIONS)
@@ -155,7 +160,7 @@ class DeploymentPolicy(models.Model):
 
 
 class ControlPlaneBackupSchedule(models.Model):
-    """The singleton schedule for backing up Waggle's own database."""
+    """The singleton schedule for backing up BumbleCD's own database."""
 
     interval_hours = models.PositiveSmallIntegerField(
         default=24, choices=[(1, "Hourly"), (24, "Daily"), (168, "Weekly")],
@@ -171,7 +176,7 @@ class ControlPlaneBackupSchedule(models.Model):
     last_storage_key = models.CharField(max_length=500, blank=True)
 
     def __str__(self):
-        return "Waggle database backup schedule"
+        return "BumbleCD database backup schedule"
 
 
 class APIToken(models.Model):
@@ -228,7 +233,7 @@ class APIToken(models.Model):
 
 
 class TeamRole(TimeStampedModel):
-    """Named permission bundle used by Waggle members."""
+    """Named permission bundle used by BumbleCD members."""
 
     name = models.CharField(max_length=80, unique=True)
     slug = models.SlugField(max_length=90, unique=True)
@@ -254,7 +259,7 @@ class TeamMemberAccess(TimeStampedModel):
     mutating the role itself.
     """
 
-    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="waggle_access")
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bumblecd_access")
     role = models.ForeignKey(TeamRole, null=True, blank=True, on_delete=models.PROTECT, related_name="members")
     overrides = models.JSONField(default=dict, blank=True)
 

@@ -1,0 +1,58 @@
+# Service recovery and advanced health checks
+
+<Shot name="service-overview" alt="Recovery controls and service status" />
+
+The BumbleCD worker checks the cluster every 15 seconds. It compares each service
+with its **last successful deployment**. Editing a service or a Stack leaves the
+running configuration alone until you deploy. Docker Swarm continues to schedule
+tasks and replace crashed containers.
+
+Choose a **Recovery policy** on the service overview. Owners can delegate this
+setting with the `services.reconcile` permission. Resource assignments still apply.
+
+| Policy | Behaviour |
+| --- | --- |
+| Automatic | Restore replica counts, CPU and memory limits, configured reservations and BumbleCD routing labels. Report changed placement for operator review. Replace a replica after repeated startup or liveness failures. Default for new services. |
+| Monitor only | Report drift and probe results without modifying the Swarm service. Default for services present at upgrade. |
+| Paused | Suspend drift recovery. Configured probes still protect routed traffic. |
+
+BumbleCD respects stopped services, zero replicas, maintenance and active rollouts.
+It recreates a missing service only when the applied image is pinned by digest,
+there are no mounts or managed resources, and all nodes are available. Unexpected
+ownership, image or revision changes require review. Automatic repairs back off
+for 30, 60 and 120 seconds. After three unsuccessful attempts, resolve the cause
+and use **Retry recovery**. Errors go to the configured notification webhook.
+
+The service overview shows recent events and probe states. **Cluster → Cluster
+events** also shows node changes and manager connectivity. Events are retained
+for 14 days. A deployment left queued for five minutes can be requeued. BumbleCD
+marks an interrupted running job failed only after its worker lock is free.
+
+Each advanced check supports **HTTP**, **HTTPS**, **TCP** or **Command**, with
+its own delay, interval, timeout and consecutive pass/fail thresholds.
+
+| Check | Effect |
+| --- | --- |
+| Startup | Gates traffic and the other probes until the task starts successfully. Runs once per task until it passes. |
+| Readiness | Removes unready replicas from BumbleCD's public routes, then adds them back when ready. Private Swarm DNS clients bypass this filter. |
+| Liveness | In Automatic mode requests replacement of the failed replica only. |
+
+Startup or liveness takes over from the Docker image or custom health check.
+Readiness alone leaves Docker health checks in place. Deployments wait for all
+configured checks and follow the control plane's automatic rollback setting.
+Allow enough convergence time for startup and consecutive successes.
+
+Network checks target the replica on the proxy overlay. HTTP status 200–399
+passes. The optional Host is used for the HTTP header and HTTPS certificate
+verification. Commands run inside the replica and need `/bin/sh` and `timeout`.
+Remote commands and replacement require a worker with pinned SSH access.
+Use commands without embedded credentials.
+
+**Upgrades.** Apply the updated worker and Traefik Compose definitions before
+enabling startup or readiness on a routed service. Both must share the
+`bumblecd-routes` volume on the same manager, mounted read-only for Traefik at
+`/etc/traefik/dynamic`. The worker uses `BUMBLECD_READINESS_DIR=/run/bumblecd-routes`.
+The standard installer configures this. A multi-manager edge needs a shared
+directory across all ingress nodes. If the worker is offline, Traefik retains
+its last published targets. Refresh any separately installed restricted SSH
+guard from `apps/deployments/terminal-guard.sh` to support probes.

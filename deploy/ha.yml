@@ -1,0 +1,18 @@
+# Optional overlay for externally provisioned HA installations.
+# Run one Compose project per Swarm manager alongside edge-caddy.yml.
+# Provide BUMBLECD_DATABASE_URL, BUMBLECD_REDIS_URL and BUMBLECD_SHARED_DATA=1 in .env.
+services:
+  web:
+    environment:
+      BUMBLECD_HA: "1"
+      BUMBLECD_SKIP_MIGRATE: "1"
+  worker:
+    environment:
+      BUMBLECD_HA: "1"
+      BUMBLECD_READINESS_DIR: /var/lib/bumblecd/routes
+      BUMBLECD_LOCAL_ROUTES_DIR: /run/bumblecd-routes
+
+volumes:
+  bumblecd-data:
+    name: "${BUMBLECD_HA_VOLUME:-bumblecd-ha-data}"
+    external: true

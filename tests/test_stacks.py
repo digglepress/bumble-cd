@@ -19,6 +19,7 @@ from apps.deployments.models import (
     StackRun,
     StackVersion,
 )
+from apps.deployments.probes import validate_probes
 from apps.deployments.resources.catalog import TEMPLATES
 from apps.deployments.services import service_name
 
@@ -129,6 +130,20 @@ class Stacks(TestCase):
         self.assertEqual(Application.objects.count(), 2)
         self.assertEqual(Deployment.objects.count(), 2)
 
+    def test_advanced_probes_are_inherited_without_disclosing_commands(self):
+        command = "test -f /private/ready"
+        self.source.probes = validate_probes({"readiness": {"type": "command", "command": command}})
+        self.source.save()
+        self.assertNotContains(self.client.get(BASE + self.url), command)
+        self.save()
+        self.assertNotContains(self.client.get(BASE + self.path), command)
+        plan = self.post(self.path + "plan/", self.plan)
+        self.assertNotIn(command, str(plan))
+        self.post(self.path + "apply/", {"run": plan["run"]})
+        instance = Application.objects.get(slug="one")
+        self.assertEqual(instance.probes, self.source.probes)
+        self.assertEqual(instance.deployments.get().spec["probes"], self.source.probes)
+
     def test_stale_versions_and_restore(self):
         self.save()
         run = self.post(self.path + "plan/", self.plan)["run"]
@@ -146,6 +161,17 @@ class Stacks(TestCase):
             versions[1].save()
         self.post("stacks/", {"duplicate": self.stack.pk, "name": "Copy"}, 201)
         self.assertEqual(Stack.objects.count(), 2)
+
+    def test_combined_environment_quota_for_plan_and_apply(self):
+        self.save()
+        self.plan["instances"].append(dict(self.row, slug="two"))
+        plan = self.post(self.path + "plan/", self.plan)
+        self.env.max_services = 2
+        self.env.save()
+        self.assertIn("quota", str(self.post(self.path + "plan/", self.plan, 400)))
+        self.assertEqual(self.env.services.count(), 1)
+        self.assertIn("quota", str(self.post(self.path + "apply/", {"run": plan["run"]}, 400)))
+        self.queue.assert_not_called()
 
     def test_expired_and_conflicting_apply_create_nothing(self):
         self.save()
@@ -293,6 +319,8 @@ class Stacks(TestCase):
         self.queue.assert_not_called()
 
     def test_access_and_override_revocation(self):
+        self.source.probes = validate_probes({"liveness": {"type": "tcp", "port": 80}})
+        self.source.save()
         self.save()
         member = get_user_model().objects.create_user("operator", is_staff=True)
         role = TeamRole.objects.create(name="Test", slug="test", permissions=["*"])
@@ -304,6 +332,7 @@ class Stacks(TestCase):
         run = self.post(self.path + "plan/", self.plan)["run"]
         for code in (
             "services.add_volume",
+            "services.change_healthcheck",
             "services.add_environment_variable",
             "services.add_deployment",
             "stacks.use",
@@ -356,7 +385,7 @@ class Stacks(TestCase):
         run = self.post(self.path + "plan/", self.plan)["run"]
         self.queue.side_effect = [RuntimeError("Unavailable"), None, None]
         with (
-            self.assertLogs("waggle.deployments", level="ERROR"),
+            self.assertLogs("bumblecd.deployments", level="ERROR"),
             self.captureOnCommitCallbacks(execute=True),
         ):
             self.post(self.path + "apply/", {"run": run})
@@ -382,7 +411,7 @@ class Stacks(TestCase):
                     image=t.image,
                     database_engine=kind if kind in DATABASE_TEMPLATES else "",
                     template_key=kind if kind not in DATABASE_TEMPLATES else "",
-                    environment={"WAGGLE_DB_PASSWORD": "old"},
+                    environment={"BUMBLECD_DB_PASSWORD": "old"},
                 )
                 stack = self.post("stacks/", {"source": app.pk, "name": kind}, 201)
                 path = f"stacks/{stack['id']}/"

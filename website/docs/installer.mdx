@@ -1,0 +1,105 @@
+# Installer reference
+
+## Choose an installation method
+
+| Method | Use it when |
+| --- | --- |
+| [Latest release](/docs/install/) | You want a standard, digest-pinned installation. |
+| Specific release | You want a repeatable install with the matching deployment bundle. |
+| Source checkout | You want to build a chosen branch or tag locally. |
+| Offline image | You have already transferred the image, deployment files and host dependencies. |
+
+**Pinned release.** Set the tag you intend to install. The explicit `--version` selects the matching deployment bundle.
+
+```bash
+read -r -p "BumbleCD release tag: " version
+curl -fsSL "https://github.com/digglepress/bumble-cd/releases/download/$version/install.sh" \
+  -o bumblecd-install.sh
+sudo bash bumblecd-install.sh --version "$version"
+```
+
+**Verify the release.** Each [GitHub release](https://github.com/digglepress/bumble-cd/releases) includes image metadata and a verification command. The installer checks the release digest and the accompanying checksums when present. To require a signature, install cosign on the manager and run the pinned installer with `sudo env BUMBLECD_REQUIRE_SIGNATURE=1 bash bumblecd-install.sh --version "$version"`. To verify manually, copy the image digest from the same release.
+
+```bash
+cosign verify \
+  --certificate-identity "https://github.com/digglepress/bumble-cd/.github/workflows/release.yml@refs/tags/$version" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/digglepress/bumblecd@sha256:REPLACE_WITH_DIGEST
+```
+
+<details>
+<summary>Build from a checkout or transfer an offline image</summary>
+
+For a local build, start in a fresh directory on a test manager. Run the installer **inside the checkout** without `--version`. It uses that checkout as the installation directory.
+
+```bash
+sudo git clone --branch development --single-branch https://github.com/digglepress/bumble-cd.git /opt/bumblecd
+cd /opt/bumblecd
+sudo bash deploy/install.sh
+```
+
+For an offline image, verify the signature on a connected machine first. Use the digest-pinned reference from `bumblecd-release.env`.
+
+```bash
+image=ghcr.io/digglepress/bumblecd@sha256:REPLACE_WITH_DIGEST
+docker pull "$image"
+docker save -o bumblecd-image.tar "$image"
+sha256sum bumblecd-image.tar > bumblecd-image.tar.sha256
+```
+
+Transfer the archive, checksum and matching `bumblecd-deploy.tar.gz` to the manager. Verify the bundle against its published checksum and extract it in the installation directory. From that directory, supply the same image reference.
+
+```bash
+sudo bash deploy/install.sh --offline ./bumblecd-image.tar \
+  --image ghcr.io/digglepress/bumblecd@sha256:REPLACE_WITH_DIGEST
+```
+
+Offline mode loads the BumbleCD image and checks the adjacent `.sha256` when present. Stage Docker, Compose, Caddy, host packages and the proxy and workload images separately. The offline path skips registry signature verification.
+
+</details>
+
+## Installer flags and settings
+
+The installer recognizes Debian and Ubuntu derivatives, Fedora and RHEL derivatives, Amazon Linux 2023, Arch derivatives, Alpine and SUSE. Use Bash and Docker Engine 24 or newer with Compose v2. Package support varies. On systems without automatic Caddy installation, install it separately and review the [Caddy configuration](https://github.com/digglepress/bumble-cd/blob/{ref}/deploy/Caddyfile.example) and [Compose edge](https://github.com/digglepress/bumble-cd/blob/{ref}/deploy/edge-caddy.yml).
+
+| Installer flag | Purpose |
+| --- | --- |
+| `--version TAG`, `--repo OWNER/REPO` | Select the release tag and repository. Defaults to the latest release of `digglepress/bumble-cd`. |
+| `--source URL --ref REF` | Source bootstrap options for a trusted HTTPS repository. Prefer the explicit checkout above for a local build. |
+| `--image REF`, `--offline TARBALL` | Supply an image pinned by digest. An offline tarball requires its matching image reference. |
+| `-y`, `--yes` | Accept the saved or detected dashboard address and skip prompts. For fresh installs supply `BUMBLECD_DATABASE_URL` in the installer environment to use PostgreSQL. |
+| `-h`, `--help` | Show the available options. |
+
+For routine changes use **Control plane** and **Servers**. The installer writes runtime settings to `deploy/.env`. Keep it private. Host scripts also read their own process environment.
+
+| Variable | Default or use |
+| --- | --- |
+| `BUMBLECD_INSTALL_DIR`, `BUMBLECD_REPO` | `/opt/bumblecd` and `digglepress/bumble-cd` for release downloads |
+| `BUMBLECD_DOMAIN`, `BUMBLECD_ALLOWED_HOSTS` | Chosen dashboard address, with localhost, 127.0.0.1 and the detected public IPv4 also allowed |
+| `BUMBLECD_HTTP_PORT`, `BUMBLECD_SECURE_COOKIES` | `127.0.0.1:8000` and `1` for installer-managed HTTPS |
+| `BUMBLECD_WEB_SETUP`, `BUMBLECD_SETUP_TOKEN` | Installer enables setup and generates a token for the first Owner |
+| `BUMBLECD_DATABASE_URL` | Empty uses SQLite. PostgreSQL changes the control-plane database. The standard job queue remains local. |
+| `BUMBLECD_SECRET_KEY`, `BUMBLECD_SECRET_KEYS` | Generated key and optional ordered key ring. Keep older keys until encrypted data and recovery copies no longer need them. |
+| `BUMBLECD_SWARM_ADVERTISE_ADDR` | Auto-detected manager address. Override it when nodes need a different reachable interface. |
+| `BUMBLECD_SWARM_FIREWALL_CIDRS` | Space-separated allowed IPv4 networks. Defaults to private IPv4 ranges. |
+| `BUMBLECD_DOCKER_POOL_BASE`, `BUMBLECD_DOCKER_POOL_SIZE` | Optional Docker address pool CIDR and subnet prefix length (default 24) |
+| `BUMBLECD_FORCE_DOCKER_RESTART` | Default `0`. Only use `1` if a Docker restart with running containers is safe. |
+| `BUMBLECD_REQUIRE_SIGNATURE` | Set to `1` to require cosign for online installs and upgrades. For a manually specified image, supply the matching `BUMBLECD_COSIGN_IDENTITY`. |
+| `BUMBLECD_METRICS_TOKEN` | Leave unset to disable `/metrics`. Protect the token when enabling Prometheus. |
+
+## Alternative public edge
+
+The standard installer already runs Traefik behind Caddy. Use a public Traefik stack only for a separately managed edge. Plan port ownership first. A second process cannot bind the same host ports as Caddy. The global Swarm proxy also lacks automatic attachment to private environment networks.
+
+For a shared network with public Traefik, choose HTTP or ACME TLS. The [edge stack](https://github.com/digglepress/bumble-cd/blob/{ref}/deploy/edge.yml) expects the external proxy network and `bumblecd-routes` volume. `BUMBLECD_EDGE_HTTP_PORT` and `BUMBLECD_EDGE_HTTPS_PORT` override the default published ports. Run the appropriate command on the manager.
+
+```bash
+cd /opt/bumblecd/deploy
+# HTTP
+sudo docker stack deploy -c edge.yml bumblecd-edge
+
+# Alternatively, ACME TLS
+sudo env BUMBLECD_ACME_EMAIL=operator@example.org docker stack deploy -c edge.yml -c edge-acme.yml bumblecd-edge
+```
+
+For Traefik-managed TLS set `BUMBLECD_ROUTE_TLS=1` and `BUMBLECD_TRAEFIK_CERT_RESOLVER=letsencrypt` in `deploy/.env`, recreate the control plane and redeploy affected routes. For the default Caddy setup, keep the HTTP upstream between Caddy and Traefik.

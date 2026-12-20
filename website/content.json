@@ -1,0 +1,58 @@
+{
+  "Getting started": [
+    "index",
+    "install",
+    "first-service",
+    "concepts"
+  ],
+  "Applications": [
+    "git",
+    "settings",
+    "domains",
+    "rollouts",
+    "stacks"
+  ],
+  "Data and services": [
+    "catalog",
+    "databases",
+    "storage",
+    "backups",
+    "recovery"
+  ],
+  "Administration": [
+    "team",
+    "integrations",
+    "servers",
+    "control",
+    "security",
+    "troubleshooting"
+  ],
+  "Cluster operations": [
+    "migration",
+    "health",
+    "networking",
+    "scheduling",
+    "jobs",
+    "monitoring",
+    "workloads",
+    "shared",
+    "volumes",
+    "gitops",
+    "staged",
+    "ha",
+    "kubernetes"
+  ],
+  "Reference": [
+    "installer",
+    "cli",
+    "api"
+  ],
+  "Development": [
+    "architecture",
+    "development",
+    "dashboard-api",
+    "extensions",
+    "testing",
+    "contributing"
+  ]
+}

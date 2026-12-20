@@ -1,0 +1,16 @@
+# Domains and HTTPS
+
+Use **Domains** to add, edit or remove up to 20 hostnames on a service. Each change queues a deployment. For `example.org` and `www.example.org`, create both DNS records and add both hostnames. Caddy requests certificates for registered names on demand. You do not need a separate Caddy entry per service.
+
+Enter just the hostname. Set **Container port** to override the service port, or set **Path prefix** to a path such as `/api` to restrict routing. Wildcards, query strings and fragments are unsupported. Compare saved domains with **Live Swarm Routes** after the rollout. For object storage, only publish the S3 endpoint.
+
+<Shot name="domains" alt="The two saved hostnames for Storefront and their live Swarm routes" />
+
+## Check each hostname
+
+1. Replace `example.org` with a domain you control. Check the A and AAAA records for both hostnames. Remove an IPv6 record if it points to an unrelated host.
+2. Confirm the manager accepts external traffic on ports 80 and 443 and that the application's port matches its listener.
+3. Check the newest deployment after each change. Open each HTTPS link separately. If a route works but the app rejects the host, check the app’s own allowed host settings.
+4. To retire a route, remove the hostname in **Domains**, wait for the deployment and clean up its DNS record.
+
+See [routing troubleshooting](/docs/troubleshooting/) for certificate and gateway errors.

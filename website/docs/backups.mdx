@@ -1,0 +1,23 @@
+# Database backups and restores
+
+There are three separate things to protect. A backup of BumbleCD's database contains dashboard configuration and history. Application databases and files on volumes need their own backups.
+
+## Set a backup destination
+
+- **External bucket.** Open **Integrations → S3 connections → Add S3 connection**. Set the bucket, region, credentials and optional prefix. Leave the endpoint blank for Amazon S3. Supply the provider endpoint for other S3-compatible storage.
+- **Managed bucket.** In SILO or Garage, open **Manage → Buckets → Use for BumbleCD backups**. BumbleCD creates restricted credentials and registers a private S3 connection. Select it in the relevant backup schedule.
+
+Keep an independent copy outside the cluster. A database and a backup bucket on the same disk can fail together.
+
+## Back up and restore an application database
+
+Logical backups support PostgreSQL, MySQL and MariaDB.
+
+1. Open the database's **Backups** tab. Leave **Logical database** blank for the original database, or enter its name and choose **View backups** for a separate schedule and history.
+2. Choose a destination and **Manual only**, **Hourly**, **Daily** or **Weekly**. Select **Save schedule**, then **Back up now** to test it. Check the **Backup ledger** for success.
+3. On a completed backup, choose **Restore**. Enter a fresh database name such as `shop_restore` and choose **Restore backup**. BumbleCD can fetch a missing local archive from the configured S3 destination.
+4. Check the restored data and account permissions before switching application connections. The original database stays in place. Update the application's connection settings and redeploy when ready.
+
+<Shot name="database-backups" alt="PostgreSQL schedule, destination and backup ledger" />
+
+[Recover the control plane and application files](/docs/recovery/) separately.

@@ -1,0 +1,25 @@
+# Monitoring and replica scaling
+
+<Shot name="monitoring" alt="Service monitoring graphs for Storefront" />
+
+Use **Monitoring** in the sidebar for node availability, CPU, memory, root disk and unreserved capacity. The service tab adds per-replica usage, network rates, edge traffic and recent events. Select 15 minutes, one hour or six hours. Samples arrive about every 30 seconds. Gaps mean missing readings.
+
+**Enable automatic scaling** on a stateless, replicated Git or Docker image service without mounts. Existing services default to manual scaling. Members need **Manage scaling**.
+
+1. Enable automatic recovery, set CPU or memory limits and deploy.
+2. Under **Scaling → Automatic**, set minimum and maximum replicas and a target percentage for at least one deployed limit. A 70% CPU target on a 500 millicore limit means 350 millicores per replica.
+3. Save and inspect the target, readings and scaling history. To disable autoscaling, select **Manual** and save a replica count. That changes the live target. The next deployment starts from the saved configuration.
+
+BumbleCD uses the higher demand from average CPU and memory usage. By default it ignores fluctuations within 10%, adds up to two replicas per change at least 30 seconds apart, and removes one after five minutes of sustained lower demand. Explicit bounds take priority. Quotas apply before increases and release capacity after convergence.
+
+Scaling waits for a healthy deployment and fresh readings from every running replica. Paused recovery, stopped services, incompatible deployments or missing metrics suspend adjustments. Scaling leaves Stack versions and deployment snapshots unchanged.
+
+<details>
+<summary>How to interpret metrics and missing data</summary>
+
+- Cluster metrics need server view access. Service metrics use service view access and managed resource assignments. The worker prunes samples older than six hours hourly.
+- CPU and memory come from Linux. Disk usage reflects the collector's filesystem. Nodes sharing a kernel or disk may report the same totals. Network rates cover measured BumbleCD containers.
+- Remote collection uses pinned SSH access. Refresh restricted SSH guards on workers.
+- The worker reads the [Traefik service metrics](https://doc.traefik.io/traefik/reference/install-configuration/observability/metrics/) on loopback inside the managed edge. Refresh its Compose definition for request rates, mean latency and HTTP 5xx share. These require successive samples. Idle routes have no response time.
+
+</details>

@@ -12,6 +12,14 @@ def seed_workspace():
     from django.contrib.auth import get_user_model
 
     from apps.deployments.models import Application, Environment, Project, SourceConnection
+    from apps.servers.models import Server
+    from orchestrator.fake import FakeOrchestrator
+
+    engine = FakeOrchestrator()
+    cluster = engine.set_swarm()
+    worker = engine.add_node("worker-101", labels={"zone": "north"})
+    Server.objects.create(pk=101, name=worker.hostname, address=worker.address, status="ready",
+                          role="worker", cluster_id=cluster.cluster_id, swarm_node_id=worker.id)
 
     get_user_model().objects.create_superuser("browser-operator", password="local-browser-test-password")
     for member in ("browser-member", "browser-peer"):
@@ -28,16 +36,58 @@ def seed_workspace():
         )
     Application.objects.create(scope=scope, slug="demo-service", image="nginx:alpine", connection=registry)
     Application.objects.create(scope=scope, slug="demo-database", image="postgres:17", database_engine="postgres")
+    seed_metrics(scope, registry)
+
+
+def seed_metrics(scope, registry):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.deployments.models import (
+        Application,
+        Deployment,
+        ResourceSample,
+        ServiceJobRun,
+        ServiceRuntime,
+    )
+    from apps.deployments.services import snapshot
+
+    app = Application.objects.create(
+        slug="metrics-test", scope=scope, connection=registry, image="nginx:alpine",
+        cpu_millicores=500, memory_mb=256,
+    )
+    job = Deployment.objects.create(application=app, state="submitted", image=app.image, spec=snapshot(app))
+    ServiceRuntime.objects.create(application=app, applied=job)
+    ServiceJobRun.objects.create(
+        application=app, deployment=job, name="daily-report", command="echo report-ready",
+        timeout=600, finished_at=timezone.now(), state="succeeded", exit_code=0, output="report-ready",
+    )
+    for index in range(12):
+        stamp = timezone.now() - timedelta(seconds=(11 - index) * 30)
+        ResourceSample.objects.create(collected_at=stamp, data={"nodes": {"node": {
+            "name": "worker-101", "state": "ready", "availability": "active", "cpu_total": 2000,
+            "cpu": 25 + index % 5, "memory": 440 + 3 * index, "memory_total": 1024, "disk": 640,
+            "disk_total": 2048, "capacity_memory": 1024, "reserved_cpu": 200, "reserved_memory": 256,
+            "rx_rate": 400 + index * 42, "tx_rate": 1200 - index * 45,
+        }}})
+        ResourceSample.objects.create(collected_at=stamp, application=app, data={
+            "deployment": str(job.pk), "desired": 1, "requests": 3 + index % 6,
+            "latency": 48 + index % 3, "errors": 0, "replicas": {"sampletask": {
+                "slot": 1, "memory": 64 + index % 3, "cpu": 130 + (index % 4) * 20,
+                "rx_rate": 400 + index * 42, "tx_rate": 1200 - index * 45,
+            }},
+        })
 
 
 def main():
-    with TemporaryDirectory(prefix="waggle-browser-") as directory:
+    with TemporaryDirectory(prefix="bumblecd-browser-") as directory:
         os.environ.update(
             DJANGO_SETTINGS_MODULE="config.settings.dev",
-            WAGGLE_DATA_DIR=directory,
-            WAGGLE_DATABASE_URL="",
-            WAGGLE_ORCHESTRATOR="orchestrator.fake:FakeOrchestrator",
-            WAGGLE_ALLOWED_HOSTS="127.0.0.1",
+            BUMBLECD_DATA_DIR=directory,
+            BUMBLECD_DATABASE_URL="",
+            BUMBLECD_ORCHESTRATOR="orchestrator.fake:FakeOrchestrator",
+            BUMBLECD_ALLOWED_HOSTS="127.0.0.1",
         )
         import django
 

@@ -65,6 +65,9 @@ class ServiceInfo:
     ports: tuple[str, ...] = ()
     created_at: datetime | None = None
     force_update: int = 0
+    limits: dict[str, int] = field(default_factory=dict)
+    reservations: dict[str, int] = field(default_factory=dict)
+    placement: dict = field(default_factory=dict)
 
     @property
     def is_converged(self) -> bool:
@@ -83,6 +86,9 @@ class TaskInfo:
     message: str = ""
     updated_at: datetime | None = None
     container_id: str = ""
+    exit_code: int | None = None
+    addresses: dict[str, str] = field(default_factory=dict)
+    reservations: dict[str, int] = field(default_factory=dict)
     force_update: int = 0
 
     @property
