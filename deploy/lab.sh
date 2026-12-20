@@ -250,22 +250,38 @@ if ! compose up -d --no-build --wait --wait-timeout 150; then
 fi
 compose exec -T web python manage.py adopt_workers "$(node_id "$worker1")" "$(node_id "$worker2")"
 
+ensure_ssh_tools() {
+    local node="$1"
+    shift
+    docker exec "$node" sh -eu -c '
+        if command -v "$1" >/dev/null; then exit 0; fi
+        shift
+        alpine="$(cut -d . -f1,2 /etc/alpine-release)"
+        # Give each signed repository its own timeout so a stalled mirror can fail over.
+        for mirror in dl-cdn.alpinelinux.org mirrors.edge.kernel.org; do
+            if timeout -k 3 100 apk --no-progress --repositories-file /dev/null \
+                --repository "https://${mirror}/alpine/v${alpine}/main" \
+                add --no-cache "$@"; then
+                exit 0
+            fi
+            echo "Could not install $* from $mirror" >&2
+        done
+        exit 1
+    ' sh "$@"
+}
+
 if [ "$terminal_enabled" = 1 ]; then
     log "Configuring private, restricted SSH for the worker terminals"
+    ensure_ssh_tools "$manager" ssh-keygen openssh-keygen
     docker exec "$manager" sh -eu -c '
         cd /var/lib/bumblecd-lab
         umask 077
-        if ! command -v ssh-keygen >/dev/null; then
-            alpine="$(cut -d . -f1,2 /etc/alpine-release)"
-            timeout -k 3 100 apk --no-progress --repositories-file /dev/null \
-                --repository "https://mirrors.edge.kernel.org/alpine/v${alpine}/main" \
-                add --no-cache openssh-keygen
-        fi
         [ -f terminal-key ] || ssh-keygen -q -t ed25519 -N "" -f terminal-key
         ssh-keygen -y -f terminal-key > terminal-key.pub
     '
     ssh_state='/var/lib/docker/bumblecd-terminal'
     for worker in "$worker1" "$worker2"; do
+        ensure_ssh_tools "$worker" sshd openssh-server openssh-keygen
         docker exec "$worker" mkdir -m 700 -p "$ssh_state"
         docker cp "$(native_path "$root/apps/deployments/terminal-guard.sh")" "${worker}:${ssh_state}/guard.sh"
         docker exec "$manager" cat "$state/terminal-key.pub" |
@@ -279,12 +295,6 @@ if [ "$terminal_enabled" = 1 ]; then
         docker exec -i "$worker" sh -eu <<'SETUP_TERMINAL_SSH'
 dir=/var/lib/docker/bumblecd-terminal
 umask 077
-if ! command -v sshd >/dev/null; then
-    alpine="$(cut -d . -f1,2 /etc/alpine-release)"
-    timeout -k 3 100 apk --no-progress --repositories-file /dev/null \
-        --repository "https://mirrors.edge.kernel.org/alpine/v${alpine}/main" \
-        add --no-cache openssh-server openssh-keygen
-fi
 [ -f "$dir/host_key" ] || ssh-keygen -q -t ed25519 -N '' -f "$dir/host_key"
 # Alpine's locked root account cannot use public-key authentication. On this
 # dedicated lab container unlock it with a random, undisclosed password;
