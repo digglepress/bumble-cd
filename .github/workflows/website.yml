@@ -1,0 +1,93 @@
+name: Public website
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'digglepress/bumble-cd' &&
+      vars.SITE_URL != '' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.name == 'CI' && github.event.workflow_run.head_branch == 'development') ||
+        github.event.workflow_run.name == 'Release')
+    concurrency:
+      group: bumblecd-live-site
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+      IMAGE: ghcr.io/digglepress/bumblecd-website
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: policy
+      - id: choose
+        uses: actions/github-script@v8
+        with:
+          script: await require('./policy/website/deploy/source.cjs')({github,context,core})
+      - uses: actions/checkout@v4
+        if: steps.choose.outputs.source != ''
+        with:
+          ref: ${{ steps.choose.outputs.source }}
+          path: site
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.choose.outputs.source != '' && steps.choose.outputs.tag != 'v1.0.39'
+        with:
+          ref: ${{ steps.choose.outputs.stable }}
+          path: released
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.choose.outputs.source != ''
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/website/package-lock.json
+      - name: Build verified docs and test the runtime image
+        if: steps.choose.outputs.source != ''
+        working-directory: site/website
+        env:
+          STABLE_ROOT: ${{ github.workspace }}/released
+          STABLE_TAG: ${{ steps.choose.outputs.tag }}
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+          npx playwright install --with-deps chromium
+          docker build -t "$IMAGE:$GITHUB_RUN_ID" .
+          docker run --rm -d --name public-site -p 127.0.0.1:4180:8080 "$IMAGE:$GITHUB_RUN_ID"
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:4180/healthz
+          TEST_SITE_URL=http://127.0.0.1:4180 npm run test:e2e
+      - name: Check both source commits again before publishing
+        if: steps.choose.outputs.source != ''
+        id: current
+        uses: actions/github-script@v8
+        with:
+          script: await require('./policy/website/deploy/source.cjs')({github,context,core})
+      - name: Publish only the tested image
+        if: >-
+          steps.choose.outputs.source != '' &&
+          steps.current.outputs.source == steps.choose.outputs.source &&
+          steps.current.outputs.tag == steps.choose.outputs.tag &&
+          steps.current.outputs.stable == steps.choose.outputs.stable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_RUN_ID"
+          docker tag "$IMAGE:$GITHUB_RUN_ID" "$IMAGE:live"
+          docker push "$IMAGE:live"

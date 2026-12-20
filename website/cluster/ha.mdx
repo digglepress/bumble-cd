@@ -1,0 +1,34 @@
+# Optional high-availability configuration
+
+The default is a single control plane with SQLite and a local queue.
+[deploy/ha.yml](https://github.com/digglepress/bumble-cd/blob/{ref}/deploy/ha.yml) is an opt-in Compose overlay for operators who
+already have a redundant Swarm manager group, PostgreSQL, persistent Redis,
+a shared filesystem, and a load balancer with managed TLS. It does not
+provision these dependencies or migrate an existing SQLite database.
+
+1. Back up the database, data directory and secret key. Provision the external
+   Docker volume `bumblecd-ha-data` on each manager backed by the same writable
+   filesystem with coherent reads and atomic rename. Keep `bumblecd-routes`
+   local to each manager. Use the same application version and secret key.
+2. Configure `BUMBLECD_DATABASE_URL` for PostgreSQL, `BUMBLECD_REDIS_URL` for the
+   shared broker and `BUMBLECD_SHARED_DATA=1` on every manager. The overlay sets
+   `BUMBLECD_HA=1`. Use a session-preserving PostgreSQL connection for advisory
+   locks. Run migrations and collect static files once on the primary before
+   bringing up replicas. Keep the HA overlay enabled for upgrades. The single-host
+   upgrade agent does not manage this topology. From the deploy directory,
+   run the first command on one manager and the second on each manager.
+
+   ```bash
+   docker compose -f docker-compose.yml -f ha.yml run --rm --no-deps -e BUMBLECD_SKIP_MIGRATE=0 web true
+   docker compose -f docker-compose.yml -f ha.yml up -d --no-build
+   ```
+
+3. Start the Compose edge on each manager, check `/readyz`, and verify an
+   application route on every ingress before sending traffic. Every worker
+   maintains local overlay membership and mirrors shared routes to its local
+   Traefik volume. A PostgreSQL session lock elects one controller. Standbys
+   retry every ten seconds. Worker tasks share the Redis queue. Test leader
+   handover and database, broker, filesystem and ingress failure in staging.
+   HTTP metrics currently cover the elected controller's local edge. Use a
+   single active ingress for traffic-based decisions until metrics from all
+   ingress nodes are aggregated.

@@ -1,0 +1,25 @@
+# Developer architecture
+
+## Follow one deployment
+
+1. React Router selects a feature in `frontend/src`. The dashboard loads JSON through `/api/ui/v1/` with a Django session. Mutations use CSRF protection. The separate [automation API](/docs/api/) uses scoped bearer tokens.
+2. `config/urls.py` dispatches the request. The views in `apps/deployments` validate access and inputs. Projects and environments scope application definitions. A deployment records a snapshot for the worker.
+3. `apps/deployments/queueing.py` resolves a selected branch, checks for a conflicting operation and queues the saved deployment. Keep external effects outside database transactions. Return a visible failure if the queue is unavailable.
+4. The Huey worker processes tasks in `apps/deployments/tasks.py`. Git-backed builds publish an image to the configured registry. The orchestrator applies service settings through Docker Swarm and reports progress.
+5. The dashboard follows deployment and runtime output. Caddy handles public TLS and Traefik routes traffic to replicas. The [concepts guide](/docs/concepts/) traces an incoming request.
+
+## Code map
+
+| Source | Responsibility |
+| --- | --- |
+| `apps/core` | Setup, accounts, access, audit and control-plane settings |
+| `apps/servers` | Inventory, SSH provisioning and server limits |
+| `apps/deployments/resources` | Template definitions, installation and engine-specific operations |
+| `apps/deployments/stacks` | Definition capture, versions, plans and instances |
+| `orchestrator` | Runtime implementation and fake adapter for tests |
+| `frontend/src/app` | Router and application shell |
+| `deploy` | Installer, proxy, Compose and lab scripts |
+
+## Add a feature
+
+Start with a permission and a server-side validation test. Define a typed response, validate it in the UI with Zod and render loading, empty, populated and error states. Put shared components in the branded UI layer. Cover the allowed and denied paths. For changes to persistent state, add a Django migration and exercise upgrades with existing records. Use the [local development setup](/docs/development/) and [integration lab](/docs/testing/).

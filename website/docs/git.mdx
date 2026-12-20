@@ -1,0 +1,27 @@
+# Build from a Git repository
+
+1. As an Owner, go to **Integrations → Git integrations → OAuth client settings**. Register the displayed callback URL with the provider. Enter the client ID and secret, then choose **Save and connect**.
+2. Under **Container registries**, configure a registry the builder can push to and the nodes can pull from. Supply a writable image namespace if required. An anonymous Docker Hub connection works for the first example but cannot push a build.
+3. In your environment, choose **Add a resource → Git repository**. Choose **Source connection**, then **Repository**, then **Git branch**. The lists load in sequence. Choose **Load more** at the end of a list for the next page.
+4. Keep **Revision** at `HEAD` to follow the selected branch. BumbleCD resolves the commit when you deploy. Select the **Build registry**, enter the container port and review **Docker settings**. Save and deploy.
+
+Git builds use the repository root and `Dockerfile` by default. **Build directory** is relative to the repository root. **Dockerfile path** is relative to that directory. For a monorepo, try `services/api` and `Dockerfile.prod`. Use **Submodule connections** for additional private HTTPS Git hosts.
+
+<details>
+<summary>Provider scopes and connection management</summary>
+
+| Provider | Access |
+| --- | --- |
+| GitHub | OAuth `repo` includes write access to private repositories. Limit the connected account to the repositories operators need. |
+| GitLab | `read_api` and `read_repository` |
+| Bitbucket Cloud | Enable account read and repository read on the consumer. |
+
+BumbleCD encrypts client secrets and account tokens in the database. **Disconnect** clears the selected account's tokens. Reconnect the same provider account to restore access for services that reference it. Existing environment-configured OAuth clients work until an Owner saves client settings for that provider.
+
+</details>
+
+## Check the build
+
+Open **All deployments** and compare the resolved revision with the provider’s commit. Confirm the builder pushed a new image and the target node could pull it. If a private repository is missing, verify the connected account and organization access, then check the next page in the repository list.
+
+For a reproducible build, enter a full 40-character commit for **Revision**. If a branch is selected, clear it before pinning a revision. Rebuild without cache only when you need to rerun the Dockerfile layers.

@@ -1,0 +1,18 @@
+# Deployments and rollback
+
+<Shot name="service-overview" alt="Storefront web service overview, replicas and lifecycle controls" />
+
+- **All deployments** shows build and rollout logs. **Runtime logs** shows output from running containers. **Containers**, **Terminal** and **Files** help inspect a particular replica.
+- **Restart replicas** replaces running tasks. **Deploy fresh revision** applies the saved configuration. **Rebuild without cache** rebuilds a Git service without the build cache. **Stop service** keeps the saved service.
+- To undo a bad rollout, open deployment history and select an earlier successful deployment for rollback. Check the replica count and test its route. A rollback cannot undo database migrations, writes to volumes or changes in external systems.
+- Review the confirmation before deleting a service. Selecting volume cleanup can permanently remove its data. Back up stateful services first.
+
+## Inspect one replica
+
+Select **Containers** and identify the task and its node. Open **Terminal**, pick that replica and run a harmless check such as `pwd`. The runner executes in the container and depends on its available tools. A replacement task gets a new identity.
+
+In **Files**, choose the same replica and browse a directory or preview a small text file. Treat file contents as sensitive. Access to files or the terminal can expose runtime configuration. On a worker, check its configured SSH access if a command fails. See the [CLI reference](/docs/cli/).
+
+## Rehearse a rollback
+
+Deploy two different image versions in Testing. Confirm both deployments have completed. From history, select the first deployment, review its image and confirm the rollback. Wait for the running replica count and verify an application response. Review the saved configuration separately before deploying again.

@@ -1,0 +1,50 @@
+# Install the control plane
+
+## Prepare the manager
+
+Use a Linux server with root or sudo access. A fresh Ubuntu or Debian host is the simplest starting point. The installer can prepare Docker and initialize Swarm, or use a host that is already a Swarm manager. It rejects Snap Docker and a host joined as a worker.
+
+| Capacity | CPU | RAM | Free disk |
+| --- | --- | --- | --- |
+| Control plane only | 1 vCPU | 1 GiB | 10 GiB |
+| Starting point for builds and workloads | 2+ vCPU | 2–4 GiB | 20+ GiB |
+
+Budget separately for application memory, image layers, database growth and backups. A 1 GiB manager can offload workloads to other nodes.
+
+1. Point a DNS name such as `bumblecd.example.org` at the manager's public IP. Reserve a different hostname for each application.
+2. Check both the cloud firewall and the host firewall. Keep SSH restricted to trusted administrators and the provisioning manager.
+3. On an existing server, back up Docker and Caddy settings first. The installer can update Docker settings, host firewall rules and `/etc/caddy/Caddyfile`. Allow a maintenance window if Docker needs to restart.
+
+| Traffic | Ports | Who needs access |
+| --- | --- | --- |
+| Dashboard and application HTTPS, certificate issuance | TCP 80 and 443 | Web clients and certificate authorities |
+| Swarm management | TCP 2377 | Swarm nodes to managers |
+| Node discovery and overlay traffic | TCP and UDP 7946, UDP 4789 | Swarm nodes on a trusted network only |
+| Dashboard and application proxy upstreams | TCP 8000 and 18080 | Loopback on the manager by default |
+
+BumbleCD is for a trusted team. The control plane has access to the manager's Docker socket. Treat that access as root on the host. Read the [threat model](https://github.com/digglepress/bumble-cd/blob/{ref}/SECURITY.md#threat-model) before inviting operators.
+
+## Install the latest release
+
+Run this on the manager in an interactive terminal.
+
+```bash
+curl -fsSL https://github.com/digglepress/bumble-cd/releases/download/{ref}/install.sh | sudo bash -s -- --repo digglepress/bumble-cd --version {ref}
+```
+
+The installer downloads the release bundle and digest-pinned image, prepares Swarm, and starts the dashboard, background worker and application proxy. The standard installation lives in `/opt/bumblecd`.
+
+| Prompt | What to enter |
+| --- | --- |
+| Dashboard hostname or IPv4 address | Enter `bumblecd.example.org` without a scheme, port or path. Press Enter to accept the detected public IPv4 or manager address. A DNS name is preferable for publicly trusted HTTPS. |
+| External PostgreSQL URL | Press Enter for local SQLite. For external storage, use a dedicated database and an account that can run migrations, e.g. `postgresql://bumblecd:password@db.example.org:5432/bumblecd?sslmode=require`. Percent-encode reserved characters in credentials. |
+
+Open the printed HTTPS address. At **Initial setup** (`/setup/`), enter the setup token from the terminal and create the first **Owner**. The setup page closes once the account exists. If HTTPS is pending, check DNS and the [edge checks](/docs/troubleshooting/) before entering credentials. An IP address may use a certificate issued by Caddy's local CA.
+
+**Keep a recovery copy of `/opt/bumblecd/deploy/.env` outside the server.** It contains the key used to decrypt saved credentials and environment variables. A database backup alone cannot recover them.
+
+## Verify the installation
+
+Open the dashboard and check **Cluster**. Confirm the manager is ready and active. Check **Control plane** for the saved host. If the sign-in page returns to setup, confirm the web process sees the same database after a restart.
+
+Next, [deploy an Nginx service](/docs/first-service/). For a pinned, offline or source installation, see [installer options](/docs/installer/).

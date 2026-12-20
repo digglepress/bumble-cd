@@ -67,6 +67,21 @@ jobs:
       - run: python -m pip install -r ../requirements.lock
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Build and test the public website
+        working-directory: website
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+          npx playwright install chromium
+          npm run test:e2e
+          bash -n deploy/publish.sh
+          docker build -t bumblecd-website:check .
+          docker run --rm -d --name site-check -p 127.0.0.1:4180:8080 bumblecd-website:check
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:4180/healthz
+          curl -fsS http://127.0.0.1:4180/docs/preview/health/ -o /dev/null
+          docker stop site-check
 
   test:
     name: tests (py${{ matrix.python-version }})

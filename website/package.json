@@ -1,0 +1,51 @@
+{
+  "name": "bumblecd-website",
+  "private": true,
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "prepare:docs": "node scripts/prepare.mjs",
+    "prestart": "npm run prepare:docs",
+    "prebuild": "npm run prepare:docs",
+    "start": "docusaurus start",
+    "build": "docusaurus build && pagefind --site build --output-subdir pagefind --root-selector article",
+    "serve": "docusaurus serve",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@docusaurus/core": "3.10.2",
+    "@docusaurus/preset-classic": "3.10.2",
+    "@mantine/core": "9.9.0",
+    "@mantine/hooks": "9.9.0",
+    "@mdx-js/react": "^3.1.0",
+    "lucide-react": "^1.89.0",
+    "prism-react-renderer": "^2.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@docusaurus/tsconfig": "3.10.2",
+    "@docusaurus/types": "3.10.2",
+    "@playwright/test": "1.65.2",
+    "@types/react": "^19.3.3",
+    "pagefind": "1.6.0",
+    "typescript": "^6.0.3"
+  },
+  "browserslist": {
+    "production": [
+      ">0.5%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 3 chrome versions",
+      "last 3 firefox versions",
+      "last 3 safari versions"
+    ]
+  }
+}

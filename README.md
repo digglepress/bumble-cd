@@ -2,7 +2,7 @@
 
 BumbleCD is a self-hosted deployment platform for Docker Swarm. Deploy a Git repository or container image, give it an HTTPS domain, and manage its databases, storage and backups from one dashboard. Start with a single Linux server and add workers as your workloads grow.
 
-**Get started** · [Install BumbleCD](#install-bumblecd) · [Deploy your first service](#deploy-your-first-service) · [Try the local lab](#three-node-swarm-lab)
+**Get started** · [Install BumbleCD](#install-bumblecd) · [Deploy your first service](#deploy-your-first-service) · [Try the local lab](#three-node-swarm-lab) · [Website and documentation](website/README.md)
 
 **Deploy** · [Git and Docker](#applications) · [Domains](#domains-and-https) · [Databases and storage](#databases-and-object-storage) · [Preconfigured services](#preconfigured-services) · [Stacks](#stacks)
 
@@ -164,7 +164,7 @@ Choose a ready, active node with space for the data. Managed templates use a per
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/screenshots/database-catalog-dark.png">
-  <img src=".github/screenshots/database-catalog-light.png" alt="Add a resource filtered to Databases in grid view, with nine templates, image versions and Configure buttons">
+  <img src=".github/screenshots/database-catalog-light.png" alt="Add a resource with the database, service and object storage catalogs">
 </picture>
 
 | Template | In **Manage** |
@@ -202,7 +202,7 @@ Use a Stack when several services should start from the same configuration but n
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/screenshots/stack-plan-dark.png">
-  <img src=".github/screenshots/stack-plan-light.png" alt="Storefront Stack plan comparing three replicas at 512 MiB each in Production with one replica at 256 MiB in Testing">
+  <img src=".github/screenshots/stack-plan-light.png" alt="Storefront Stack plan for two independent services">
 </picture>
 
 Editing a Stack or restoring an old version creates a new version. Existing services remain independent. Deleting a Stack preserves those services. Deleting the original service preserves the Stack. No Terraform installation is required.
@@ -384,7 +384,7 @@ marks an interrupted running job failed only after its worker lock is free.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/screenshots/service-overview-dark.png">
-  <img src=".github/screenshots/service-overview-light.png" alt="Service overview for storefront-web showing automatic recovery, one healthy replica, HTTPS routes and a replica start event">
+  <img src=".github/screenshots/service-overview-light.png" alt="Service overview for storefront-web showing recovery policy, replica status and HTTPS routes">
 </picture>
 
 Each advanced check supports **HTTP**, **HTTPS**, **TCP** or **Command**, with
@@ -464,7 +464,7 @@ Use **Monitoring** in the sidebar for node availability, CPU, memory, root disk 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/screenshots/monitoring-dark.png">
-  <img src=".github/screenshots/monitoring-light.png" alt="Cluster monitoring with an hour of CPU, memory and network charts, capacity for three nodes and recent replica events">
+  <img src=".github/screenshots/monitoring-light.png" alt="Storefront web service monitoring, usage and scaling controls">
 </picture>
 
 **Enable automatic scaling** on a stateless, replicated Git or Docker image service without mounts. Existing services default to manual scaling. Members need **Manage scaling**.

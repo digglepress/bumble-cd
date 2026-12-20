@@ -1,0 +1,20 @@
+# Contributing and releases
+
+Contributions target the current [development branch](https://github.com/digglepress/bumble-cd/tree/development). Review the [repository workflow](https://github.com/digglepress/bumble-cd/blob/development/AGENTS.md) first. Preserve existing work and start each change from development.
+
+```bash
+git status --short --branch
+git fetch origin --prune
+git switch --no-track -c feature/example-change origin/development
+```
+
+Run the [dashboard and Django checks](/docs/development/), update the guides and include tests for each changed behavior. Check migrations with `python manage.py makemigrations --check --dry-run`. Run `node --test .github/scripts/git-flow.test.cjs` for workflow changes.
+
+## Promotion sequence
+
+1. Open a pull request from the feature branch into development. Require the Git flow gate and verify integration CI on the resulting development commit.
+2. For a requested release, promote development to testing by pull request. The full suite adds a Python matrix, audit, container verification and the three-node lab.
+3. Wait for the exact testing merge commit to pass. Promote the same tree to main by pull request using a merge commit. Check CI on main and verify its tip again before tagging.
+4. Create a fresh version tag at that verified commit. Verify the GitHub release, image digest, signatures and install bundle. Never move a published tag.
+
+Keep development and testing. Fix a failed check through a feature branch and repeat the affected gates. See [published versions](https://github.com/digglepress/bumble-cd/releases) and the [changelog](https://github.com/digglepress/bumble-cd/blob/development/CHANGELOG.md).

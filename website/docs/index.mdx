@@ -1,0 +1,25 @@
+# Start with BumbleCD
+
+BumbleCD runs on your own Linux servers. Connect a repository or a Docker image, assign a hostname and follow the rollout from a browser. One Swarm manager is enough for your first service.
+
+<Shot name="dashboard" alt="Dashboard showing Storefront services, deployment history and three Swarm nodes" />
+
+## Your first deployment
+
+1. [Install the control plane](/docs/install/). Prepare DNS, start the manager and create an Owner.
+2. [Deploy a web server](/docs/first-service/) from an image. Check the running replica before connecting a domain.
+3. [Add HTTPS](/docs/domains/). Verify both DNS and routing, then [practice a rollback](/docs/rollouts/).
+
+## Choose a guide
+
+| I want to… | Start here |
+| --- | --- |
+| Build an application from source | [Git connections and builds](/docs/git/) |
+| Run a stateful service | [Database catalog](/docs/catalog/) and [offsite backups](/docs/backups/) |
+| Repeat a deployment in several environments | [Save and apply a Stack](/docs/stacks/) |
+| Invite a teammate | [Roles and assignments](/docs/team/) |
+| Automate deployments | [Automation API](/docs/api/) |
+| Work on the code | [Contributor guide](/docs/development/) |
+| Try upcoming features | [Preview](/docs/preview/) |
+
+The screenshots show a fictional Storefront project. Replace sample hostnames, server addresses and project names with your own.
