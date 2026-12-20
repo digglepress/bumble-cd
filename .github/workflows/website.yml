@@ -70,7 +70,7 @@ jobs:
           npx playwright install --with-deps chromium
           docker build -t "$IMAGE:$GITHUB_RUN_ID" .
           docker run --rm -d --name public-site -p 127.0.0.1:4180:8080 "$IMAGE:$GITHUB_RUN_ID"
-          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:4180/healthz
+          curl --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 -fsS http://127.0.0.1:4180/healthz
           TEST_SITE_URL=http://127.0.0.1:4180 npm run test:e2e
       - name: Check both source commits again before publishing
         if: steps.choose.outputs.source != ''

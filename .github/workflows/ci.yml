@@ -79,7 +79,8 @@ jobs:
           bash -n deploy/publish.sh
           docker build -t bumblecd-website:check .
           docker run --rm -d --name site-check -p 127.0.0.1:4180:8080 bumblecd-website:check
-          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:4180/healthz
+          # Docker can reset the first connection before nginx accepts traffic.
+          curl --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 -fsS http://127.0.0.1:4180/healthz
           curl -fsS http://127.0.0.1:4180/docs/preview/health/ -o /dev/null
           docker stop site-check
 
