@@ -1,0 +1,13 @@
+# Team access and audit
+
+The first administrator has the built-in **Owner** role. In **Team**, create roles by checking the operations members need. Assign a role, then use the member's overrides to allow or deny individual permissions without changing everyone else on the role.
+
+- Owners have full access. Other members need both the relevant permissions and an assignment for managed resources and Stacks. For managed resources, use **Manage → Member access**.
+- Review credential access before granting terminal, file or configuration access on a managed resource. An operator who can run commands may be able to read the service's credentials.
+- Use **Audit log** to review changes. Configure **Notifications** for deployment results.
+
+<Shot name="team" alt="Team members, roles and permissions" />
+
+## Verify a role
+
+For a support role, begin with read access and log viewing. Leave deployment, terminal, credentials, file changes and deletion unchecked. Assign a test resource. Verify that the member can see it and cannot open another managed resource by URL. Test any individual override separately. Review audit entries after removing access.

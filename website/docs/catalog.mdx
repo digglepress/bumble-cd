@@ -1,0 +1,35 @@
+# Resource catalog
+
+Open **Projects → project → environment → Add a resource**. Search by name or filter by category. **Configure** keeps the current environment selected. For a template, review the image, storage node, application settings, limits and health checks before selecting **Install and deploy**.
+
+## Databases and object storage
+
+Choose a ready, active node with space for the data. Managed templates use a persistent volume and run a single replica pinned to that node. Copy the **Private address** from the service overview for connections inside the environment. A database running in a different container cannot be reached at `localhost`.
+
+<Shot name="database-catalog" alt="Add a resource with applications, databases, storage and service templates" />
+
+| Template | In **Manage** |
+| --- | --- |
+| PostgreSQL, MySQL, MariaDB | Create logical databases, inspect tables, browse and edit rows, manage accounts and grants. Use **Backups** for logical backups. |
+| Redis, Valkey, KeyDB, Dragonfly | Search keys, inspect values and set expiration. For older Redis, Valkey or KeyDB installations, persistent access rules require a confirmed redeployment in **Users**. Dragonfly omits the ACL editor. |
+| MongoDB | Manage collections, JSON documents, indexes and users. |
+| ClickHouse | Inspect tables and records, manage supported mutations and review query activity. |
+| SILO, Garage | Create buckets, upload and download objects, edit text files, manage access keys and set bucket permissions. Administration stays on the private network. |
+
+Actions depend on the engine and your permissions. For example, to store files in Garage, open **Manage → Buckets**, create a bucket, then choose **Object browser** to upload a file and download it again. Give applications their own bucket-scoped access keys.
+
+## Preconfigured services
+
+| Service | Embedded option | Compatible existing database |
+| --- | --- | --- |
+| Uptime Kuma | SQLite | MariaDB |
+| n8n | SQLite | PostgreSQL |
+| Grafana | SQLite | PostgreSQL or MySQL |
+| Gitea | SQLite | PostgreSQL, MySQL or MariaDB |
+| WordPress | None | MySQL or MariaDB |
+
+For WordPress, install MySQL or MariaDB in the same environment first. In its manager, prepare a logical database and an account with access to it. Return to **Add a resource → Services → WordPress**, select that database instance and supply the logical database name and credentials. BumbleCD validates the connection. Installing or removing the service leaves the external database in place.
+
+Add a domain to use **Open service** and complete the application's own onboarding. The application login is separate from your BumbleCD account.
+
+Next, open the [database manager](/docs/databases/) or [configure object storage](/docs/storage/).

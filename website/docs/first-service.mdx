@@ -1,0 +1,28 @@
+# Deploy your first service
+
+This example runs a public Nginx image. You need one ready, active Swarm node. A single active manager is enough for this example.
+
+1. Open **Integrations → Container registries → Add registry**. Name it **Docker Hub**, set the host to `docker.io` and leave both credentials blank for public pulls. Reuse an existing connection if you already have one.
+2. Select **New project**, name it `Storefront`, then open **Staging → Add a resource**.
+3. Under **Applications**, choose **Docker image → Configure**. Enter the following settings.
+
+   | Field | Value |
+   | --- | --- |
+   | Service name | `storefront-web` |
+   | Source connection | Docker Hub |
+   | Image reference | `nginx:alpine` |
+   | Port | `80` |
+   | Replicas | `1` |
+
+4. Choose **Save service**, then **Deploy this service**. Open **All deployments** and wait for **Deployed**. Check the service overview for one running replica. Saving a regular application stores its configuration. Deploying starts the workload.
+5. To publish it, point `shop.example.org` at the manager, substituting a hostname you control. Open **Domains**, add that hostname and wait for the resulting deployment. Open the HTTPS link. You should see the Nginx welcome page.
+
+The port is where the application listens **inside the container**. You do not have to publish that port on the host. Leave **Domains** empty for a private service.
+
+Open **Staging** to check which services are reachable from the web. In this example, two hostnames route to `storefront-web`. PostgreSQL and Redis are only reachable on the private network.
+
+<Shot name="environment" alt="Staging showing the web service, two hostnames, orders database, cache and assets" />
+
+## Clean up the example
+
+If the test is temporary, remove the example hostname first. Choose **Stop service** to keep the configuration or **Delete service** to retire it. Check the service name before confirming. Do not select volume cleanup for data you need.

@@ -1,0 +1,45 @@
+# Automation API
+
+Use `/api/v1/` for scripts and CI. The dashboard uses Django sessions and CSRF protection on `/api/ui/v1/`. Automation tokens carry installation-wide scopes. Issue only the scopes the caller needs and store tokens in a secret store.
+
+```bash
+cd /opt/bumblecd/deploy
+sudo docker compose exec -T web python manage.py create_api_token --name status-reader --scope read
+```
+
+Set `BUMBLECD_TOKEN` in your client environment using the printed token. Replace the example hostname and project slug.
+
+```bash
+curl -fsS -H "Authorization: Bearer $BUMBLECD_TOKEN" \
+  'https://bumblecd.example.org/api/v1/services/?project=storefront&environment=staging'
+```
+
+| Method and path under `/api/v1/` | Scope | Result |
+| --- | --- | --- |
+| `GET me` | `read` | Token identity and scopes |
+| `GET services/` | `read` | Up to 200 services, filterable by project and environment slug |
+| `GET services/{id}/` | `read` | Service details and up to 20 recent deployments |
+| `POST services/{id}/deploy` | `deploy` | Queue a deployment |
+| `POST services/{id}/rollback` | `deploy` | Queue a rollback, optionally with a JSON body such as `{"deployment_id": 42}` |
+| `GET deployments/{id}/` | `read` | Inspect a deployment's state and errors |
+
+HTTP 202 means the request was queued. Poll with the returned `deployment.id` to check the result. HTTP 409 means a conflicting operation is active. Use `--scope read --scope deploy` when a pipeline needs both permissions. Use `create_api_token --list` to find a prefix and `create_api_token --revoke PREFIX` to disable it.
+
+## Deploy and follow a rollout
+
+Use an account authorized to issue an automation token. Treat it like an installation administrator for the selected scopes. Run the following with `BUMBLECD_TOKEN` set in the process environment and a service ID from the list response.
+
+```bash
+api=https://bumblecd.example.org/api/v1
+curl -fsS -X POST -H "Authorization: Bearer $BUMBLECD_TOKEN" "$api/services/42/deploy"
+```
+
+The response wraps the deployment in a `deployment` object. Its `id` identifies the job independently of the service. Use that ID in the next request.
+
+```bash
+curl -fsS -H "Authorization: Bearer $BUMBLECD_TOKEN" "$api/deployments/123/"
+```
+
+Inspect `state`, `state_label`, `image`, `updated_at` and `error`. Allow time for the worker to pull or build an image. Cap polling attempts and check the deployment log on timeout. HTTP 401 means credentials were missing or disabled, 403 means a scope is missing and 503 means the worker was unavailable. After an interrupted request, inspect the service history before retrying.
+
+For rollback to a known successful deployment on the same service, send `Content-Type: application/json` with the target ID. Check database compatibility separately.

@@ -1,0 +1,9 @@
+[Unit]
+Description=Queue the checked BumbleCD website image
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/bumblecd-website.conf
+ExecStart=/usr/local/sbin/bumblecd-website
+TimeoutStartSec=240

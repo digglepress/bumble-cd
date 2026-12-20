@@ -13,6 +13,7 @@ deploy/.env.*
 .pytest_cache
 .ruff_cache
 .github
+website/
 .idea
 .taste-skill
 tests

@@ -1,0 +1,23 @@
+# Troubleshooting
+
+Start with the following read-only checks on a standard manager. Adjust the directory or loopback port if you changed it.
+
+```bash
+cd /opt/bumblecd/deploy
+sudo docker compose ps
+sudo docker compose logs --tail 80 web worker
+sudo docker node ls
+curl -fsS -H 'Host: localhost' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/readyz
+```
+
+| Symptom | What to check |
+| --- | --- |
+| Installation stopped | Open the latest `/opt/bumblecd/logs/install-*.log`. Check free space, Docker availability and whether the host is already a Swarm worker. |
+| Dashboard works locally but HTTPS fails | Verify DNS and inbound TCP 80 and 443. Inspect `sudo journalctl -u caddy -n 60` on systemd hosts. Check for another proxy using the same ports. |
+| Dashboard rejects the hostname | Compare the browser address with `BUMBLECD_DOMAIN`, `BUMBLECD_ALLOWED_HOSTS` and `BUMBLECD_CSRF_TRUSTED_ORIGINS`. Prefer updating the dashboard address through **Control plane**. |
+| Application returns 404 or 502 | Confirm the hostname, path, successful deployment and target port. Check that the process listens on the container network interface. Inspect `sudo docker compose -f edge-caddy.yml logs --tail 60 traefik`. |
+| Deployment stays queued or preparing | Check the worker log. For a slow first pull, check the node name in the deployment log, registry permissions, disk space and pull timeout before retrying. |
+| No replicas start | Check **Cluster** for drained nodes, placement constraints, volume location and available CPU and memory. |
+| Local manager missing from **Servers** | After verifying Swarm, run `sudo docker compose exec -T web python manage.py sync_cluster` from the deploy directory. |
+| Upgrade unavailable or failed | Check `sudo journalctl -u bumblecd-upgrade.service -n 80`. Older installs may need the matching installer refresh. |
+| A management tab is missing | Check your installed version, role permissions and resource assignment. Some features require a specific engine, a running service or an Owner. |

@@ -1,0 +1,38 @@
+# Local development
+
+Use Python 3.12 or 3.13, Node.js 24 and npm. The following Bash commands start a local dashboard with a fake orchestrator and an isolated data directory. Run them from a fresh checkout. Keep the Django development server on loopback.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+(cd frontend && npm ci && npm run build)
+export BUMBLECD_ORCHESTRATOR=orchestrator.fake:FakeOrchestrator
+export BUMBLECD_DATA_DIR="$(mktemp -d)"
+export BUMBLECD_DATABASE_URL=''
+export BUMBLECD_WEB_SETUP=1
+export BUMBLECD_SETUP_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+python manage.py migrate
+printf 'Local setup token: %s\n' "$BUMBLECD_SETUP_TOKEN"
+python manage.py runserver 127.0.0.1:8000
+```
+
+Open `http://127.0.0.1:8000/setup/`. Reuse the same data directory if you restart the demo. Use the [Docker lab](/docs/testing/) for real deployments.
+
+React Router handles [dashboard navigation](https://github.com/digglepress/bumble-cd/blob/{ref}/frontend/src/app/router.tsx). Django serves the Vite bundle and handles sessions, CSRF checks, OAuth callbacks, streams and downloads. Import branded Mantine components from `@/ui`, keep Zod contracts close to the feature or API client and use Zustand for shared UI preferences. Rebuild the frontend after editing it.
+
+## Run checks
+
+In a clean shell, activate the virtual environment and build the frontend first. The Playwright suite uses the fake orchestrator with separate temporary databases for setup and a populated workspace.
+
+```bash
+python manage.py test tests
+cd frontend
+npm run lint
+npm test
+npm run build
+npx playwright install chromium
+npm run test:e2e
+```
+
+Use `npm run test:coverage` for coverage or `BUMBLECD_BROWSER_CHANNEL=chrome npm run test:e2e` for an installed Chrome browser. See the [Git workflow](https://github.com/digglepress/bumble-cd/blob/{ref}/AGENTS.md) before submitting changes.

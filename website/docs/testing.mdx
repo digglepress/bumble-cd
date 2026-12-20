@@ -1,0 +1,50 @@
+# Integration testing
+
+## Three-node Swarm lab
+
+Run the lab on a dedicated local Docker engine in Linux-container mode. It creates three privileged Docker-in-Docker containers using `docker:28.5.2-dind` by default. The manager has a 1 GiB limit and two workers run the test workloads. Run **one** of these commands from the repository root.
+
+```bash
+bash deploy/lab.sh
+```
+
+On Windows, use Docker Desktop and Git for Windows.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File deploy/lab.ps1
+```
+
+Open `http://127.0.0.1:8088/login/` as `admin`. Retrieve the generated password locally with `docker exec bumblecd-lab-manager cat /var/lib/bumblecd-lab/admin-password`.
+
+For end-to-end tests, use a separate lab name and a free loopback port. Run in Bash or Git Bash from the repository root.
+
+```bash
+export BUMBLECD_LAB_NAME=bumblecd-qa BUMBLECD_LAB_PORT=8089
+export BUMBLECD_LAB_DIND_IMAGE=docker:28.5.2-dind
+bash deploy/lab.sh
+cd frontend
+npm ci
+npx playwright install chromium
+npm run test:lab
+```
+
+The suite checks lab labels, node count, Docker image and loopback binding. It exercises deployment, routing, recovery, terminal and file access, database restore from Garage and SILO, and cluster operations. It tests hostnames with local HTTP Host headers. No public DNS is needed. It temporarily activates the manager for overlay access and restores its availability afterwards. Records, volumes and lab containers remain for inspection and consume disk space.
+
+| Focused command from `frontend/` | Coverage |
+| --- | --- |
+| `npm run test:lab -- --storage-only` | PostgreSQL backups and restores. Append `garage` or `silo` for one provider. |
+| `npm run test:lab -- --replica-failure` | Placement and recovery across two workers |
+| `npm run test:lab -- --jobs-only` | Job output, failure, cancellation, scheduling and cleanup |
+| `npm run test:lab -- --scaling-only` | Metrics, scale-up, routing and stabilization |
+| `npm run test:lab -- --ops-only` | Retained volumes, multi-service plans, shared files, staged traffic and global workloads |
+
+## Engine and Kubernetes integration tests
+
+Run the following from the repository root with Python dependencies and a local Linux Docker engine. The first command starts disposable managed engines and template images on temporary networks. The second exercises creation and updates through an agentless K3s API with a namespace-scoped account. It does not start application pods or use your kubeconfig.
+
+```bash
+BUMBLECD_ENGINE_TESTS=1 BUMBLECD_TEMPLATE_TESTS=1 python manage.py test tests.test_resource_engines
+BUMBLECD_TEST_K3S=1 python manage.py test tests.test_kubernetes_live
+```
+
+BumbleCD is licensed under [Apache 2.0](https://github.com/digglepress/bumble-cd/blob/{ref}/LICENSE).

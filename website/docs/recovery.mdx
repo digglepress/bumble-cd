@@ -1,0 +1,36 @@
+# Control-plane and volume recovery
+
+## Back up the control plane
+
+Schedule BumbleCD's own database backups in **Control plane**. For a separate, on-demand host backup on a standard installation, run the following on the manager.
+
+```bash
+sudo bash /opt/bumblecd/deploy/backup.sh
+```
+
+The script writes an online SQLite snapshot or PostgreSQL custom-format dump under `/var/backups/bumblecd` with a SHA-256 file. The default retention is 14 days. Set `BUMBLECD_BACKUP_DIR` or `BUMBLECD_BACKUP_KEEP_DAYS` in the script's environment to change it. Set `BUMBLECD_BACKUP_AGE_RECIPIENT` with `age` installed to encrypt the output in place of gzip compression.
+
+For a recovery drill, verify the checksum and decrypt or decompress the file. For SQLite, place the snapshot at `bumblecd.sqlite3` in a fresh data directory. For PostgreSQL, use `pg_restore` with a fresh database. Use the matching BumbleCD version and the original encryption keys. Keep the recovery system disconnected from the live Swarm and its queue. Verify access before switching over. The bundled `pg_dump` must be at least as new as the PostgreSQL server for backups and pre-upgrade snapshots.
+
+<details>
+<summary>Schedule the host script with systemd</summary>
+
+Use this if you need the host script's retention or encryption options. Check the paths in [bumblecd-backup.service](https://github.com/digglepress/bumble-cd/blob/{ref}/deploy/bumblecd-backup.service) for custom installations. Avoid scheduling duplicate jobs.
+
+```bash
+sudo install -m 0644 /opt/bumblecd/deploy/bumblecd-backup.service /opt/bumblecd/deploy/bumblecd-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now bumblecd-backup.timer
+```
+
+</details>
+
+## Back up application files
+
+Stop writers for a consistent copy. On the node holding a local Docker volume, use [volume-backup.sh](https://github.com/digglepress/bumble-cd/blob/{ref}/deploy/volume-backup.sh). Copy the script to that node if needed. Replace the example name with the Docker volume name from that host.
+
+```bash
+sudo bash /opt/bumblecd/deploy/volume-backup.sh backup bumblecd-service-12-api-data /var/backups/bumblecd/volumes
+```
+
+Copy the archive and its checksum off the node. The script's `restore` operation can overwrite files. Test against a fresh volume first. Back up bind mounts with the host's filesystem tools.

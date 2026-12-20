@@ -1,0 +1,15 @@
+# Security and access boundaries
+
+A Swarm manager controls every workload scheduled in its cluster. The control plane can create containers, mount files and run commands through Docker. Give administrative access only to trusted operators. Read the [security policy](https://github.com/digglepress/bumble-cd/blob/{ref}/SECURITY.md) before opening the dashboard.
+
+## Before exposing the dashboard
+
+1. Restrict management traffic to trusted networks. Verify [firewall rules](/docs/install/) from the manager and a worker.
+2. Use a dedicated HTTPS hostname. Leave the dashboard Docker port bound to loopback behind the proxy. Complete initial setup privately and verify the setup page closes.
+3. Keep the host environment file, SSH keys and backup credentials out of repositories and build contexts. Preserve the encryption keys separately from database archives.
+4. Give operators [roles and assignments](/docs/team/) appropriate to their work. A terminal, build script or mounted host path can expose information outside the normal editor.
+5. Review the audit log after sensitive changes. On departure, disable the account and revoke tokens and provider authorizations separately.
+
+## Report a problem
+
+Follow the private reporting steps in the security policy. Include the version, deployment topology and sanitized reproduction details. Remove credentials, request headers, logs containing private values and customer data from examples.

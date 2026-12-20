@@ -1,0 +1,12 @@
+# Reuse services with Stacks
+
+Use a Stack when several services should start from the same configuration but need separate names, branches, domains or limits. For example, save `storefront-web` once and use it to create a three-replica production service and a one-replica test service.
+
+1. **Define.** Open the service overview and select **Save as Stack**. Choose the sections to capture, lock fixed fields, and specify defaults and required inputs. Environment values are excluded by default. Keep secrets as required inputs. Assign members and save the version.
+2. **Configure.** Open **Stacks → Create services** or select a Stack under **Add a resource**. Choose a version and add up to 25 services across projects and environments. Give each a unique name in its environment and new hostnames. Fill in the values for each instance.
+3. **Plan.** Clear **Deploy after creation** if you only want to save configurations. Select **Generate plan** and review warnings and conflicts. Named volumes start empty. Bind mounts can share host data and require confirmation. Managed resources receive fresh credentials. External databases require an accessible instance in the target environment and an existing account.
+4. **Apply.** Choose **Apply plan** within 15 minutes. BumbleCD saves the service records together and queues each deployment separately. Retry a failed deployment from the run page. If the reviewed version, Git commit or target changes, generate a fresh plan.
+
+<Shot name="stack-plan" alt="Stack plan for two independent Storefront services" />
+
+Editing a Stack or restoring an old version creates a new version. Existing services remain independent. Deleting a Stack preserves those services. Deleting the original service preserves the Stack. No Terraform installation is required.

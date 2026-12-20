@@ -1,0 +1,23 @@
+# Extend the resource catalog
+
+Trace a working template of the same class before adding a new one. A service with its own web interface needs installation and routing. An engine with a built-in manager also needs permission checks, validated operations and a dashboard module.
+
+## Register a template
+
+1. Choose a stable engine key and register the template in [catalog.py](https://github.com/digglepress/bumble-cd/blob/{ref}/apps/deployments/resources/catalog.py). Review [database templates](https://github.com/digglepress/bumble-cd/blob/{ref}/apps/deployments/database_templates.py) for engine-specific defaults. Pin a tested image. Include its internal port, persistent path, website, documentation, health command and update date.
+2. Set the database compatibility list and configuration keys. The public representation feeds the catalog. Keep generated passwords and private connection details out of that response.
+3. In [installation logic](https://github.com/digglepress/bumble-cd/blob/{ref}/apps/deployments/resources/install.py), validate the target node, version, mount and settings. Restrict dependencies to authorized instances in the current environment. Generate fresh credentials and scope persistent data to the instance.
+4. Check the deployment snapshot in [services.py](https://github.com/digglepress/bumble-cd/blob/{ref}/apps/deployments/services.py) and the resulting Swarm specification. Keep internal management ports private. Confirm the expected process can write to its volume after a restart.
+
+## Add a guided operation
+
+Define the operation and a permission in the resource layer. Use the handler's service identity and validated input. Keep identifiers separate from data values, bound the result size and require confirmation before destructive changes. Return only the fields the UI needs. Record the operation in the audit log without credentials or row contents.
+
+Expose a capability only for engines that implement it. Follow the [React feature workflow](/docs/dashboard-api/) and make long lists paginated. Test two members with the same role and different resource assignments. Call the API directly in the denied case to check server enforcement.
+
+## Verify compatibility
+
+- On the fake orchestrator, assert that a template installs with a new volume and a new credential. An incompatible or inaccessible dependency must leave no partial resource behind.
+- Run an engine test with a disposable image. Write a representative record or file, restart the service, then read it again. Restore a backup into a fresh destination where supported.
+- Bump the template revision when changing defaults. Verify an older installation retains its image, data and backup history until the operator chooses to update it.
+- Remove a dependent service in a disposable project. Verify the external database still exists and remains accessible. See [integration testing](/docs/testing/).

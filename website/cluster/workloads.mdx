@@ -1,0 +1,8 @@
+# Global workloads and deployment order
+
+Choose **Global workload** before the first deployment to run one task on each
+eligible Swarm node. Placement rules still apply. Global workloads cannot use a
+per-node replica cap or a fixed CPU or memory quota for the environment. Stopping
+one removes its Swarm service and keeps the BumbleCD configuration. Deploy to
+resume. **Recreate on deploy** stops all old replicas before starting new ones.
+Expect downtime when using this option.

@@ -1,0 +1,21 @@
+# Connections and notifications
+
+**Integrations** holds Git accounts, container registries and S3 connections. Give each connection a descriptive name so operators can distinguish a development registry from a production one.
+
+<Shot name="integrations" alt="Integration settings with provider, registry and object storage connections" />
+
+## Connect a provider
+
+- [Git](/docs/git/) lists repositories the connected account can access. Select a repository to load its branches.
+- **Container registries** supplies credentials for pulls and for publishing builds. Enter a host such as `ghcr.io` and use the permitted organization namespace. Verify a private pull on a worker as well as the manager.
+- [S3 connections](/docs/backups/) identify buckets and optional prefixes. Write a test backup and restore it to a separate database before retiring the previous destination.
+
+When rotating a credential, verify consumers, switch them and check a new deployment or backup before disabling old access.
+
+## Outgoing notifications
+
+Use **Notifications** to configure delivery of deployment results. Keep webhook URLs private. Verify receipt against a deployment in Testing and compare the deployment ID, service and time with the dashboard.
+
+## Incoming database deployment webhook
+
+Use the database's **Webhooks** tab for its dedicated deployment token. Send a POST to `/apps/{id}/webhooks/deploy/` with `Authorization: Bearer TOKEN`. The response identifies the queued deployment by `deployment_id`. Inspect its progress before retrying a conflict. For general service automation, see the [API](/docs/api/).

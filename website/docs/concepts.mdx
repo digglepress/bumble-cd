@@ -1,0 +1,23 @@
+# Core concepts
+
+## How the pieces fit together
+
+| Term | What it means |
+| --- | --- |
+| Project | A group of related services. New projects start with Production, Staging and Testing. |
+| Environment | A deployment target within a project. A service name must be unique within its environment. |
+| Service | A saved configuration for an application, database, object store or preconfigured service. |
+| Deployment | One attempt to apply a service configuration. Its log shows the build, image pull and rollout. |
+| Replica | One running copy of a service. Swarm schedules replicas on eligible nodes. |
+| Stack | A versioned template you can use to create independent services. |
+
+The manager runs Django and the React dashboard in `web`. The `worker` processes deployments and scheduled work. Swarm runs your workloads. Caddy terminates HTTPS, sends dashboard requests to `web` and sends application requests to Traefik. Traefik routes requests to the selected service.
+
+## Follow a request
+
+1. DNS resolves `shop.example.org` to the manager.
+2. Caddy accepts HTTPS and checks that a hostname is registered before issuing a certificate.
+3. The application proxy matches the hostname and optional path. It forwards requests to the service’s internal port.
+4. Swarm routes traffic to a running replica. A database can stay private, reachable by its service address.
+
+A saved configuration can differ from the deployed one. Check the latest successful deployment before diagnosing a changed port or stale domain. See [architecture](/docs/architecture/) for the code behind these steps.

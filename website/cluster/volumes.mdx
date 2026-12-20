@@ -1,0 +1,26 @@
+# Volumes
+
+Create a retained volume on a ready node. Attach it at an unused absolute
+path on a stopped, single-replica application, then deploy. BumbleCD pins the
+service to the volume's node and verifies the volume identity before deployment.
+Removing the application preserves the retained volume. Volumes managed by
+database templates keep their existing backup and restore workflow.
+
+Use **Measure usage** for disk usage. Stop writers before snapshot, detach or migration.
+Snapshots are compressed file archives in `BUMBLECD_DATA_DIR/volume-archives`.
+Protect this directory as application data, budget space for copies and back
+it up separately. Restore verifies the archive checksum and creates a fresh
+volume. A move copies the data to the selected node, keeps the original under
+a separate name and requires a fresh deployment. Detach additional volumes
+before moving. Remote nodes require a pinned administrative SSH connection.
+The helper runs `alpine:3.22` on the selected node.
+
+The default driver is `local`. Operators can allow installed Docker volume
+plugins with `BUMBLECD_VOLUME_DRIVERS` (comma separated) or define profiles
+through `BUMBLECD_VOLUME_PROFILES`. The NFS profile below
+requires storage that provisions a distinct export directory for each
+generated volume name. Configure the same profiles on all managers.
+
+```dotenv
+BUMBLECD_VOLUME_PROFILES='{"team-nfs":{"driver":"local","options":{"type":"nfs","o":"addr=192.0.2.12,rw","device":":/team/{volume}"}}}'
+```

@@ -1,0 +1,37 @@
+# Configure a service
+
+| Where | What to set |
+| --- | --- |
+| **Configuration** | Image or repository, internal port, replicas, tags, CPU in millicores and memory in MiB. 1,000 millicores equal one CPU core. |
+| **Docker settings** | Build target, command, entrypoint, working directory, user and init process. Commands accept quoted arguments or a JSON array such as `["node", "server.js"]`. |
+| **Environment variables** | Add a name and value, paste several `NAME=value` lines, or switch to the **.env editor**. Review interpolation, multiline, build and runtime settings, especially after bulk edits. Values are masked in the list and encrypted in storage. |
+| **Volumes** | Mount a service-scoped named volume, a host path or temporary memory. A bind path must exist on every eligible node. Local volumes stay on their node. Removing a mount leaves stored data in place. |
+| **Health checks** | Set a command that exits with code 0 when healthy. Set the interval, timeout, grace period and retries to match startup behaviour. See [advanced checks](/docs/preview/health/) for per-replica probes. |
+
+Save and deploy configuration edits to apply them. A build-time change needs a new build. Keep credentials out of image layers, commands and logs.
+
+## Paste variables
+
+In **Environment variables**, choose **Add variable** and paste multiple assignments to review each entry. The editor is useful for bulk changes.
+
+```dotenv
+APP_MODE=staging
+PORT=8080
+PUBLIC_URL=https://shop.example.org
+```
+
+Use literal values for strings that contain a dollar sign you want to preserve. Choose multiline for values with line breaks. Keep secrets out of build arguments. Check the runtime setting before deploying.
+
+## Choose a mount
+
+| Type | Example target | Lifetime |
+| --- | --- | --- |
+| Named volume | `/var/lib/app` | Survives task replacement on the same node |
+| Bind mount | `/etc/app/config` | Depends on the underlying host path |
+| Temporary memory | `/tmp/cache` | Contents disappear when the task ends |
+
+Add or edit the mount in **Volumes** and redeploy. Check the new task can read the target. Before removing a mount, [back up the files](/docs/recovery/).
+
+## Health checks
+
+For an image that includes `wget` and serves a health endpoint, use `wget -qO- http://127.0.0.1:8080/health`. Test it inside the container first. Allow time for initial migrations before counting failures. A missing executable makes every check fail.

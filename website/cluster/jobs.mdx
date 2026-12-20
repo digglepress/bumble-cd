@@ -1,0 +1,18 @@
+# One-off and scheduled jobs
+
+<Shot name="jobs" alt="Scheduled and one-off jobs on storefront-web" />
+
+Open **Jobs → New job** on a running Git or Docker image service. Enter a unique name, timeout and shell command. Leave the schedule empty for **Run now**, or supply a five-field UTC cron schedule.
+
+| Schedule | When it runs |
+| --- | --- |
+| `0 6 * * 1-5` | 06:00 UTC on weekdays |
+| `*/15 * * * *` | Every 15 minutes |
+
+The fields are minute, hour, day of month, month and day of week. Use numeric values, lists, ranges and steps. Sunday is 0 or 7. When both day fields are restricted, either match triggers a run.
+
+- **Runtime.** One Swarm task runs `/bin/sh -c` in the deployed image with its environment, user, working directory, placement, limits and network. The image needs a shell. Jobs omit service mounts, public routes, DNS aliases and published ports. Deployed credentials can still modify reachable resources.
+- **Schedule.** Saving or resuming starts with the next matching minute. Pausing leaves manual runs available. Overlapping runs, stopped services, active deployments and quota conflicts skip dispatch. Each active job consumes one service slot and one replica's CPU and memory until cleanup. Missed minutes are skipped. Queued runs expire after five minutes.
+- **Failure.** The worker checks jobs about every five seconds. Timeout covers startup and execution while the worker and manager are reachable. Cancellation removes the task. Earlier writes persist. Check effects before retrying a command manually. Finish active runs before deleting the parent service.
+- **History.** Inspect active runs and up to 50 recent results for 14 days. **View output** shows the command and up to 200 log lines (32,768 characters). Both are encrypted at rest. Avoid credentials in commands or output because Docker metadata and logs may expose them.
+- **Access.** Members need **View services**, **Use service terminal** and **Manage jobs**. Schedules run under the last editor or operator who resumed them. Revoking access stops future dispatch and requests cleanup of active jobs.
