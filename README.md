@@ -32,6 +32,8 @@ Use a Linux server with root or sudo access. A fresh Ubuntu or Debian host is th
 
 Budget separately for application memory, image layers, database growth and backups. A 1 GiB manager can offload workloads to other nodes.
 
+On a 1 GiB manager, the installer creates a private 1 GiB `/swapfile`, activates it immediately and adds it to `/etc/fstab` for future boots. It recognizes 896–1024 MiB of reported RAM to allow for memory reserved by Linux. It leaves existing swap and boot entries alone. If the root filesystem has less than 2 GiB free or swap setup fails, the installer warns and continues. Run `swapon --show` to check active swap.
+
 1. Point a DNS name such as `bumblecd.example.org` at the manager's public IP. Reserve a different hostname for each application.
 2. Check both the cloud firewall and the host firewall. Keep SSH restricted to trusted administrators and the provisioning manager.
 3. On an existing server, back up Docker and Caddy settings first. The installer can update Docker settings, host firewall rules and `/etc/caddy/Caddyfile`. Allow a maintenance window if Docker needs to restart.
