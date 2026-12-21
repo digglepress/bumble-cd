@@ -1,7 +1,8 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { signIn } from './session';
 
-const frame = { width: 800, height: 450 };
+// Leave room for headings that wrap under the Linux runner's system fonts.
+const frame = { width: 960, height: 540 };
 const scale = 4;
 
 test.use({
@@ -45,7 +46,7 @@ test('capture release screenshots', async ({ page }) => {
     servers: async () => {
       await page.goto('/servers/');
       await expect(page.getByText('worker-101', { exact: true }).first()).toBeVisible();
-      return [header, page.getByRole('table')];
+      return [header, page.locator('.wg-table-wrap').filter({ has: page.getByRole('table') })];
     },
     catalog: async () => {
       await page.goto('/apps/environments/1/new/');
@@ -64,33 +65,21 @@ test('capture release screenshots', async ({ page }) => {
     await expect(first).toBeVisible();
     await expect(last).toBeVisible();
     await page.mouse.move(0, 0);
-    // Leave space for a centered crop without showing the preceding toolbar.
-    await first.evaluate(element => { element.style.marginTop = '64px'; });
+    // Keep adjacent navigation and sections out of the centered crop.
+    await first.evaluate(element => { element.style.marginTop = '128px'; });
+    await last.evaluate(element => { element.style.marginBottom = '128px'; });
     await page.evaluate(async () => {
       window.scrollTo(0, 0);
       await document.fonts.ready;
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     });
 
-    async function measure() {
-      const start = await first.boundingBox();
-      const end = await last.boundingBox();
-      if (!start || !end) throw new Error('Release panel disappeared before capture');
-      return { top: start.y, height: end.y + end.height - start.y };
-    }
-
-    // System fonts can wrap the heading and actions onto separate rows on Linux.
-    // Fit before rasterizing, then measure again because responsive content can reflow.
-    let panel = await measure();
-    const available = frame.height - 20;
-    if (panel.height > available) {
-      await last.evaluate(element => { element.style.marginBottom = '64px'; });
-      await page.evaluate(zoom => { document.body.style.zoom = String(zoom); }, available / panel.height);
-      panel = await measure();
-    }
-    const { top, height } = panel;
+    const start = await first.boundingBox();
+    const end = await last.boundingBox();
+    if (!start || !end) throw new Error('Release panel disappeared before capture');
+    const height = end.y + end.height - start.y;
     expect(height, 'Keep the complete panel inside the 16:9 frame').toBeLessThanOrEqual(frame.height);
-    const y = Math.round(top - (frame.height - height) / 2);
+    const y = Math.round(start.y - (frame.height - height) / 2);
     const png = await page.screenshot({
       path, clip: { x: 0, y, ...frame }, animations: 'disabled', caret: 'hide', scale: 'device',
     });

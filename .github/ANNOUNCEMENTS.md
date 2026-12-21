@@ -8,7 +8,7 @@
 2. Enter a published stable tag, for example `v1.0.41`. Leave **Preview only** selected. Select **all** to preview every channel without credentials.
 3. Read the caption and release link in the plan summary. Download the `linkedin-<tag>` artifact from the run. It contains one PDF with three 16:9 landscape pages, each with one light-mode screenshot. The artifact is available for 14 days.
 
-Preview sends no posts and creates no delivery records. The screenshot job builds the tagged UI, uses a temporary Django database and fake Swarm and sets both the browser and BumbleCD to light mode. It frames each panel at 800 × 450 CSS pixels and captures it at 4× resolution. The job checks the rendered theme and rejects any screenshot that isn’t 3200 × 1800 pixels. It has no social credentials. Older releases must support the same browser fixtures and routes.
+Preview sends no posts and creates no delivery records. The screenshot job builds the tagged UI with a temporary Django database and a fake Swarm. It sets both the browser and BumbleCD to light mode, verifies the rendered theme, and captures each panel at 960 × 540 CSS pixels with 4× resolution. The job rejects any screenshot that isn’t 3840 × 2160 pixels. It has no social credentials. Older releases must support the same browser fixtures and routes.
 
 ## Connect destinations
 
