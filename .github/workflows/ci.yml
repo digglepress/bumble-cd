@@ -34,6 +34,7 @@ jobs:
           # Only feature merges compare ancestry with the promotion branches.
           fetch-depth: ${{ (github.base_ref == 'development' || github.ref == 'refs/heads/development') && '0' || '1' }}
       - run: node --test .github/scripts/git-flow.test.cjs
+      - run: node --test .github/scripts/announcements.test.cjs
       - uses: actions/github-script@v8
         id: flow
         with:
@@ -67,6 +68,15 @@ jobs:
       - run: python -m pip install -r ../requirements.lock
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Verify release screenshots and LinkedIn PDF on disposable data
+        env:
+          ANNOUNCEMENT_DIR: ${{ runner.temp }}/media
+          ANNOUNCEMENT_SCREENS: dashboard,monitoring,jobs
+          BUMBLECD_BUILD_VERSION: v0.0.1
+        run: |
+          python -m pip install reportlab==4.4.9
+          npx playwright test announcement.spec.ts --workers=1
+          python ../.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR" "$BUMBLECD_BUILD_VERSION"
       - name: Build and test the public website
         working-directory: website
         run: |

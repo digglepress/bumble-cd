@@ -1,0 +1,169 @@
+name: Release announcements
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag
+        type: string
+        required: true
+      channel:
+        description: Destination
+        type: choice
+        options: [all, linkedin, bluesky, mastodon, discord, telegram, discussions]
+        default: all
+      preview:
+        description: Preview only (no posts or delivery records)
+        type: boolean
+        default: true
+      confirmed_absent:
+        description: I verified an uncertain post is absent on the single selected channel
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'digglepress/bumble-cd' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (vars.ANNOUNCEMENT_CHANNELS != '' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.path == '.github/workflows/release.yml' &&
+         github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+      channels: ${{ steps.plan.outputs.channels }}
+      preview: ${{ steps.plan.outputs.preview }}
+      text: ${{ steps.plan.outputs.text }}
+      url: ${{ steps.plan.outputs.url }}
+      media: ${{ steps.plan.outputs.media }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        uses: actions/github-script@v8
+        env:
+          CHANNELS: ${{ vars.ANNOUNCEMENT_CHANNELS }}
+        with:
+          script: |
+            const { plan } = require('./.github/scripts/announcement-plan.cjs');
+            await plan({ github, context, core, config: process.env.CHANNELS });
+
+  media:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.channels), 'linkedin')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Validate the screen selection
+        if: needs.plan.outputs.media == ''
+        run: |
+          echo "::error::Choose three different supported screenshots."
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      # A manual preview can also render a release from before the capture script existed.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: tools
+          sparse-checkout: |
+            .github/scripts
+            frontend/e2e
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Capture three full pages on a disposable instance
+        working-directory: frontend
+        env:
+          ANNOUNCEMENT_DIR: ${{ runner.temp }}/media
+          ANNOUNCEMENT_SCREENS: ${{ needs.plan.outputs.media }}
+          BUMBLECD_BUILD_VERSION: ${{ needs.plan.outputs.tag }}
+        run: |
+          cp ../tools/frontend/e2e/announcement.spec.ts e2e/
+          python -m pip install -r ../requirements.lock reportlab==4.4.9
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+          npx playwright test announcement.spec.ts --workers=1
+          python ../tools/.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR" "$BUMBLECD_BUILD_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linkedin-${{ needs.plan.outputs.tag }}
+          path: ${{ runner.temp }}/media/BumbleCD.pdf
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [plan, media]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.preview == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: ${{ fromJSON(needs.plan.outputs.channels) }}
+    concurrency:
+      group: announce-${{ needs.plan.outputs.tag }}-${{ matrix.channel }}
+      cancel-in-progress: false
+    name: Publish to ${{ matrix.channel }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: write
+      discussions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require a successful capture before posting to LinkedIn
+        if: matrix.channel == 'linkedin' && needs.media.result != 'success'
+        run: exit 1
+      - uses: actions/download-artifact@v4
+        if: matrix.channel == 'linkedin'
+        with:
+          name: linkedin-${{ needs.plan.outputs.tag }}
+          path: media
+      - uses: actions/github-script@v8
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+          RELEASE_URL: ${{ needs.plan.outputs.url }}
+          TEXT: ${{ needs.plan.outputs.text }}
+          CONFIRMED_ABSENT: ${{ github.event_name == 'workflow_dispatch' && inputs.channel == matrix.channel && inputs.confirmed_absent }}
+          LINKEDIN_AUTHOR: ${{ vars.LINKEDIN_AUTHOR }}
+          LINKEDIN_VERSION: ${{ vars.LINKEDIN_VERSION }}
+          LINKEDIN_TOKEN: ${{ matrix.channel == 'linkedin' && secrets.LINKEDIN_TOKEN || '' }}
+          BLUESKY_IDENTIFIER: ${{ vars.BLUESKY_IDENTIFIER }}
+          BLUESKY_APP_PASSWORD: ${{ matrix.channel == 'bluesky' && secrets.BLUESKY_APP_PASSWORD || '' }}
+          MASTODON_SERVER: ${{ vars.MASTODON_SERVER }}
+          MASTODON_TOKEN: ${{ matrix.channel == 'mastodon' && secrets.MASTODON_TOKEN || '' }}
+          DISCORD_WEBHOOK: ${{ matrix.channel == 'discord' && secrets.DISCORD_WEBHOOK || '' }}
+          TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ matrix.channel == 'telegram' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          DISCUSSION_CATEGORY: ${{ vars.DISCUSSION_CATEGORY }}
+        with:
+          script: |
+            const { announce } = require('./.github/scripts/announce.cjs');
+            await announce({ github, context, core });
