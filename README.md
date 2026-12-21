@@ -832,6 +832,8 @@ npm run test:e2e
 
 Use `npm run test:coverage` for coverage or `BUMBLECD_BROWSER_CHANNEL=chrome npm run test:e2e` for an installed Chrome browser. See the [Git workflow](AGENTS.md) before submitting changes.
 
+Maintainers can [configure automatic release announcements](.github/ANNOUNCEMENTS.md) for LinkedIn, Bluesky, Mastodon, Discord, Telegram and GitHub Discussions. The workflow includes a preview with a three-page LinkedIn PDF.
+
 ### Three-node Swarm lab
 
 Run the lab on a dedicated local Docker engine in Linux-container mode. It creates three privileged Docker-in-Docker containers using `docker:28.5.2-dind` by default. The manager has a 1 GiB limit and two workers run the test workloads. Run **one** of these commands from the repository root.
