@@ -60,7 +60,9 @@ def container_spec(spec: ServiceSpec) -> dict[str, Any]:
         container["Secrets"] = [_file_ref(ref, "SecretName") for ref in spec.secrets]
     if spec.configs:
         container["Configs"] = [_file_ref(ref, "ConfigName") for ref in spec.configs]
-    if spec.healthcheck:
+    if spec.disable_image_healthcheck:
+        container["Healthcheck"] = {"Test": ["NONE"]}
+    elif spec.healthcheck:
         container["Healthcheck"] = {
             "Test": ["CMD-SHELL", spec.healthcheck.command],
             "Interval": to_ns(spec.healthcheck.interval_s),
@@ -130,6 +132,8 @@ def restart_policy(spec: ServiceSpec) -> dict[str, Any]:
 
 def placement_spec(spec: ServiceSpec) -> dict[str, Any]:
     payload: dict[str, Any] = {}
+    if spec.placement.max_per_node:
+        payload["MaxReplicas"] = spec.placement.max_per_node
     if spec.placement.constraints:
         payload["Constraints"] = list(spec.placement.constraints)
     if spec.placement.preferences:
@@ -157,11 +161,16 @@ def task_template(spec: ServiceSpec) -> dict[str, Any]:
     if placement:
         template["Placement"] = placement
     if spec.networks:
-        template["Networks"] = [{"Target": network} for network in spec.networks]
+        template["Networks"] = [
+            {"Target": network, **({"Aliases": list(aliases)} if (aliases := spec.network_aliases.get(network)) else {})}
+            for network in spec.networks
+        ]
     return template
 
 
 def service_mode(spec: ServiceSpec) -> dict[str, Any]:
+    if spec.single_run:
+        return {"ReplicatedJob": {"TotalCompletions": 1, "MaxConcurrent": 1}}
     if spec.global_mode:
         return {"Global": {}}
     return {"Replicated": {"Replicas": spec.replicas}}
@@ -216,8 +225,10 @@ def create_kwargs(spec: ServiceSpec) -> dict[str, Any]:
         "labels": dict(spec.labels),
         "task_template": task_template(spec),
         "mode": service_mode(spec),
-        "update_config": update_config(spec),
     }
+    if spec.single_run:
+        return payload
+    payload["update_config"] = update_config(spec)
     rollback = rollback_config(spec)
     if rollback:
         payload["rollback_config"] = rollback

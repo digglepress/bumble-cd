@@ -1,0 +1,17 @@
+# Optional Kubernetes target
+
+Set `BUMBLECD_KUBE_API` to an HTTPS Kubernetes API endpoint and
+`BUMBLECD_KUBE_NAMESPACE` to a dedicated, existing namespace. Mount the
+service account token and CA certificate read-only at `BUMBLECD_KUBE_TOKEN_FILE`
+and `BUMBLECD_KUBE_CA_FILE`. The account needs get, create and patch for
+Secrets, Services and Deployments in that namespace. Configure pull access
+and namespace quotas on the cluster.
+
+Select **Kubernetes** when generating a new Stack plan. This initial target
+supports internal image services, resource limits, probes and environment
+variables. It performs server-side dry runs, checks ownership and updates
+objects with a resource version precondition. Apply reports API acceptance.
+Check pod readiness in the target cluster. Kubernetes writes are sequential,
+so review any partial result before retrying. Removed entries are retained.
+Git sync, managed databases, volume management, public routes, autoscaling
+and service lifecycle controls remain Swarm features.

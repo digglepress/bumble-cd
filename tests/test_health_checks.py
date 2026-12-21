@@ -18,6 +18,8 @@ class HealthCheckTests(TestCase):
         create = self.client.get(f"/api/ui/v1/panels/environments/{self.scope.pk}/new/registry/").json()
         groups = {group["title"]: group["names"] for group in create["sections"][0]["groups"]}
         self.assertIn("healthcheck", groups["Health checks"])
+        probes = next(item for item in create["sections"][0]["fields"] if item["name"] == "probes")
+        self.assertEqual(probes["value"], "{}")
         base = {"slug": "web", "connection": self.registry.pk, "image": "nginx:stable", "port": 8080, "replicas": 1}
         self.assertEqual(self.client.post(new, {**base, "healthcheck": "test -f /ready"}).status_code, 302)
         app = Application.objects.get()

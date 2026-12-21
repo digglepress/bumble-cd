@@ -1,0 +1,13 @@
+# Servers and capacity
+
+1. Set up SSH access from the manager to the worker. Authorize the provisioning key on the host and provide passwordless sudo for the provisioning account.
+2. Register the private key under **SSH keys**. Choose **Servers → Add server** and enter the address, SSH user, key and worker role.
+3. Follow the **Bootstrap log** until the node is ready. Check membership and availability in **Cluster**. Verify host identity before accepting any SSH host key change.
+
+The **Docker memory limit** on a server caps containers on the whole node, including BumbleCD on a manager. It requires Linux, systemd and cgroup v2. Remote changes require pinned SSH access. Drain an unprepared worker before setting its first limit. Preparing Docker can restart it. Check where stateful services store data before draining a node.
+
+<Shot name="servers" alt="Swarm manager and two registered workers" />
+
+## Check placement
+
+Compare the desired and running replicas in **Cluster**. A ready but drained node cannot take new workloads. Before removing a node, move stateful data deliberately and verify each workload on its destination. A named volume on a different node can be empty even when its name matches.

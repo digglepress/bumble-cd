@@ -13,6 +13,7 @@ deploy/.env.*
 .pytest_cache
 .ruff_cache
 .github
+website/
 .idea
 .taste-skill
 tests
@@ -20,6 +21,7 @@ deploy/backups
 *.md
 requirements-dev.txt
 frontend/node_modules/
+static/bumblecd-ui/
 static/waggle-ui/
 frontend/test-results/
 frontend/playwright-report/

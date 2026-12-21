@@ -1,0 +1,16 @@
+# Control plane and upgrades
+
+Use **Control plane** for the dashboard address, Docker port exposure, web memory, deployment timeouts, progress logging and automatic rollback. Address, port or memory changes can briefly restart the dashboard. Deployment policy changes take effect without a restart. The host settings and upgrade controls depend on the installer-managed host service.
+
+Before an upgrade, review the [changelog](https://github.com/digglepress/bumble-cd/blob/{ref}/CHANGELOG.md), back up the database and keep a safe copy of `deploy/.env`. On a standard systemd install, an Owner can choose **Upgrade** when a newer published image is available. Alternatively, run one of these commands on the manager.
+
+```bash
+sudo bash /opt/bumblecd/deploy/upgrade.sh --latest
+# Or select a specific published version
+read -r -p "BumbleCD release tag: " version
+sudo bash /opt/bumblecd/deploy/upgrade.sh --version "$version"
+```
+
+The upgrader pulls the image, backs up the database and environment, then recreates `web` and `worker`. If readiness fails it attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`.
+
+**Refreshing host files.** An image upgrade uses the installed Compose files. If the release requires new Compose definitions, Caddy integration or the host agent, rerun the [release installer](/docs/install/) during a maintenance window. Use the same installation directory, accept the saved hostname and review any custom Caddy rules. The installer keeps the configured database. Moving from SQLite to PostgreSQL requires a separate data migration.

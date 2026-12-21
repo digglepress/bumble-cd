@@ -23,6 +23,8 @@ from apps.deployments.models import (
     SourceConnection,
     Tag,
 )
+from apps.deployments.probes import validate_probes
+from apps.deployments.scheduling import SCHEDULING_FIELDS, scheduling_errors
 from apps.deployments.sources import (
     image_host,
     registry_host,
@@ -35,9 +37,10 @@ TAG = re.compile(r"[a-z0-9][a-z0-9-]{0,35}")
 HEALTH_DEFAULTS = {
     "health_interval": 15, "health_timeout": 5, "health_start_period": 10, "health_retries": 3,
 }
-HEALTH_FIELDS = ("healthcheck", *HEALTH_DEFAULTS)
+HEALTH_FIELDS = ("healthcheck", *HEALTH_DEFAULTS, "probes")
 HEALTH_LABELS = {
     "healthcheck": "Health check command",
+    "probes": "Advanced health checks",
     "health_interval": "Interval (seconds)",
     "health_timeout": "Timeout (seconds)",
     "health_start_period": "Startup grace period (seconds)",
@@ -45,7 +48,7 @@ HEALTH_LABELS = {
 }
 HEALTH_HELP = {"healthcheck": "Container shell command. Exit code 0 means healthy."}
 HEALTH_HELP.update({
-    "health_interval": "How often Waggle runs the health check, in seconds.",
+    "health_interval": "How often BumbleCD runs the health check, in seconds.",
     "health_timeout": "Time allowed for each check to finish.",
     "health_start_period": "Grace period after startup before health failures count.",
     "health_retries": "Failures in a row before marking a replica unhealthy.",
@@ -53,6 +56,16 @@ HEALTH_HELP.update({
 
 
 class HealthcheckFields:
+    def clean_probes(self):
+        if "probes" not in self.data:
+            return self.instance.probes
+        if self.data.get("probes") in ({}, ""):
+            return {}
+        try:
+            return validate_probes(self.cleaned_data["probes"])
+        except ValueError as exc:
+            raise forms.ValidationError(str(exc)) from exc
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for field, default in HEALTH_DEFAULTS.items():
@@ -192,7 +205,7 @@ class BackupStorageForm(StyledForm, forms.ModelForm):
         }
         help_texts = {
             "endpoint": "Leave blank for Amazon S3, or enter an S3-compatible endpoint URL.",
-            "bucket": "The bucket where Waggle writes backup archives.",
+            "bucket": "The bucket where BumbleCD writes backup archives.",
             "region": "S3 region, such as us-east-1.",
             "prefix": "Optional folder-like prefix for backup object keys.",
             "access_key_id": "The access key used only for this backup destination.",
@@ -226,6 +239,8 @@ class BackupStorageForm(StyledForm, forms.ModelForm):
 
 
 class HealthcheckForm(StyledForm, HealthcheckFields, forms.ModelForm):
+    probes = forms.JSONField(required=False, initial=dict)
+
     class Meta:
         model = Application
         fields = HEALTH_FIELDS
@@ -234,6 +249,7 @@ class HealthcheckForm(StyledForm, HealthcheckFields, forms.ModelForm):
 
 
 class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
+    probes = forms.JSONField(required=False, initial=dict)
     tags = forms.CharField(required=False, max_length=800, help_text="Comma-separated tags.")
     container_command = ArgumentField(
         label="Command", required=False,
@@ -248,9 +264,13 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
         model = Application
         fields = (
             "slug", "connection", "image", "repository", "revision", "git_branch", "build_registry", "port", "replicas",
-            *BUILD_FIELDS, *RUNTIME_FIELDS, "memory_mb", "cpu_millicores", *HEALTH_FIELDS,
+            *BUILD_FIELDS, *RUNTIME_FIELDS, "memory_mb", "cpu_millicores", *SCHEDULING_FIELDS, *HEALTH_FIELDS,
         )
         labels = {
+            "reserve_memory_mb": "Reserve memory (MiB)", "reserve_cpu_millicores": "Reserve CPU (millicores)",
+            "required_labels": "Required node labels", "spread_by": "Spread by label", "max_per_node": "Replicas per node",
+            "global_mode": "Global workload", "recreate": "Recreate on deploy",
+            "node_role": "Eligible nodes",
             "slug": "Service name", "connection": "Source connection", "image": "Image reference",
             "build_registry": "Build registry",
             "build_context": "Build directory", "dockerfile": "Dockerfile path",
@@ -259,12 +279,20 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
             **HEALTH_LABELS,
         }
         help_texts = {
+            "reserve_memory_mb": "Minimum memory per replica, up to its limit.",
+            "reserve_cpu_millicores": "Reserved CPU per replica. 1000 is one core.",
+            "required_labels": "Match all labels, such as region=lagos, storage=ssd.",
+            "spread_by": "Distribute replicas across values of a label, such as zone.",
+            "max_per_node": "Maximum replicas of this service per node.",
+            "global_mode": "One task per eligible node. Overrides the replica count. Choose before first deployment.",
+            "recreate": "Stop all old replicas together before starting replacements. Causes downtime.",
+            "node_role": "Leave blank to allow workers and managers.",
             "slug": "Lowercase name for URLs and Docker Swarm.",
             "connection": "Git provider or registry for this service.",
             "image": "Image reference such as nginx:1.27 or ghcr.io/org/api:latest.",
             "repository": "HTTPS Git URL ending in .git.",
             "revision": "Use HEAD for the latest commit or a 40-character SHA.",
-            "git_branch": "Branch to build. Waggle resolves it to the latest commit.",
+            "git_branch": "Branch to build. BumbleCD resolves it to the latest commit.",
             "build_registry": "Registry for the built image.",
             "port": "Container port that receives routed traffic.",
             "replicas": "Number of identical container replicas to keep running.",
@@ -298,6 +326,9 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
         self.fields["submodule_connections"].queryset = SourceConnection.objects.filter(
             submodule_choices, kind=SourceConnection.Kind.GIT,
         ).defer("credential")
+        if self.instance.engine:
+            for key in SCHEDULING_FIELDS[2:]:
+                self.fields.pop(key)
         if self.instance.pk:
             for field in HEALTH_FIELDS:
                 self.fields.pop(field)
@@ -372,6 +403,12 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
 
     def clean(self):
         values = super().clean()
+        if self.instance.pk and self.instance.global_mode != values.get("global_mode", False) and self.instance.deployments.exists():
+            self.add_error("global_mode", "Create a separate service to change the workload mode.")
+        if values.get("global_mode") and (self.scope.max_cpu_millicores is not None or self.scope.max_memory_mb is not None):
+            self.add_error("global_mode", "Global workloads require an environment without fixed CPU or memory quotas.")
+        for key, error in scheduling_errors(values, bool(self.instance.engine)).items():
+            self.add_error(key, error)
         for field, normalize in (
             ("build_context", relative_path), ("dockerfile", relative_path),
             ("container_workdir", runtime_directory),

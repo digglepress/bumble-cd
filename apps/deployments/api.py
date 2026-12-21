@@ -91,9 +91,9 @@ def _service_detail(request, pk):
 def _enqueue(request, app, operation, *, target=None):
     try:
         job = queue_deployment(app, operation, target=target)
-    except DeploymentConflict:
+    except DeploymentConflict as exc:
         return JsonResponse(
-            {"error": "This service already has a deployment in progress."}, status=409,
+            {"error": str(exc) or "This service already has a deployment in progress."}, status=409,
         )
     except DeploymentQueueError:
         return JsonResponse(

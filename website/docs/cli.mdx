@@ -1,0 +1,30 @@
+# Management commands
+
+Run commands from the installed Compose directory on the manager. For example, inspect the available options without starting an operation.
+
+```bash
+cd /opt/bumblecd/deploy
+sudo docker compose exec -T web python manage.py help
+sudo docker compose exec -T web python manage.py exec_app --help
+```
+
+## Cluster inventory and remote execution
+
+| Arguments after `manage.py` | Purpose |
+| --- | --- |
+| `sync_cluster` | Reconcile the local server inventory with Swarm |
+| `adopt_workers NODE_ID` | Register an existing worker without provisioning its SSH access |
+| `configure_terminal_access NODE_ID FINGERPRINT --port 2222` | Configure the remote runner after independently verifying the host key |
+| `exec_app --locate PROJECT/ENVIRONMENT/SERVICE` | Locate a running task before inspecting a replica |
+
+Check `exec_app --help` for task selection and the `--files` and `--read` modes. Use full paths inside the chosen container. Text previews are bounded. A task ID can become stale during a deployment. Use the dashboard's [replica tools](/docs/rollouts/) for interactive work.
+
+## Maintenance
+
+| Command | When to use it |
+| --- | --- |
+| `create_api_token --name monitor --scope read` | Print a read token once. [List and revoke tokens](/docs/api/) when rotating. |
+| `backup_data DEST` | Make a consistent SQLite backup in a writable, persistent directory |
+| `restore_data INPUT --data-dir FRESH_DIR` | Prepare SQLite recovery in an empty directory |
+
+Read the [recovery procedure](/docs/recovery/) before changing a volume. For an external PostgreSQL database, use PostgreSQL backup tooling. Use the [installer](/docs/installer/) for host files and the [upgrade workflow](/docs/control/) for images.

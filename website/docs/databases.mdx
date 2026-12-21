@@ -1,0 +1,26 @@
+# Manage a database
+
+Install a [database template](/docs/catalog/), wait for a running replica and open **Manage**. Check its private address, selected node and volume. Give each application its own account. Store connection details in the application's environment and keep the management account separate.
+
+## PostgreSQL, MySQL and MariaDB
+
+1. Create a logical database such as `shop`. Select it and browse the schema, tables, columns, indexes and relationships. An empty database has no application tables until your application runs its migrations.
+2. Under **Users**, create a login. Grant only the required database or table privileges. Test the login from the consuming application. When rotating a password update that application and redeploy it.
+3. In the data browser, filter or page through rows before editing. Use the key columns to identify one row. Tables without reliable identifiers can still be read. Confirm the selected database and row before a deletion.
+4. Set a [backup schedule](/docs/backups/) for each logical database. Test a restore before changing grants, dropping a database or performing a large migration.
+
+## Redis, Valkey, KeyDB and Dragonfly
+
+Search for a key prefix such as `cart:*`. Advance the scan cursor until it finishes. A scan can return an empty page while more keys remain. Choose the matching type when writing a string, hash, list, set or sorted set. Set a TTL in seconds for temporary entries and inspect expiration after saving.
+
+Check memory and cache statistics before changing limits. On an older instance, review the persistent ACL migration in **Users** and schedule the required redeployment. Test a new account with the application's key pattern before retiring its predecessor. Dragonfly has no ACL editor here.
+
+## MongoDB
+
+Select the database and collection. Use a JSON filter such as `{"status":"pending"}` to isolate documents. Inspect the identifier, validate the JSON, then save and reopen the result. Review the collection's indexes before adding an index. Check storage statistics after importing data and scope roles to the consuming database.
+
+## ClickHouse
+
+Select a database and table to inspect columns and page through records. Match inserted values to the declared types. Supported changes may run asynchronously. Check query activity and verify the result before repeating a mutation. Review storage use and assign users the minimum roles and grants needed for analysis.
+
+For engines outside the logical backup workflow, plan engine-native exports and [volume recovery](/docs/recovery/).

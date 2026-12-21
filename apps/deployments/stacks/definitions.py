@@ -10,6 +10,7 @@ from rest_framework.exceptions import ValidationError
 from apps.deployments.docker_settings import RUNTIME_FIELDS
 from apps.deployments.forms import HEALTH_FIELDS, HEALTH_LABELS
 from apps.deployments.resources.catalog import TEMPLATES
+from apps.deployments.scheduling import SCHEDULING_FIELDS
 from apps.deployments.volume_forms import mount_initial
 
 SOURCE = "Service configuration"
@@ -27,7 +28,7 @@ NUMERIC = {
     "cpu_millicores",
     "connection",
     "build_registry",
-    *HEALTH_FIELDS[1:],
+    *HEALTH_FIELDS[1:-1], "reserve_memory_mb", "reserve_cpu_millicores", "max_per_node",
 }
 LABELS = {
     **HEALTH_LABELS,
@@ -48,6 +49,7 @@ MANAGED = (
     "UPTIME_KUMA_DB_",
     "GARAGE_",
     "MINIO_",
+    "BUMBLECD_",
     "WAGGLE_",
     "CLICKHOUSE_",
     "POSTGRES_",
@@ -112,10 +114,12 @@ def capture(app):
         add("replicas", LIMITS, app.replicas, True)
     for key in RUNTIME_FIELDS:
         add(key, RUNTIME, getattr(app, key))
-    for key in ("memory_mb", "cpu_millicores"):
+    scheduling = SCHEDULING_FIELDS[:2] if template else SCHEDULING_FIELDS
+    for key in ("memory_mb", "cpu_millicores", *scheduling):
         add(key, LIMITS, getattr(app, key))
     for key in HEALTH_FIELDS:
-        add(key, HEALTH, getattr(app, key))
+        if key != "probes":
+            add(key, HEALTH, getattr(app, key))
     add("tags", "Tags", ",".join(app.tags.values_list("name", flat=True)))
     metadata = {}
     labels = {f["name"].casefold() for f in fields}
@@ -141,6 +145,7 @@ def capture(app):
         volumes=mounts,
         routes=list(app.domains.values("path_prefix", "target_port")),
         metadata=metadata,
+        probes=app.probes,
         template_revision=app.template_revision if template else None,
         image=app.image if template else "",
         dependency_required=bool(app.database_dependency_id),
@@ -186,6 +191,8 @@ def customize(source, data, original=None):
     ):
         raise ValidationError("Choose the sections to include.")
     result["sections"] = [s for s in source["sections"] if s in sections]
+    if HEALTH not in sections:
+        result.pop("probes", None)
     if ENV not in sections:
         result["metadata"] = {}
     if VOLUMES not in sections:

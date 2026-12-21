@@ -59,7 +59,7 @@ def check_use(user, definition, deploy):
         require(user, "services.add_environment_variable")
     if definition["volumes"] and VOLUMES in definition["sections"]:
         require(user, "services.add_volume")
-    if HEALTH in definition["sections"] and any(
+    if definition.get("probes") or HEALTH in definition["sections"] and any(
         f["key"] == "healthcheck" and f["default"] for f in definition["fields"]
     ):
         require(user, "services.change_healthcheck")

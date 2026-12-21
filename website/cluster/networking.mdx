@@ -1,0 +1,11 @@
+# Environment networking
+
+New environments get a dedicated, attachable Swarm overlay on first deployment. An API in Staging and an API in Production can both use `postgres:5432` and reach their own databases. Copy the address from the environment resource list. Reserved names such as `web`, `worker` and names beginning with `bumblecd-` get a `.internal` suffix. Canonical service names still work.
+
+All services on an overlay can reach each other's listening ports. BumbleCD's web and worker containers join for management, probes and backups. The Compose edge joins when a service needs routing.
+
+**Move an existing environment to a private network**
+
+1. Refresh the installer-managed web, worker and edge definitions. Ensure the manager can join overlays. A custom global Swarm proxy cannot join private networks automatically.
+2. Review cross-environment connections and schedule downtime. Stop all services in that environment.
+3. Open **Network & quotas**, choose the network mode, confirm and save. Redeploy dependencies before their consumers. Volumes and backup history stay in place.

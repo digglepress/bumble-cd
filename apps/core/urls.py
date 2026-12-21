@@ -10,10 +10,13 @@ app_name = "core"
 
 urlpatterns = [
     path("", views.DashboardView.as_view(), name="dashboard"),
+    path("operations/", views.ClusterView.as_view(), name="operations"),
+    path("monitoring/", views.ClusterView.as_view(), name="monitoring"),
     path("cluster/", views.ClusterView.as_view(), name="cluster"),
     path("healthz", views.health, name="health"),
     path("readyz", views.ready, name="ready"),
-    path("_waggle/edge/certificate", allow_certificate, name="allow_certificate"),
+    path("_waggle/edge/certificate", allow_certificate),  # Previously installed Caddy hosts
+    path("_bumblecd/edge/certificate", allow_certificate, name="allow_certificate"),
     path("metrics", views.metrics, name="metrics"),
     path("audit/", views.audit_log, name="audit"),
     path("team/", team.team, name="team"),

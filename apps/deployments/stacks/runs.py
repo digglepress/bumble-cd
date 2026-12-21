@@ -18,6 +18,7 @@ from apps.deployments.queueing import (
     enqueue_deployment,
 )
 from apps.deployments.resources.access import visible
+from apps.deployments.scheduling import PolicyError, check_quota, lock_scope, network_name
 from apps.deployments.ui_api import SessionView
 
 from .access import check_use, get_stack, require
@@ -165,6 +166,12 @@ class Apply(SessionView):
                 ):
                     raise Conflict
                 get_stack(user, pk, "use")
+                for scope_id in sorted({item.form.scope.pk for item in candidates}):
+                    scope = lock_scope(scope_id)
+                    batch = [item for item in candidates if item.form.scope.pk == scope_id]
+                    if any(item.preview["network"] != network_name(scope) for item in batch):
+                        raise Conflict()
+                    check_quota(scope, [item.form.instance for item in batch])
                 for item, row in zip(candidates, run.plan["data"]["instances"], strict=True):
                     app = item.save(user)
                     StackInstance.objects.create(
@@ -180,6 +187,8 @@ class Apply(SessionView):
                     target=stack,
                     detail={"run": run.pk, "deploy": run.deploy, "count": len(candidates)},
                 )
+        except PolicyError as exc:
+            raise Conflict(str(exc)) from exc
         except (IntegrityError, DeploymentConflict) as exc:
             raise Conflict("A service or route changed. Generate a new plan.") from exc
         return report(user, run)

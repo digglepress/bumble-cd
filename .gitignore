@@ -20,7 +20,17 @@ Thumbs.db
 .idea/
 .vscode/
 frontend/node_modules/
+static/bumblecd-ui/
 static/waggle-ui/
 frontend/test-results/
 frontend/playwright-report/
 frontend/coverage/
+website/node_modules/
+website/.docusaurus/
+website/test-results/
+website/playwright-report/
+website/static/bumblecd.png
+website/static/bumblecd-icon.svg
+website/.content/
+website/static/shots/preview/
+website/static/shots/stable/

@@ -49,6 +49,9 @@ class Orchestrator(ABC):
     ) -> str:
         """Create an overlay network if missing and return its id."""
 
+    def ensure_environment_network(self, name: str, *, routed: bool) -> str:
+        return self.ensure_network(name)
+
     @abstractmethod
     def remove_network(self, name: str) -> None: ...
 
@@ -68,6 +71,12 @@ class Orchestrator(ABC):
     @abstractmethod
     def change_service_state(self, service_id: str, *, stop: bool, version: int) -> None: ...
 
+    def readiness_available(self) -> bool:
+        return False
+
+    def repair_service(self, service: ServiceInfo, *, replicas: int, labels: dict, limits: dict, reservations: dict | None = None) -> None:
+        raise OrchestratorError("This backend does not support in-place repairs.")
+
     @abstractmethod
     def remove_service(self, name_or_id: str) -> None: ...
 
@@ -79,6 +88,15 @@ class Orchestrator(ABC):
 
     @abstractmethod
     def service_tasks(self, service_id: str) -> list[TaskInfo]: ...
+
+    def active_tasks(self) -> list[TaskInfo]:
+        return [
+            t for s in self.list_services() for t in self.service_tasks(s.id)
+            if t.desired_state == "running"
+        ]
+
+    def edge_metrics(self) -> str | None:
+        return None
 
     @abstractmethod
     def service_logs(
@@ -138,6 +156,7 @@ class Orchestrator(ABC):
         *,
         availability: str | None = None,
         labels: dict[str, str] | None = None,
+        expected_labels: dict[str, str] | None = None,
         role: str | None = None,
     ) -> None: ...
 
@@ -163,6 +182,7 @@ class Orchestrator(ABC):
         progress_interval: float = 10.0,
         on_progress: Callable[[ConvergenceProgress], None] | None = None,
         expect_rollback: bool = False,
+        on_tasks: Callable[[list[TaskInfo]], None] | None = None,
     ) -> ConvergenceResult:
         """Poll until the service has the requested number of running tasks.
 
@@ -211,7 +231,9 @@ class Orchestrator(ABC):
                     message=f"Swarm reported {update.replace('_', ' ')}",
                     rollback_started=update.startswith("rollback_"),
                 )
-            if (desired == 0 or running >= desired) and update not in {"updating", "rollback_started", "rollback_paused"}:
+            if on_tasks is not None:
+                on_tasks(tasks)
+            if (desired or service.mode != "global") and running >= desired and update not in {"updating", "rollback_started", "rollback_paused"}:
                 return ConvergenceResult(
                     converged=True,
                     desired=desired,

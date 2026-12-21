@@ -1,4 +1,4 @@
-"""DRF management endpoints backed by existing Waggle operations."""
+"""DRF management endpoints backed by existing BumbleCD operations."""
 
 from datetime import timedelta
 
@@ -13,7 +13,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 
 from apps.core import audit
-from apps.core.access import WagglePermission, is_owner
+from apps.core.access import BumbleCDPermission, has_permission, is_owner
 from apps.core.orchestration import get_orchestrator
 from apps.deployments import api, git_oauth, git_views, terminal_views
 from apps.deployments.database_backups import SUPPORTED, enqueue
@@ -33,6 +33,7 @@ from apps.deployments.models import (
     SourceConnection,
 )
 from apps.deployments.resources.access import storage_for
+from apps.deployments.scheduling import KEY, VALUE, PolicyError, admit, parse_labels
 from apps.deployments.services import database_mounts_valid, owned_service
 from apps.deployments.ui_api import SessionView
 from apps.deployments.volume_forms import MAX_MOUNTS, MountForm, mount_initial
@@ -44,7 +45,7 @@ from orchestrator.errors import OrchestratorError
 
 
 class StaffView(SessionView):
-    permission_classes = [WagglePermission]
+    permission_classes = [BumbleCDPermission]
 
 
 class ReplicaInput(serializers.Serializer):
@@ -206,11 +207,60 @@ class ServerDetail(StaffView):
             "name": server.name, "address": server.address, "status": server.status,
             "role": server.role, "availability": server.availability,
             "can_bootstrap": server.can_bootstrap, "is_local": server.is_local, "busy": server.is_busy,
+            "can_label": has_permission(request.user, "servers.labels"),
             "has_node": bool(server.swarm_node_id), "memory_limit": server.docker_memory_limit_mb,
             "error": server.bootstrap_error or (server.last_error if not server.is_ready else ""),
             "steps": [{"name": STEP_TITLES[step], "state": _step_state(index, server)}
                       for index, step in enumerate(STEP_IDS)],
         })
+
+
+def editable_label(key, value):
+    reserved = ("bumblecd.", "waggle.", "com.docker.", "docker.", "swarm.")
+    return bool(KEY.fullmatch(key) and VALUE.fullmatch(value) and not key.lower().startswith(reserved))
+
+
+class NodeLabels(StaffView):
+    permission_code = ("servers.view", "servers.labels")
+
+    def get(self, request, pk):
+        return self.labels(request, pk, write=False)
+
+    def post(self, request, pk):
+        return self.labels(request, pk, write=True)
+
+    def labels(self, request, pk, *, write):
+        server = get_object_or_404(Server, pk=pk)
+        try:
+            engine = get_orchestrator()
+            swarm = engine.swarm_info()
+            if not swarm or not swarm.control_available or swarm.cluster_id != server.cluster_id:
+                return Response({"error": "Refresh the server’s Swarm membership."}, status=409)
+            node = next((n for n in engine.list_nodes() if n.id == server.swarm_node_id), None)
+            if not node:
+                return Response({"error": "Node no longer belongs to this cluster."}, status=409)
+            current = {k: v for k, v in node.labels.items() if editable_label(k, v)}
+            if not write:
+                return Response({"labels": current})
+            if not isinstance(request.data, dict) or request.data.get("previous") != current:
+                return Response({"error": "Node labels changed. Reload and review them."}, status=409)
+            text = request.data.get("labels")
+            if not isinstance(text, str) or len(text) > 4096:
+                raise PolicyError("Provide up to 4096 characters of labels.")
+            updated = parse_labels(text)
+            protected = {k: v for k, v in node.labels.items() if k not in current}
+            if any(not editable_label(k, v) or k in protected for k, v in updated.items()):
+                raise PolicyError("Reserved labels cannot be changed.")
+            labels = {**protected, **updated}
+            if labels != node.labels:
+                engine.update_node(node.id, labels=labels, expected_labels=node.labels)
+                Server.objects.filter(pk=pk, swarm_node_id=node.id).update(labels=labels)
+                audit.record(request, "server.labels", target=server, detail={"keys": sorted(updated)})
+            return Response({"labels": updated})
+        except PolicyError as exc:
+            return Response({"error": str(exc)}, status=400)
+        except OrchestratorError:
+            return Response({"error": "Could not verify or update the node. Refresh its labels and try again."}, status=503)
 
 
 class OAuthSettings(StaffView):
@@ -334,7 +384,7 @@ class ServiceInspection(StaffView):
             engine = get_orchestrator()
             service = owned_service(engine, app)
             if section == "logs":
-                return Response({"name": app.slug, "output": runtime_tail(engine, service.id) if service else ""})
+                return Response({"name": app.slug, "output": runtime_tail(engine, service.id, app) if service else ""})
             nodes = {node.id: node.hostname for node in engine.list_nodes()} if service else {}
             tasks = engine.service_tasks(service.id) if service else []
             return Response({
@@ -358,7 +408,7 @@ class HealthChecks(ServiceInspection):
         if not form.is_valid():
             return Response({"errors": form.errors.get_json_data()}, status=400)
         form.save(commit=False).save(update_fields=[*HEALTH_FIELDS, "updated_at"])
-        audit.record(request, "service.health_check", target=app, detail={"configured": bool(app.healthcheck)})
+        audit.record(request, "service.health_check", target=app, detail={"configured": bool(app.healthcheck or app.probes), "probes": sorted(app.probes)})
         return Response({"message": "Health check settings saved. Deploy the service to apply them."})
 
 
@@ -430,10 +480,12 @@ class Variables(StaffView):
         if form is not None:
             values = form.cleaned_data["variables"]
             metadata = {key: metadata[key] for key in values if key in metadata}
-        if app.persistent_acl and values.get("WAGGLE_DB_PASSWORD") != app.environment.get("WAGGLE_DB_PASSWORD"):
+        if app.persistent_acl and any(
+            values.get(key) != app.environment.get(key) for key in ("BUMBLECD_DB_PASSWORD", "WAGGLE_DB_PASSWORD")
+        ):
             return Response({"error": "The default account is managed by the persistent ACL."}, status=400)
         if app.template_key in {"silo", "garage"}:
-            protected = ("GARAGE_", "WAGGLE_", "MINIO_")
+            protected = ("GARAGE_", "BUMBLECD_", "WAGGLE_", "MINIO_")
             previous = {k: v for k, v in app.environment.items() if k.startswith(protected)}
             if previous != {k: v for k, v in values.items() if k.startswith(protected)}:
                 return Response({"error": "Manage storage credentials in the Access keys tab."}, status=400)
@@ -473,7 +525,14 @@ class Volumes(StaffView):
         if not database_mounts_valid(app, mounts):
             return Response({"error": "Keep the original writable data volume at the database data path."}, status=400)
         now = timezone.now()
-        if not Application.objects.filter(pk=pk, updated_at=app.updated_at).update(volumes=mounts, updated_at=now):
+        try:
+            with transaction.atomic():
+                app.volumes = mounts
+                admit(app)
+                changed = Application.objects.filter(pk=pk, updated_at=app.updated_at).update(volumes=mounts, updated_at=now)
+        except PolicyError as exc:
+            return Response({"error": str(exc)}, status=400)
+        if not changed:
             return Response({"error": "The service changed. Reload and review the latest mounts."}, status=409)
         audit.record(request, "service.volumes", target=app, detail={"mount_count": len(mounts)})
         return Response({"version": now.isoformat(), "message": "Volumes saved. Redeploy to apply them."})
@@ -490,6 +549,7 @@ urlpatterns = [
     path("services/<int:pk>/files/", ContainerAccess.as_view(), {"mode": "files"}),
     path("services/<int:pk>/backups/", Backups.as_view()),
     path("servers/<int:pk>/", ServerDetail.as_view()),
+    path("servers/<int:pk>/labels/", NodeLabels.as_view()),
     path("integrations/<slug:provider>/setup/", OAuthSettings.as_view()),
     path("servers/add/", ServerOnboarding.as_view()),
     path("integrations/", Integrations.as_view()),

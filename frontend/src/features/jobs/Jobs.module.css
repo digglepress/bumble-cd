@@ -1,0 +1,11 @@
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+.form :global(.mantine-InputWrapper-error) {
+  color: var(--wg-danger);
+}
+
+.form :global(.mantine-Input-input[data-error]) {
+  border-color: var(--wg-danger);
+}

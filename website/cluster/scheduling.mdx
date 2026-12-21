@@ -1,0 +1,12 @@
+# Scheduling and quotas
+
+| Where | How to use it |
+| --- | --- |
+| **Servers → server → Placement labels** | Assign labels such as `region=lagos, zone=a, storage=ssd`. Changes take effect immediately and can reschedule tasks. BumbleCD preserves system labels. |
+| **Service configuration → Scheduling** | Choose roles, require labels or prefer spreading replicas over a label such as `zone`. A hard per-node cap requires enough eligible nodes and uses stop-first updates. Managed resources stay on their storage node. |
+| **Scheduling** reservations | Reserve CPU and memory per replica. A reservation is the capacity required to place a task. It cannot exceed the corresponding runtime limit. Redeploy to apply changes. |
+| Environment **Network & quotas** | Cap service count, CPU, memory or named mounts. Blank means unlimited. Zero blocks new allocation. Each service needs a corresponding limit when CPU or memory is capped. |
+
+For example, three replicas limited to 256 MiB each count as 768 MiB. BumbleCD charges the largest saved, queued or running allocation per service. A smaller draft frees running capacity only after rollout or stop. Saved services still count when stopped. Stack plans check the entire batch. Named volume quotas exclude disk bytes, bind mounts and detached volumes.
+
+Owners can delegate **Manage environment policies** or **Manage node labels** with the corresponding project or server view permission.

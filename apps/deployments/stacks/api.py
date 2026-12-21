@@ -92,7 +92,7 @@ def describe(user, stack):
                 notes=v.notes,
                 created=v.created_at,
                 author=v.author.username if v.author else "Former member",
-                definition=v.definition,
+                definition={key: value for key, value in v.definition.items() if key != "probes"},
             )
             for v in stack.versions.select_related("author").all()
         ],
@@ -188,7 +188,7 @@ class FromService(SessionView):
         return Response(
             dict(
                 name=source.slug,
-                definition=definition,
+                definition={key: value for key, value in definition.items() if key != "probes"},
                 connections=connections(request.user, definition["kind"]),
                 **roster(request.user),
             )

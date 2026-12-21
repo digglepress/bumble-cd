@@ -8,7 +8,7 @@ from typing import Any
 
 from .models import AuditEvent
 
-logger = logging.getLogger("waggle.audit")
+logger = logging.getLogger("bumblecd.audit")
 
 
 def _ip(value: str | None) -> str | None:
@@ -27,6 +27,8 @@ def record(
 ) -> AuditEvent | None:
     """Record one action. Never include passwords, tokens, or env values."""
 
+    # Manager commands can also record events, without an HTTP request.
+    metadata = getattr(request, "META", {})
     user = getattr(request, "user", None)
     actor = user if getattr(user, "is_authenticated", False) else None
     target_type = target_id = target_label = ""
@@ -44,8 +46,8 @@ def record(
             target_label=target_label,
             detail=detail or {},
             request_id=str(getattr(request, "request_id", ""))[:64],
-            ip=_ip(request.META.get("REMOTE_ADDR")),
-            user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:300],
+            ip=_ip(metadata.get("REMOTE_ADDR")),
+            user_agent=str(metadata.get("HTTP_USER_AGENT", ""))[:300],
         )
     except Exception:  # noqa: BLE001 - auditing must not take down the action
         logger.exception("Could not write audit event %s", action)

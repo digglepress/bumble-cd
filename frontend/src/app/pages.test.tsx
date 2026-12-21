@@ -134,6 +134,45 @@ it('closes the deployment stream on completion and on navigation', async () => {
   expect(close).toHaveBeenCalledTimes(2);
 });
 
+it('shows private addresses and requires confirmation to join the shared network', async () => {
+  const user = userEvent.setup();
+  const limits = { services: 10, cpu_millicores: null, memory_mb: 512, volumes: 0 };
+  const policy = { private: true, can_manage: true, version: 'v1', network: 'env-2', limits,
+    usage: { services: 1, cpu_millicores: null, memory_mb: 128, volumes: 0 } };
+  const fetcher = reply({ ...env, project, services: [{ ...service, discovery: 'frontend' }], policy });
+  renderPage('/apps/environments/2/', { screen: 'environment', id: 2 });
+  expect((await screen.findAllByText('frontend:80')).length).toBeGreaterThan(0);
+  await user.click(screen.getByRole('button', { name: 'Network & quotas' }));
+  await user.selectOptions(await screen.findByLabelText('Service network'), 'shared');
+  const save = screen.getByRole('button', { name: 'Save settings' });
+  expect(save).toBeDisabled();
+  await user.click(screen.getByLabelText(/I have stopped/));
+  fetcher.mockResolvedValueOnce(Response.json({ ...policy, private: false }));
+  await user.click(save);
+  expect(fetcher).toHaveBeenCalledWith('/api/ui/v1/environments/2/policy/', expect.objectContaining({
+    body: JSON.stringify({ version: 'v1', private: false, confirm_network: true, limits }),
+  }));
+});
+
+it('submits the node labels together with their initial values', async () => {
+  vi.stubGlobal('EventSource', class extends EventTarget { close() {} });
+  const previous = { zone: 'north' };
+  const fetcher = reply({ labels: previous });
+  fetcher.mockResolvedValueOnce(Response.json({ ...host, address: '192.0.2.11', role: 'worker',
+    availability: 'active', can_bootstrap: false, can_label: true, busy: false, has_node: true,
+    memory_limit: 2048, error: '', steps: [] }));
+  renderPage('/servers/3/', { screen: 'serverDetail', id: 3 });
+  const input = await screen.findByDisplayValue('zone=north');
+  const user = userEvent.setup();
+  await user.clear(input);
+  await user.type(input, 'zone=south');
+  await user.click(screen.getByRole('button', { name: 'Save labels' }));
+  await screen.findByText('Node labels saved.');
+  expect(fetcher).toHaveBeenCalledWith('/api/ui/v1/servers/3/labels/', expect.objectContaining({
+    body: JSON.stringify({ previous, labels: 'zone=south' }),
+  }));
+});
+
 it.each([true, false])('shows the server memory form only to an owner (owner=%s)', async owner => {
   vi.stubGlobal('EventSource', class extends EventTarget { close() {} });
   reply({ ...host, address: '192.0.2.11', role: 'worker', availability: 'active', can_bootstrap: false,
@@ -182,7 +221,7 @@ it.each([
   await screen.findAllByText('Name already in use');
   expect(input).toHaveValue('New Target');
   expect(fetcher).toHaveBeenCalledWith(endpoint, expect.objectContaining({ method: 'POST' }));
-  expect(sessionStorage.getItem('waggle-draft:' + view + ':' + (id ?? 'new'))).toBe('New Target');
+  expect(sessionStorage.getItem('bumblecd-draft:' + view + ':' + (id ?? 'new'))).toBe('New Target');
 });
 
 it('applies a health check with numeric interval and retry settings', async () => {
@@ -195,6 +234,29 @@ it('applies a health check with numeric interval and retry settings', async () =
   await user.click(screen.getByRole('button', { name: 'Save health check' }));
   expect(await screen.findByText('Updated probe')).toBeVisible();
   expect(JSON.parse(fetcher.mock.calls.at(-1)![1].body)).toEqual({ ...settings, healthcheck: 'check' });
+});
+
+it('changes probe type without forwarding irrelevant fields, then disables the probe', async () => {
+  const user = userEvent.setup();
+  const settings = { healthcheck: '', health_interval: 10, health_timeout: 4, health_retries: 2, health_start_period: 0, probes: {} };
+  const fetcher = reply({ name: 'frontend', settings });
+  renderPage(app + 'health-checks/', { screen: 'health', id: 4 });
+  const startup = await screen.findByLabelText('Startup');
+  await user.selectOptions(startup, 'https');
+  await user.type(screen.getByLabelText('Host'), 'example.org');
+  await user.selectOptions(startup, 'command');
+  await user.type(screen.getByLabelText(/^Command/), 'test -f /started');
+  fetcher.mockResolvedValueOnce(Response.json({ message: 'Saved command' }));
+  await user.click(screen.getByRole('button', { name: 'Save health check' }));
+  expect(await screen.findByText('Saved command')).toBeVisible();
+  expect(JSON.parse(fetcher.mock.calls.at(-1)![1].body).probes).toEqual({
+    startup: { type: 'command', command: 'test -f /started', delay: 0, interval: 10, timeout: 3, successes: 1, failures: 3 },
+  });
+  await user.selectOptions(startup, '');
+  fetcher.mockResolvedValueOnce(Response.json({ message: 'Disabled' }));
+  await user.click(screen.getByRole('button', { name: 'Save health check' }));
+  expect(await screen.findByText('Disabled')).toBeVisible();
+  expect(JSON.parse(fetcher.mock.calls.at(-1)![1].body).probes).toEqual({});
 });
 
 const replicas = [{ id: 'first', node: 'worker-1' }, { id: 'second', node: 'worker-2' }];
