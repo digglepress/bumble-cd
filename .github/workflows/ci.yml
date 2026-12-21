@@ -77,6 +77,9 @@ jobs:
           python -m pip install reportlab==4.4.9
           npx playwright test announcement.spec.ts --workers=1
           python ../.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR" "$BUMBLECD_BUILD_VERSION"
+          # Check both optional views without replacing the three default images.
+          ANNOUNCEMENT_SCREENS=servers,catalog,dashboard ANNOUNCEMENT_DIR="$ANNOUNCEMENT_DIR/optional" \
+            npx playwright test announcement.spec.ts --workers=1
       - name: Build and test the public website
         working-directory: website
         run: |

@@ -1,25 +1,38 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { signIn } from './session';
+
+const frame = { width: 800, height: 450 };
+const scale = 4;
+
+test.use({
+  // Leave space below the navigation to frame the selected panel without scrolling.
+  viewport: { width: frame.width, height: frame.height * 2 },
+  deviceScaleFactor: scale, colorScheme: 'light', reducedMotion: 'reduce',
+});
 
 // Run alone against the in-memory Swarm and temporary database in server.py.
 test('capture release screenshots', async ({ page }) => {
   const directory = process.env.ANNOUNCEMENT_DIR;
   test.skip(!directory, 'Only the release media job needs full-resolution captures');
   test.setTimeout(90000);
+  await page.addInitScript(() => localStorage.setItem('bumblecd_theme', 'light'));
   await signIn(page);
+
+  const header = page.locator('.wg-page-header');
   const views = {
     dashboard: async () => {
       await page.goto('/');
       await expect(page.getByText('Recent projects', { exact: true })).toBeVisible();
+      return [header, page.getByRole('region', { name: 'Cluster summary' })];
     },
     monitoring: async () => {
       await page.goto('/apps/3/monitoring/');
       await expect(page.getByRole('img', { name: /Response time/ })).toBeVisible();
       await expect(page.getByText('Replica 1 · sampletask')).toBeVisible();
+      return [page.getByRole('region', { name: 'Resource usage' })];
     },
     jobs: async () => {
-      await page.goto('/apps/3/');
-      await page.getByRole('link', { name: 'Jobs', exact: true }).click();
+      await page.goto('/apps/3/jobs/');
       await page.getByRole('button', { name: 'New job' }).click();
       await page.getByLabel('Job name').fill('daily-report');
       await page.getByLabel('Schedule (UTC)').fill('0 9 * * 1-5');
@@ -27,31 +40,56 @@ test('capture release screenshots', async ({ page }) => {
       await page.getByRole('button', { name: 'Save job' }).click();
       await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'View output' }).first()).toBeVisible();
+      return [page.getByRole('alert').filter({ hasText: 'Job saved' }), page.getByRole('region', { name: 'Run history' })];
     },
     servers: async () => {
       await page.goto('/servers/');
       await expect(page.getByText('worker-101', { exact: true }).first()).toBeVisible();
+      return [header, page.getByRole('table')];
     },
     catalog: async () => {
       await page.goto('/apps/environments/1/new/');
       await expect(page.getByText('PostgreSQL', { exact: true }).first()).toBeVisible();
+      await page.getByLabel('Category', { exact: true }).selectOption({ label: 'Object Storage' });
+      await page.getByRole('button', { name: 'Grid view' }).click();
+      return [header, page.getByRole('region', { name: 'Object Storage' })];
     },
-  };
+  } satisfies Record<string, () => Promise<[Locator, Locator?]>>;
+
+  async function capture(path: string, [first, last = first]: [Locator, Locator?]) {
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-theme', 'light');
+    await expect(html).toHaveAttribute('data-mantine-color-scheme', 'light');
+    await expect(html).toHaveCSS('color-scheme', 'light');
+    await expect(first).toBeVisible();
+    await expect(last).toBeVisible();
+    await page.mouse.move(0, 0);
+    await page.evaluate(async () => {
+      window.scrollTo(0, 0);
+      await document.fonts.ready;
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+
+    const start = await first.boundingBox();
+    const end = await last.boundingBox();
+    if (!start || !end) throw new Error('Release panel disappeared before capture');
+    const height = end.y + end.height - start.y;
+    expect(height, 'Keep the complete panel inside the 16:9 frame').toBeLessThanOrEqual(frame.height);
+    // Allow room for shadows without including the toolbar above the page.
+    const y = Math.floor(start.y - Math.min(20, (frame.height - height) / 2));
+    const png = await page.screenshot({
+      path, clip: { x: 0, y, ...frame }, animations: 'disabled', caret: 'hide', scale: 'device',
+    });
+    // PNG IHDR records the actual dimensions even if the browser clipped the viewport.
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([frame.width * scale, frame.height * scale]);
+  }
+
   const screens = process.env.ANNOUNCEMENT_SCREENS!.split(',');
   expect(new Set(screens).size).toBe(3);
   expect(screens).toHaveLength(3);
   for (const [index, view] of screens.entries()) {
     expect(Object.hasOwn(views, view)).toBe(true);
-    await views[view as keyof typeof views]();
-    await page.evaluate(() => document.fonts.ready);
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({
-      path: directory + '/' + (index + 1) + '.png', fullPage: true,
-      animations: 'disabled', caret: 'hide', scale: 'device',
-    });
+    const panels = await views[view as keyof typeof views]();
+    await capture(directory + '/' + (index + 1) + '.png', panels);
   }
-});
-
-test.use({
-  viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light',
 });

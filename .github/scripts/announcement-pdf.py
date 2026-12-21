@@ -14,9 +14,9 @@ def build(directory: Path, tag: str) -> None:
     for index in (1, 2, 3):
         image = ImageReader(str(directory / f"{index}.png"))
         width, height = image.getSize()
-        if width < 2880 or height < 1800:
-            raise ValueError("Expected full-size 2x Playwright screenshots")
-        # Match each page to the full capture. Never crop or downsample the UI.
+        if (width, height) != (3200, 1800):
+            raise ValueError(f"Expected a 3200 × 1800 light-mode capture for page {index}, got {width} × {height}")
+        # Keep the original pixels and aspect ratio on every landscape page.
         size = (width * 0.375, height * 0.375)
         document.setPageSize(size)
         document.drawImage(image, 0, 0, *size)

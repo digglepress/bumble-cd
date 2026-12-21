@@ -92,7 +92,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Capture three full pages on a disposable instance
+      - name: Capture three 16:9 light-mode views on a disposable instance
         working-directory: frontend
         env:
           ANNOUNCEMENT_DIR: ${{ runner.temp }}/media
