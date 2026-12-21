@@ -111,11 +111,12 @@ jobs:
       - name: Check shell scripts
         run: |
           bash -n deploy/install.sh
+          bash -n deploy/manager-swap.sh
           bash -n deploy/upgrade.sh
           bash -n deploy/backup.sh
           bash -n deploy/lab.sh
           sh -n apps/deployments/terminal-guard.sh
-          shellcheck -S error deploy/install.sh deploy/upgrade.sh deploy/backup.sh deploy/lab.sh
+          shellcheck -S error deploy/install.sh deploy/manager-swap.sh deploy/upgrade.sh deploy/backup.sh deploy/lab.sh
 
       - name: Django system checks
         run: python manage.py check
