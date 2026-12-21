@@ -56,7 +56,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: site/website/package-lock.json
-      - name: Build verified docs and test the runtime image
+      - name: Build verified docs and test the website image
         if: steps.choose.outputs.source != ''
         working-directory: site/website
         env:
@@ -78,7 +78,8 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: await require('./policy/website/deploy/source.cjs')({github,context,core})
-      - name: Publish only the tested image
+      - name: Push the tested website image to GHCR
+        id: ghcr
         if: >-
           steps.choose.outputs.source != '' &&
           steps.current.outputs.source == steps.choose.outputs.source &&
@@ -91,3 +92,10 @@ jobs:
           docker push "$IMAGE:$GITHUB_RUN_ID"
           docker tag "$IMAGE:$GITHUB_RUN_ID" "$IMAGE:live"
           docker push "$IMAGE:live"
+      - name: Push the same verified website image to Docker Hub
+        if: steps.ghcr.outcome == 'success'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+        run: bash policy/website/deploy/push-dockerhub.sh

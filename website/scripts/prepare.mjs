@@ -12,6 +12,10 @@ const read = (path) => readFileSync(path, 'utf8').replaceAll('\r', '')
 const write = (path, body) => writeFileSync(resolve(output, path), body)
 
 rmSync(output, { force: true, recursive: true })
+// Only the current build's generated channels belong in the image.
+for (const channel of ['stable', 'preview']) {
+  rmSync(resolve(here, 'static/shots', channel), { force: true, recursive: true })
+}
 mkdirSync(resolve(output, 'preview'), { recursive: true })
 for (const icon of ['bumblecd.png', 'bumblecd-icon.svg']) {
   cpSync(resolve(here, '../static', icon), resolve(here, 'static', icon))
