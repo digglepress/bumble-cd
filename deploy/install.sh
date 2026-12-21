@@ -9,8 +9,9 @@
 #   sudo ./deploy/install.sh
 #
 # It checks prerequisites, installs Docker Engine if needed, configures daemon log
-# rotation, initialises the Swarm, generates secrets, pulls (or builds) the
-# control plane, starts it with Compose, and sets up the initial administrator.
+# rotation, initialises the Swarm, adds swap on 1 GiB managers without swap,
+# generates secrets, pulls (or builds) the control plane, starts it with Compose,
+# and sets up the initial administrator.
 # It is idempotent: re-running it updates the running control plane in place.
 #
 # Environment overrides:
@@ -31,7 +32,7 @@ set -euo pipefail
 # --------------------------------------------------------------------------- #
 
 STEP_NUM=0
-STEP_TOTAL=8
+STEP_TOTAL=10
 STEP_NAME=""
 CADDY_HTTPS_READY=0
 LOG_FILE=""
@@ -133,6 +134,7 @@ Usage:
 
 Options:
   The installer prompts for a dashboard hostname or public IPv4 address and configures Caddy.
+  On 1 GiB managers without swap it enables a persistent 1 GiB swap file.
   --version TAG        Install a specific release tag (e.g. v0.2.0) instead of latest
   --repo OWNER/REPO    GitHub repository for release downloads (default: digglepress/bumble-cd)
   --image REF          Digest-pinned container image (repo@sha256:...)
@@ -935,8 +937,6 @@ configure_caddy() {
 # Main
 # --------------------------------------------------------------------------- #
 
-STEP_TOTAL=9
-
 printf '\n  %sBumbleCD Installer%s\n' "${C_BOLD}" "${C_RESET}"
 printf '  %sLog: %s%s\n\n' "${C_DIM}" "${LOG_FILE}" "${C_RESET}"
 
@@ -950,6 +950,13 @@ if [ -z "${BUMBLECD_SWARM_FIREWALL_CIDRS:-}" ] && [ -f "${ENV_FILE}" ]; then
     BUMBLECD_SWARM_FIREWALL_CIDRS="$(sed -n 's/^BUMBLECD_SWARM_FIREWALL_CIDRS=//p' "${ENV_FILE}" | tail -n 1 | tr -d '"')"
 fi
 ensure_swarm
+step_start "Checking manager swap"
+if swap_result="$(${SUDO} bash "${DEPLOY_DIR}/manager-swap.sh" 2>&1)"; then
+    step_done "${swap_result}"
+else
+    warn "Could not configure automatic swap. ${swap_result}"
+    step_done "check swap manually"
+fi
 write_env
 PROXY_NETWORK="$(sed -n 's/^BUMBLECD_PROXY_NETWORK=//p' "${ENV_FILE}" | tail -n 1)"
 PROXY_NETWORK="${BUMBLECD_PROXY_NETWORK:-${PROXY_NETWORK:-paas_proxy}}"

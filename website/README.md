@@ -44,7 +44,7 @@ For the historical set, build the v1.0.39 checkout separately and pass its path 
 
 ## Run the static image
 
-Build the website before the image. Its build context includes only the output directory and server configuration.
+Build the website before the image. Its build context includes only the output directory and server configuration. The unprivileged Nginx Alpine Slim image serves full-resolution screenshots. When stable and preview screenshots match, the image stores one copy and preserves both URLs.
 
 ```bash
 npm run build
@@ -53,6 +53,16 @@ docker run --rm -p 127.0.0.1:4180:8080 bumblecd-site
 ```
 
 In another terminal, run `TEST_SITE_URL=http://127.0.0.1:4180 npm run test:e2e`. Check `/healthz`, a nested guide URL, a missing path (HTTP 404) and search.
+
+## Publish to Docker Hub
+
+The **Public website** workflow on `main` builds once after successful development checks or a release. It runs the browser tests against the container and verifies both source commits again. After publishing to GHCR, it pushes the same image to Docker Hub with the workflow run ID and `latest` tags.
+
+1. Set the GitHub Actions repository variable `SITE_URL` to the public HTTPS origin to enable website publishing.
+2. Create a `bumblecd-website` repository on Docker Hub. For an organization, set the Actions variable `DOCKERHUB_NAMESPACE` to its name. The default namespace is the login username.
+3. Set the Actions secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Use a Docker Hub access token with permission to push to that repository.
+
+Pull with `docker pull <namespace>/bumblecd-website:latest`. Use the run ID in place of `latest` to fetch a specific build. Leaving both secrets unset keeps GHCR publication working on its own. Supplying just one fails the Docker Hub step.
 
 ## Host the website in BumbleCD
 
