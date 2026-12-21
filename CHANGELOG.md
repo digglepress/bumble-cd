@@ -15,6 +15,8 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ### Added
 
+- The installer enables 1 GiB of persistent swap on 1 GiB managers that have
+  no swap configured. Existing swap files, partitions and boot entries are preserved.
 - Continuous reconciliation compares running Swarm services with their last
   successful deployment. Choose **Automatic**, **Monitor only** or **Paused**,
   inspect cluster events and retry recovery after fixing the cause of a failure.

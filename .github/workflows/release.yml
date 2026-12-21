@@ -133,6 +133,7 @@ jobs:
             deploy/ha.yml \
             deploy/.env.example \
             deploy/install.sh \
+            deploy/manager-swap.sh \
             deploy/host-firewall.sh \
             deploy/upgrade.sh \
             deploy/upgrade-agent.sh \
