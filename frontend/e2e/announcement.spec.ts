@@ -6,7 +6,7 @@ const scale = 4;
 
 test.use({
   // Leave space below the navigation to frame the selected panel without scrolling.
-  viewport: { width: frame.width, height: frame.height * 2 },
+  viewport: { width: frame.width, height: frame.height * 3 },
   deviceScaleFactor: scale, colorScheme: 'light', reducedMotion: 'reduce',
 });
 
@@ -64,19 +64,33 @@ test('capture release screenshots', async ({ page }) => {
     await expect(first).toBeVisible();
     await expect(last).toBeVisible();
     await page.mouse.move(0, 0);
+    // Leave space for a centered crop without showing the preceding toolbar.
+    await first.evaluate(element => { element.style.marginTop = '64px'; });
     await page.evaluate(async () => {
       window.scrollTo(0, 0);
       await document.fonts.ready;
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     });
 
-    const start = await first.boundingBox();
-    const end = await last.boundingBox();
-    if (!start || !end) throw new Error('Release panel disappeared before capture');
-    const height = end.y + end.height - start.y;
+    async function measure() {
+      const start = await first.boundingBox();
+      const end = await last.boundingBox();
+      if (!start || !end) throw new Error('Release panel disappeared before capture');
+      return { top: start.y, height: end.y + end.height - start.y };
+    }
+
+    // System fonts can wrap the heading and actions onto separate rows on Linux.
+    // Fit before rasterizing, then measure again because responsive content can reflow.
+    let panel = await measure();
+    const available = frame.height - 20;
+    if (panel.height > available) {
+      await last.evaluate(element => { element.style.marginBottom = '64px'; });
+      await page.evaluate(zoom => { document.body.style.zoom = String(zoom); }, available / panel.height);
+      panel = await measure();
+    }
+    const { top, height } = panel;
     expect(height, 'Keep the complete panel inside the 16:9 frame').toBeLessThanOrEqual(frame.height);
-    // Allow room for shadows without including the toolbar above the page.
-    const y = Math.floor(start.y - Math.min(20, (frame.height - height) / 2));
+    const y = Math.round(top - (frame.height - height) / 2);
     const png = await page.screenshot({
       path, clip: { x: 0, y, ...frame }, animations: 'disabled', caret: 'hide', scale: 'device',
     });
