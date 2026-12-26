@@ -291,8 +291,10 @@ The **Docker memory limit** on a server caps containers on the whole node, inclu
 
 **Moving from Waggle to BumbleCD**
 
+Waggle v1.0.39 hides **Upgrade** because its agent looks for `waggle-release.env` and a Waggle image. The first BumbleCD release (v1.0.40) uses new names for both. This transition requires a one-time installer refresh.
+
 1. Back up your database, volumes and `deploy/.env` before the first upgrade. Keep the original secret keys. Older release assets and image signatures retain their original names.
-2. Once a BumbleCD release is published, rerun its [installer](#install-the-latest-release) on the manager during a maintenance window. The old upgrade agent expects different release files. The installer reuses `/opt/waggle` when it finds the original installation there and `/opt/bumblecd` is absent. For a custom installation, set `BUMBLECD_INSTALL_DIR` to the existing directory.
+2. Run the [latest installer](#install-the-latest-release) on the manager during a maintenance window. The installer reuses `/opt/waggle` when it finds the original installation there and `/opt/bumblecd` is absent. For a custom installation, set `BUMBLECD_INSTALL_DIR` to the existing directory.
 3. The installer backs up the original environment file and converts `WAGGLE_*` setting names to `BUMBLECD_*`. It retains the original Compose project, data volume, SQLite file, queue and service names. Keep using your actual installation directory in the commands below. If you customized the Compose project or volume names, verify `BUMBLECD_COMPOSE_NAMESPACE` and `BUMBLECD_DATA_VOLUME` against your existing Docker resources before starting the new containers.
 4. Verify **Projects**, **Servers**, routing and scheduled backups. Refresh any separately installed SSH guard and update monitoring rules to the `bumblecd_` metrics. Existing `waggle.yaml` files still work. Git sync prefers `bumblecd.yaml` when both filenames exist.
 
@@ -423,6 +425,26 @@ guard from `apps/deployments/terminal-guard.sh` to support probes.
 New environments get a dedicated, attachable Swarm overlay on first deployment. An API in Staging and an API in Production can both use `postgres:5432` and reach their own databases. Copy the address from the environment resource list. Reserved names such as `web`, `worker` and names beginning with `bumblecd-` get a `.internal` suffix. Canonical service names still work.
 
 All services on an overlay can reach each other's listening ports. BumbleCD's web and worker containers join for management, probes and backups. The Compose edge joins when a service needs routing.
+
+**Connect two projects in the same Swarm**
+
+Metaview / Staging and Prohub / Staging have separate networks even though both environments are called Staging. To let `metaview-api` use `prohub-db:5432`, open **Metaview → Staging → metaview-api → Networks → Attach network**. Select **Prohub / Staging**, review the members and confirm. Other Metaview services stay isolated. If both environments contain a service with the same short name, use the full service name shown in **Networks**.
+
+| Where you attach a network | Who joins |
+| --- | --- |
+| **Environment → Networks** | Every current and future service in this environment, including services created from Stacks |
+| **Service → Networks** or **Networking** during creation | Only that service |
+| Both | The service joins once. Remove both links to revoke access. |
+
+Access works **in both directions on every listening port**. Joining Prohub / Staging also exposes the other services on that network to the joining workload. For a smaller trust boundary, open **Platform → Networks → Create network**, then attach just the API and database to that custom overlay. Use the full service DNS name on a custom overlay. Keep database authentication enabled. Attaching a network grants neither credentials nor dashboard access. Public domains and published ports remain separate access paths.
+
+**Manage shared networks**
+
+- Swarm assigns addresses automatically. For a custom range, specify a non-overlapping private IPv4 subnet such as `10.48.0.0/24` and optionally a gateway. Encryption and standalone container access are optional at creation. Leave standalone access off unless a container outside a Swarm service needs to join.
+- Review the affected services before saving. Finish active deployments, jobs and staged rollouts first. BumbleCD applies network changes through the worker without rebuilding the image. Swarm replaces tasks, so plan for a possible interruption on databases and single replicas. Stopped services stay stopped.
+- Wait for the update to finish before relying on a new connection or a revocation. If it fails, inspect the service events and Swarm status, correct the problem, then use **Reconcile network** on the service's default network. A pending or failed detach can still leave the old connection active.
+- Owners can manage all networks. Other operators need network permissions, project and service visibility, the appropriate target permissions and access to affected managed resources. Grant **Share networks across projects** for cross-project or custom networks. Network changes are audited.
+- Only unused custom networks can be deleted. Detach services and environments first. Default environment networks and Swarm infrastructure networks are protected. Existing environments on the legacy shared network require an explicit migration before using attachments.
 
 **Move an existing environment to a private network**
 

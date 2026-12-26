@@ -181,7 +181,9 @@ def job_spec(run, engine):
         )
     else:
         auth = _built_image_auth(deployment.spec, live.image)
+    from .networking import prepare
     spec = make_spec(deployment, live.image, auth)
+    prepare(engine, deployment.application, spec)
     labels = {"bumblecd.job-run": run.token.hex, "traefik.enable": "false"}
     return replace(
         spec,

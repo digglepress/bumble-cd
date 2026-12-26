@@ -327,6 +327,19 @@ test('staff can open the migrated management screens', async ({ page }) => {
   await expect(page.getByText('Backup schedule saved.', { exact: true })).toBeVisible();
 });
 
+test('the control plane keeps Upgrade visible without a host agent', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/upgrade/');
+  const updates = page.getByRole('region', { name: 'Control plane updates' });
+  const upgrade = updates.getByRole('button', { name: 'Upgrade', exact: true });
+  await expect(upgrade).toBeDisabled();
+  await expect(upgrade).toHaveAccessibleDescription(/installed release|upgrade agent is unavailable/);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(upgrade).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('service creation, configuration, routing and administration use React panels', async ({ page }) => {
   test.setTimeout(90000);
   await signIn(page);

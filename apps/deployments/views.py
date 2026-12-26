@@ -273,6 +273,9 @@ def edit(request, pk=None, env_id=None, kind=None):
                 with transaction.atomic():
                     admit(form.instance)
                     item = form.save()
+                    if not app:
+                        from .network_api import initial_networks
+                        initial_networks(request, item, request.POST.getlist("networks"), request.POST.get("confirm_networks") == "yes")
             except PolicyError as exc:
                 form.add_error(None, str(exc))
             except IntegrityError:
