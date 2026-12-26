@@ -93,6 +93,7 @@ class ServiceWorkflowTests(TestCase):
         with patch("apps.deployments.services.get_orchestrator") as get_manager:
             manager = get_manager.return_value
             manager.get_service.return_value = None
+            manager.ensure_environment_network.return_value = "env-overlay-id"
             deploy(job)
             spec = manager.create_service.call_args.args[0]
         self.assertEqual(spec.registry_auth.host, "ghcr.io")

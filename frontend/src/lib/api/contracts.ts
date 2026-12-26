@@ -12,7 +12,7 @@ export const resourceTabSchema = z.object({
 });
 
 export const bootstrapSchema = z.object({
-  screen: z.enum(['setup', 'login', 'account', 'dashboard', 'projects', 'project', 'environment', 'service', 'catalog', 'install', 'manage', 'newProject', 'newEnvironment', 'deployment', 'cluster', 'operations', 'monitoring', 'scaling', 'jobs', 'servers', 'stacks',
+  screen: z.enum(['setup', 'login', 'account', 'dashboard', 'projects', 'project', 'environment', 'service', 'catalog', 'install', 'manage', 'newProject', 'newEnvironment', 'deployment', 'cluster', 'operations', 'monitoring', 'scaling', 'jobs', 'servers', 'stacks', 'networks', 'serviceNetworks',
     'terminal', 'files', 'backups', 'integrations', 'newRegistry', 'editRegistry', 'newBackupStorage', 'editBackupStorage', 'onboarding', 'serverDetail', 'oauthSetup', 'history', 'logs', 'containers', 'health', 'variables', 'volumes', 'panel']),
   id: z.number().nullable(),
   panelPath: z.string().nullable().default(null),
@@ -25,6 +25,7 @@ export const bootstrapSchema = z.object({
   owner: z.boolean().default(false),
   integrationPermissions: z.array(z.string()).default([]),
   canMonitor: z.boolean().optional(),
+  networkPermissions: z.array(z.string()).optional(),
   stackPermissions: z.array(z.string()).optional(),
   version: z.string(),
   messages: z.array(z.object({ text: z.string(), level: z.string() })).default([]),

@@ -4,6 +4,7 @@ import re
 import subprocess
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from django.conf import settings
@@ -11,7 +12,7 @@ from django.conf import settings
 from apps.core.logs import deployment_log_path
 from apps.core.models import DeploymentPolicy
 from apps.core.orchestration import get_orchestrator
-from apps.deployments import shared
+from apps.deployments import networking, shared
 from apps.deployments.build_logs import run_build
 from apps.deployments.database_templates import DATABASE_TEMPLATES, managed_environment
 from apps.deployments.docker_settings import relative_path
@@ -70,6 +71,7 @@ def snapshot(app):
         **shared.capture(app),
         "service_name": service_name(app),
         "network": network_name(app.scope),
+        "additional_networks": [n.docker_name for n in networking.extras(app)],
         "domains": [item.hostname for item in domains],
         "domain_options": domain_options(domains),
         "submodule_connection_ids": list(app.submodule_connections.values_list("pk", flat=True)),
@@ -245,7 +247,7 @@ def make_spec(deployment, image, registry_auth=None):
         working_dir=values.get("container_workdir") or None,
         user=values.get("container_user") or None,
         init=values.get("container_init", False),
-        labels=labels, networks=(network,),
+        labels=labels, networks=(network, *(n.docker_name for n in networking.extras(app))),
         network_aliases={network: (discovery_alias(app.slug),)} if network != settings.PROXY_NETWORK else {},
         container_labels={
             "bumblecd.managed": "true",
@@ -336,10 +338,10 @@ def deploy(deployment, *, resolved_image=None, on_converge=None, on_progress=Non
     existing = owned_service(orchestrator, deployment.application)
     if create_only and existing:
         raise DeploymentError("The service reappeared while recovering.")
-    if network := spec.labels.get("bumblecd.environment-network"):
-        orchestrator.ensure_environment_network(network, routed=bool(domains))
-    else:
-        orchestrator.ensure_network(settings.PROXY_NETWORK)
+    desired_ids = networking.prepare(orchestrator, deployment.application, spec)
+    changed_networks = bool(existing and desired_ids and set(existing.network_ids) != set(desired_ids))
+    if changed_networks:
+        spec = replace(spec, update_config=replace(spec.update_config, failure_action="pause"))
     if values.get("storage"):
         from .storage import verify_volume
         for volume in values["storage"]:
@@ -360,7 +362,7 @@ def deploy(deployment, *, resolved_image=None, on_converge=None, on_progress=Non
     if on_converge:
         on_converge()
     _await_convergence(
-        orchestrator, service_id, None if spec.global_mode else spec.replicas, updating=bool(existing),
+        orchestrator, service_id, None if spec.global_mode else spec.replicas, updating=bool(existing) and not changed_networks,
         on_progress=on_progress, deployment=deployment, spec=spec,
     )
     return image
@@ -379,6 +381,10 @@ def change_service_state(app, operation, *, on_converge=None, on_progress=None):
         raise DeploymentError("This service is stopped. Redeploy it to start it again.")
     if stopping and not service.replicas_desired and not service.replicas_running:
         return
+    if not stopping and app.scope.private_network and service.network_ids:
+        desired = [app.scope.overlay.docker_id, *(n.docker_id for n in networking.extras(app))]
+        if (all(desired) or len(desired) > 1 or len(service.network_ids) > 1) and set(desired) != set(service.network_ids):
+            raise DeploymentError("Wait for network changes to finish or redeploy.")
     orchestrator.change_service_state(service.id, stop=stopping, version=service.version)
     if on_converge:
         on_converge()
@@ -524,6 +530,12 @@ def rollback(app, *, on_progress=None):
     previous = orchestrator.previous_service_labels(service.id)
     target = _applied_job(app, previous)
     spec = make_spec(target, target.image) if target else None
+    if not app.scope.private_network and len(service.previous_network_ids) > 1:
+        raise DeploymentError("The previous service used shared overlays. Redeploy a recorded revision instead.")
+    if app.scope.private_network and (service.previous_network_ids or len(service.network_ids) > 1):
+        desired = [app.scope.overlay.docker_id, *(n.docker_id for n in networking.extras(app))]
+        if (all(desired) or len(desired) > 1 or len(service.previous_network_ids) > 1) and set(desired) != set(service.previous_network_ids):
+            raise DeploymentError("The previous service used different networks. Redeploy a recorded revision instead.")
     previous_domains = service_hostnames(previous)
     try:
         validate_routing(orchestrator, app, sorted(previous_domains))

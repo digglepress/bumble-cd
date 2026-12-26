@@ -155,6 +155,21 @@ class FakeOrchestrator(Orchestrator):
             )
         return self.networks[name].id
 
+    def custom_overlay(self, name, identity, *, subnet, gateway, encrypted, attachable, expected_id, remove=False):
+        if remove:
+            if any(expected_id in s.network_ids for s in self.list_services()):
+                raise OrchestratorError("Network in use.")
+            self.remove_network(name)
+            return expected_id
+        return self.ensure_network(name, encrypted=encrypted, attachable=attachable)
+
+    def change_networks(self, service, primary_id, additional_ids):
+        record = self._find(service.id)
+        names = {n.id: n.name for n in self.networks.values()}
+        self._record("change_networks", service.id)
+        record["spec"] = replace(record["spec"], networks=tuple(names[i] for i in [primary_id, *additional_ids]))
+        record["version"] += 1
+
     def remove_network(self, name: str) -> None:
         self._record("remove_network", name)
         self.networks.pop(name, None)
@@ -393,6 +408,7 @@ class FakeOrchestrator(Orchestrator):
             limits=resources_spec(spec).get("Limits", {}),
             reservations=resources_spec(spec).get("Reservations", {}),
             placement=placement_spec(spec),
+            network_ids=tuple(self.networks[n].id if n in self.networks else n for n in spec.networks),
             id=record.get("id", ""),
             name=spec.name,
             image=spec.image,

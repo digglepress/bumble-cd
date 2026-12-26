@@ -25,6 +25,7 @@ from apps.deployments.models import (
     Environment,
     Project,
     ServiceRuntime,
+    SwarmNetwork,
 )
 from apps.deployments.resources.access import visible, visible_swarm_services
 from apps.deployments.scheduling import (
@@ -165,6 +166,10 @@ class EnvironmentPolicy(SessionView):
         if type(private) is not bool or not isinstance(limits, dict) or set(limits) != set(QUOTAS):
             return Response({"error": "Include the network mode and all four quotas."}, status=400)
         if private != scope.private_network:
+            home = SwarmNetwork.objects.select_for_update().filter(owner=scope).first()
+            if (scope.network_links.exists() or scope.services.filter(network_links__isnull=False).exists()
+                    or (home and (home.environment_links.exists() or home.service_links.exists()))):
+                return Response({"error": "Detach all shared networks before changing the network mode."}, status=409)
             if data.get("confirm_network") is not True:
                 return Response({"error": "Confirm the network change before saving."}, status=400)
             if (scope.services.filter(job_runs__isnull=False, job_runs__finished_at=None).exists()

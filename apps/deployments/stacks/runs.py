@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from apps.core import audit
 from apps.core.access import is_owner
 from apps.deployments.models import Application, Deployment, Stack, StackInstance, StackRun
+from apps.deployments.networking import inherited
 from apps.deployments.queueing import (
     DeploymentConflict,
     DeploymentQueueError,
@@ -169,7 +170,7 @@ class Apply(SessionView):
                 for scope_id in sorted({item.form.scope.pk for item in candidates}):
                     scope = lock_scope(scope_id)
                     batch = [item for item in candidates if item.form.scope.pk == scope_id]
-                    if any(item.preview["network"] != network_name(scope) for item in batch):
+                    if any(item.preview["network"] != network_name(scope) or item.preview.get("additional_networks", []) != inherited(scope) for item in batch):
                         raise Conflict()
                     check_quota(scope, [item.form.instance for item in batch])
                 for item, row in zip(candidates, run.plan["data"]["instances"], strict=True):
