@@ -1,3 +1,4 @@
+import { NetworkPicker, emptySelection } from '@/features/networks/NetworkPicker';
 import { ProbeEditor, probesSchema } from './ProbeEditor';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
@@ -296,7 +297,8 @@ function fullWidthField(item: Field) {
   return ['variables', 'submodule_connections', 'container_init', 'probes'].includes(item.name);
 }
 
-function ServiceSections({ section, initialMounts, renderField, children }: {
+function ServiceSections({ section, initialMounts, renderField, children, networking }: {
+  networking?: ReactNode;
   section: Panel['sections'][number];
   initialMounts?: Field[][];
   renderField: (field: Field) => ReactNode;
@@ -358,12 +360,14 @@ function ServiceSections({ section, initialMounts, renderField, children }: {
           </BumbleCDStack>
         ));
       })}
+      {networking && panel('Networking', networking)}
       {children && panel('Volumes', children)}
     </BumbleCDAccordion>
   );
 }
 
-function PanelSection({ section, accounts, submit, busy, mountFields, initialMounts, destructive, secondary }: {
+function PanelSection({ section, accounts, submit, busy, mountFields, initialMounts, destructive, networkScope, secondary }: {
+  networkScope?: number;
   section: Panel['sections'][number];
   accounts: number[];
   submit: (values: Values) => void;
@@ -373,6 +377,7 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
   destructive?: boolean;
   secondary?: boolean;
 }) {
+  const [selection, setSelection] = useState(emptySelection);
   const [values, setValues] = useState<Record<string, z.infer<typeof inputValue>>>({});
   const [mounts, setMounts] = useState(() => (initialMounts ?? []).map((items, key) => ({ key, items })));
   const [nextMount, setNextMount] = useState(mounts.length);
@@ -523,7 +528,7 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
       variant={secondary ? 'default' : 'filled'}
       color={destructive ? 'red' : undefined}
       loading={busy}
-      disabled={busy || formDisabled}
+      disabled={busy || formDisabled || (selection.ids.length > 0 && !selection.confirmed)}
     >
       {section.submit}
     </BumbleCDButton>
@@ -555,18 +560,30 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
         }
         if (typeof values.variables_items === 'string') data.variables_items = values.variables_items;
         setDirty(false);
+        if (networkScope && selection.ids.length) {
+          data.networks = selection.ids;
+          data.confirm_networks = selection.confirmed ? 'yes' : 'no';
+        }
         submit(data);
       }}
     >
       <BumbleCDStack gap="md">
         {section.errors.map((message) => <BumbleCDAlert key={message} color="red">{message}</BumbleCDAlert>)}
         {grouped ? (
-          <ServiceSections section={section} initialMounts={initialMounts} renderField={renderField}>
+          <ServiceSections networking={networkScope ? <NetworkPicker environment={networkScope}
+            value={selection} onChange={next => { setDirty(true); setSelection(next); }} /> : undefined} section={section} initialMounts={initialMounts} renderField={renderField}>
             {volumeEditor}
           </ServiceSections>
         ) : longForm ? (
           <FormFieldGrid>{section.fields.map(renderField)}</FormFieldGrid>
         ) : section.fields.map(renderField)}
+        {!grouped && networkScope && <BumbleCDAccordion variant="separated">
+          <BumbleCDAccordion.Item value="networking">
+            <BumbleCDAccordion.Control>Networking</BumbleCDAccordion.Control>
+            <BumbleCDAccordion.Panel><NetworkPicker environment={networkScope} value={selection}
+              onChange={next => { setDirty(true); setSelection(next); }} /></BumbleCDAccordion.Panel>
+          </BumbleCDAccordion.Item>
+        </BumbleCDAccordion>}
         {longForm && dirty ? (
           <StickyActionBar dirty={dirty} hint="Unsaved form changes">{submitButton}</StickyActionBar>
         ) : (
@@ -982,6 +999,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           accounts={data.git_accounts ?? []}
           mountFields={data.mount_fields}
           initialMounts={data.mounts}
+          networkScope={bootstrap.networkPermissions?.includes('attach_service') && (base.includes('/new/') || base.includes('/databases/')) && base.includes('environments/') ? bootstrap.id ?? undefined : undefined}
           destructive={isDelete}
           secondary={!!data.upgrade}
           submit={(fields) => void save(fields)}

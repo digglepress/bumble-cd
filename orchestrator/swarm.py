@@ -160,6 +160,54 @@ class SwarmOrchestrator(Orchestrator):
         )
         return network.id
 
+    @_wrap("manage custom overlay")
+    def custom_overlay(self, name, identity, *, subnet, gateway, encrypted, attachable, expected_id, remove=False):
+        labels = {**_MANAGED_LABEL, "bumblecd.network": identity}
+        with _OVERLAY_LOCKS[hash(name) % len(_OVERLAY_LOCKS)]:
+            matches = [n for n in self.client.networks.list(names=[name]) if n.name == name]
+            if not matches:
+                if remove:
+                    raise OrchestratorError("Cannot verify the network to remove.")
+                ipam = None
+                if subnet:
+                    pool = docker.types.IPAMPool(subnet=subnet, gateway=gateway)
+                    ipam = docker.types.IPAMConfig(pool_configs=[pool])
+                return self.client.networks.create(
+                    name, driver="overlay", labels=labels, check_duplicate=True,
+                    ipam=ipam, attachable=attachable, options={"encrypted": ""} if encrypted else None,
+                ).id
+            network = matches[0]
+            attrs = network.attrs
+            if (len(matches) != 1 or attrs.get("Driver") != "overlay" or attrs.get("Scope") != "swarm"
+                    or attrs.get("Ingress") or (expected_id and network.id != expected_id)
+                    or not labels.items() <= (attrs.get("Labels") or {}).items()):
+                raise OrchestratorError("Custom overlay identity mismatch.")
+            if remove:
+                if not expected_id or attrs.get("Containers") or any(
+                    network.id in service.network_ids for service in self.list_services(prefix="")
+                ):
+                    raise OrchestratorError("This overlay still has endpoints.")
+                network.remove()
+            return network.id
+
+    @_wrap("update service networks")
+    def change_networks(self, service, primary_id, additional_ids):
+        current = self.client.services.get(service.id)
+        spec = current.attrs["Spec"]
+        task = spec["TaskTemplate"]
+        existing = {entry["Target"]: entry for entry in task.get("Networks", [])}
+        if current.attrs["Version"]["Index"] != service.version or primary_id not in existing:
+            raise OrchestratorError("Service version or primary network changed.")
+        # Preserve discovery aliases, pinned image, routing, auth, mounts and replica count.
+        # A failed detach must never automatically restore revoked access.
+        spec.setdefault("UpdateConfig", {})["FailureAction"] = "pause"
+        task["Networks"] = [existing[primary_id], *[{"Target": target} for target in additional_ids]]
+        response = self.api._post_json(
+            self.api._url(f"/services/{service.id}/update"), data=spec,
+            params={"version": service.version, "registryAuthFrom": "spec"},
+        )
+        self.api._raise_for_status(response)
+
     @_wrap("attach environment network")
     def ensure_environment_network(self, name: str, *, routed: bool) -> str:
         with _OVERLAY_LOCKS[hash(name) % len(_OVERLAY_LOCKS)]:
@@ -653,6 +701,9 @@ class SwarmOrchestrator(Orchestrator):
             limits=(task_template.get("Resources") or {}).get("Limits") or {},
             reservations=(task_template.get("Resources") or {}).get("Reservations") or {},
             placement=task_template.get("Placement") or {},
+            network_ids=tuple(n["Target"] for n in task_template.get("Networks") or []),
+            previous_network_ids=tuple(n["Target"] for n in
+                ((attrs.get("PreviousSpec") or {}).get("TaskTemplate") or {}).get("Networks") or []),
             force_update=int((spec.get("TaskTemplate") or {}).get("ForceUpdate", 0)),
         )
 

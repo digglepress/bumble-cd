@@ -11,7 +11,7 @@ DEPLOY_DIR = REPO_ROOT / "deploy"
 
 
 class DeployScriptsTests(SimpleTestCase):
-    SCRIPTS = ("install.sh", "upgrade.sh", "upgrade-agent.sh", "control-plane-settings.sh", "node-memory.sh",
+    SCRIPTS = ("install.sh", "manager-swap.sh", "upgrade.sh", "upgrade-agent.sh", "control-plane-settings.sh", "node-memory.sh",
                "backup.sh", "lab.sh")
 
     def test_scripts_use_lf_line_endings(self):

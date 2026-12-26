@@ -16,6 +16,8 @@ export {
   Kbd as BumbleCDKbd,
   Loader as BumbleCDLoader,
   Modal as BumbleCDModal,
+  MultiSelect as BumbleCDMultiSelect,
+  Select as BumbleCDSelect,
   NativeSelect as BumbleCDNativeSelect,
   NumberInput as BumbleCDNumberInput,
   Paper as BumbleCDPaper,

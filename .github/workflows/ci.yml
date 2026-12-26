@@ -34,6 +34,7 @@ jobs:
           # Only feature merges compare ancestry with the promotion branches.
           fetch-depth: ${{ (github.base_ref == 'development' || github.ref == 'refs/heads/development') && '0' || '1' }}
       - run: node --test .github/scripts/git-flow.test.cjs
+      - run: node --test .github/scripts/announcements.test.cjs
       - uses: actions/github-script@v8
         id: flow
         with:
@@ -67,6 +68,18 @@ jobs:
       - run: python -m pip install -r ../requirements.lock
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Verify release screenshots and LinkedIn PDF on disposable data
+        env:
+          ANNOUNCEMENT_DIR: ${{ runner.temp }}/media
+          ANNOUNCEMENT_SCREENS: dashboard,monitoring,jobs
+          BUMBLECD_BUILD_VERSION: v0.0.1
+        run: |
+          python -m pip install reportlab==4.4.9
+          npx playwright test announcement.spec.ts --workers=1
+          python ../.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR" "$BUMBLECD_BUILD_VERSION"
+          # Check both optional views without replacing the three default images.
+          ANNOUNCEMENT_SCREENS=servers,catalog,dashboard ANNOUNCEMENT_DIR="$ANNOUNCEMENT_DIR/optional" \
+            npx playwright test announcement.spec.ts --workers=1
       - name: Build and test the public website
         working-directory: website
         run: |
@@ -75,13 +88,15 @@ jobs:
           npm run build
           npm test
           npx playwright install chromium
-          npm run test:e2e
           bash -n deploy/publish.sh
+          bash -n deploy/push-dockerhub.sh
           docker build -t bumblecd-website:check .
+          docker image ls bumblecd-website:check
           docker run --rm -d --name site-check -p 127.0.0.1:4180:8080 bumblecd-website:check
           # Docker can reset the first connection before nginx accepts traffic.
           curl --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 -fsS http://127.0.0.1:4180/healthz
           curl -fsS http://127.0.0.1:4180/docs/preview/health/ -o /dev/null
+          TEST_SITE_URL=http://127.0.0.1:4180 npm run test:e2e
           docker stop site-check
 
   test:
@@ -111,11 +126,12 @@ jobs:
       - name: Check shell scripts
         run: |
           bash -n deploy/install.sh
+          bash -n deploy/manager-swap.sh
           bash -n deploy/upgrade.sh
           bash -n deploy/backup.sh
           bash -n deploy/lab.sh
           sh -n apps/deployments/terminal-guard.sh
-          shellcheck -S error deploy/install.sh deploy/upgrade.sh deploy/backup.sh deploy/lab.sh
+          shellcheck -S error deploy/install.sh deploy/manager-swap.sh deploy/upgrade.sh deploy/backup.sh deploy/lab.sh
 
       - name: Django system checks
         run: python manage.py check
