@@ -92,10 +92,11 @@ def release_order(tag):
     return tuple(map(int, match.groups())) if match else None
 
 
-def latest_release():
-    cached = cache.get("control-plane-release")
-    if cached is not None:
-        return cached
+def latest_release(*, refresh=False):
+    if not refresh:
+        cached = cache.get("control-plane-release")
+        if cached is not None:
+            return cached
     try:
         with urlopen(RELEASE_METADATA, timeout=5) as response:
             raw = response.read(8193)
@@ -126,6 +127,36 @@ def upgrade_status():
     if phase != "running" and (requests / "pending").exists():
         return "queued", ""
     return phase, tag
+
+
+def upgrade_info(phase, target, installed, available, newer):
+    message = warning = ""
+    if phase == "queued":
+        message = "A control-plane change is queued. Refresh the status to check its progress."
+    elif phase == "running":
+        message = (f"Upgrading to {target}. The dashboard may briefly disconnect." if release_order(target)
+                   else "The manager is applying a control-plane change. Wait for it to finish before upgrading.")
+    elif not installed:
+        message = "One-click upgrades require an installed release."
+    elif not available:
+        warning = "Could not verify the latest GitHub release. Check the manager’s connection and try again."
+    elif newer:
+        message = f"BumbleCD {available} is available."
+    elif available == BUILD_TAG:
+        message = "You’re running the latest release."
+    else:
+        message = f"The installed version is newer than the latest release ({available})."
+    if installed and phase == "unavailable":
+        warning = (warning + " The upgrade agent is unavailable. Check the manager installation.").strip()
+    elif phase == "failed":
+        warning = (warning + " The last control-plane change failed. Check the upgrade service logs.").strip()
+    return {
+        "heading": f"Installed version {BUILD_TAG}" if installed else "Development build",
+        "message": message,
+        "warning": warning,
+        "busy": phase in {"queued", "running"},
+        "can_check": bool(installed),
+    }
 
 
 def queue_upgrade(tag):
@@ -172,7 +203,9 @@ def upgrade(request):
     backup_schedule = ControlPlaneBackupSchedule.objects.select_related("storage_connection").filter(pk=1).first()
     backup_form = ControlPlaneBackupForm(user=request.user, schedule=backup_schedule)
     installed = release_order(BUILD_TAG)
-    available = latest_release() if not busy and installed else ""
+    # Recheck the published target on confirmation, even when the preview is cached.
+    refresh = (request.method == "GET" and request.GET.get("refresh") == "1") or "version" in request.POST
+    available = latest_release(refresh=refresh) if not busy and installed else ""
     candidate = release_order(available)
     newer = bool(installed and candidate and candidate > installed)
     can_upgrade = newer and not busy and phase != "unavailable"
@@ -240,9 +273,10 @@ def upgrade(request):
             return redirect("core:upgrade")
 
     if getattr(request, "management_panel", False):
-        note = f"Installed version {BUILD_TAG}" if installed else "Development build"
+        info = upgrade_info(phase, target, installed, available, newer)
+        note = info["heading"]
         if not settings_available:
-            note += " Host settings are unavailable until the manager installation is refreshed."
+            note += ". Host settings are unavailable until the manager installation is refreshed."
         sections = [
             form_schema(settings_form, submit="Save control-plane settings", fixed={"action": "settings"}),
             form_schema(policy_form, submit="Save deployment policy", fixed={"action": "deployment_policy"}),
@@ -252,6 +286,7 @@ def upgrade(request):
             rows=[{"title": "Upgrade status", "detail": f"{phase} {target or ''}".strip()}],
             links=[{"label": "Release notes", "href": f"{RELEASES}/tag/{available}" if available else RELEASES}],
             extra={"note": note,
+                   "upgrade": info,
                    "action": {"label": f"Upgrade to {available}", "fields": {"version": available}}
                    if can_upgrade else None},
             invalid=bool(request.method == "POST"))
