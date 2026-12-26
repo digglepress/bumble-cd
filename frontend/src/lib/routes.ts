@@ -1,5 +1,5 @@
 import {
-  Activity, Bell, Boxes, Workflow, Database, FolderKanban, GitBranch, House, KeyRound, Layers, Package,
+  Activity, Bell, Boxes, Workflow, Database, FolderKanban, GitBranch, House, KeyRound, Layers, Network, Package,
   Plug, ScrollText, Server, Settings2, ShieldCheck, Users, type LucideIcon,
 } from 'lucide-react';
 
@@ -17,7 +17,7 @@ export type NavGroup = { label: string; items: NavItem[] };
 
 export const integrationsPath = '/apps/integrations/';
 
-export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner' | 'canMonitor' | 'integrationPermissions' | 'stackPermissions'>): NavGroup[] {
+export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' | 'owner' | 'canMonitor' | 'integrationPermissions' | 'stackPermissions' | 'networkPermissions'>): NavGroup[] {
   const groups: NavGroup[] = [{
     label: 'Platform',
     items: [
@@ -25,6 +25,7 @@ export function navigationFor(bootstrap: Pick<Bootstrap, 'staff' | 'superuser' |
       { label: 'Projects', href: '/apps/', icon: FolderKanban },
       ...(bootstrap.stackPermissions?.includes('view') ? [{ label: 'Stacks', href: '/stacks/', icon: Layers }] : []),
       { label: 'Servers', href: '/servers/', icon: Server },
+      ...(bootstrap.networkPermissions?.includes('view') ? [{ label: 'Networks', href: '/networks/', icon: Network }] : []),
       { label: 'Cluster', href: '/cluster/', icon: Boxes },
       ...(bootstrap.owner ? [{ label: 'Operations', href: '/operations/', icon: Workflow }] : []),
       ...(bootstrap.canMonitor ? [{ label: 'Monitoring', href: '/monitoring/', icon: Activity }] : []),
@@ -68,6 +69,7 @@ const screenTitles: Record<Bootstrap['screen'], string> = {
   account: 'Account',
   dashboard: 'Dashboard',
   projects: 'Projects',
+  networks: 'Networks', serviceNetworks: 'Networks',
   stacks: 'Stacks',
   project: 'Project',
   environment: 'Environment',

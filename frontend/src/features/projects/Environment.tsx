@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { useState } from 'react';
+import { lazy, useState } from 'react';
 import {
   Activity, Check, Copy, Database, ExternalLink, FileText, GitBranch, Globe,
   Layers, Package, Plus, RefreshCw, Rocket, SearchX,
@@ -16,6 +16,8 @@ import {
 } from '@/ui';
 
 import { EnvironmentPolicy, policySchema } from './EnvironmentPolicy';
+
+const NetworkPanel = lazy(async () => ({ default: (await import('@/features/networks/Networks')).NetworkPanel }));
 
 const envDeploymentSchema = deploymentSchema.extend({
   operation: z.string().default('deploy'),
@@ -691,6 +693,7 @@ export function Environment({ bootstrap }: { bootstrap: Bootstrap }) {
               </table>
             </div>
           )}
+          {bootstrap.networkPermissions?.includes('view') && <NetworkPanel bootstrap={bootstrap} kind="environment" />}
         </>
       )}
     </div>

@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils.cache import add_never_cache_headers, patch_vary_headers
 
 from apps.core.access import has_permission, is_owner
+from apps.core.models import NETWORK_ACTIONS
 from apps.deployments import git_oauth, git_views
 from apps.deployments.models import Application, Deployment, Environment, Project
 from apps.servers.models import Server
@@ -42,11 +43,13 @@ PAGES = {
 }
 
 STAFF_PAGES = {
+    "networks": ("networks", None),
     "stacks": ("stacks", None),
     "stack_save": ("stacks", Application),
     "stack_detail": ("stacks", None),
     "stack_use": ("stacks", None),
     "stack_run": ("stacks", None),
+    "deployments:networks": ("serviceNetworks", Application),
     "deployments:jobs": ("jobs", Application),
     "deployments:history": ("history", Application),
     "deployments:logs": ("logs", Application),
@@ -69,8 +72,10 @@ STAFF_PAGES = {
 
 STAFF_ROUTE_PERMISSIONS = {
     "core:monitoring": "servers.view", "deployments:monitoring": "services.view", "deployments:scaling": "services.view",
+    "networks": "networks.view",
     "stacks": "stacks.view", "stack_save": "stacks.create", "stack_detail": "stacks.view",
     "stack_use": "stacks.use", "stack_run": "stacks.view",
+    "deployments:networks": "networks.view",
     "deployments:jobs": "services.manage_jobs",
     "deployments:history": "services.view", "deployments:logs": "services.view", "deployments:tasks": "services.view",
     "deployments:variables": "services.view", "deployments:volumes": "services.view",
@@ -155,6 +160,7 @@ SERVICE_TABS = [
     ("logs", "Logs", "logs/"),
     ("monitoring", "Monitoring", "monitoring/"),
     ("scaling", "Scaling", "scaling/"),
+    ("networks", "Networks", "networks/"),
     ("jobs", "Jobs", "jobs/"),
     ("configuration", "Configuration", "edit/"),
     ("variables", "Environment variables", "variables/"),
@@ -176,6 +182,7 @@ SERVICE_ROUTE_TAB = {
     "deployments:logs": "logs",
     "deployments:monitoring": "monitoring",
     "deployments:scaling": "scaling",
+    "deployments:networks": "networks",
     "deployments:jobs": "jobs",
     "deployments:tasks": "containers",
     "deployments:variables": "variables",
@@ -228,6 +235,7 @@ def _service_tabs(application, active, user):
     database = bool(application.database_engine)
     tabs = []
     required = {
+        "networks": "networks.view",
         "monitoring": "services.view", "scaling": "services.view",
         "deployments": "services.view", "logs": "services.view", "configuration": "services.change_configuration",
         "variables": "services.view", "volumes": "services.view", "health": "services.view",
@@ -315,8 +323,8 @@ def _breadcrumbs(route, kwargs, screen):
             crumbs.append(_crumb("Variables"))
         elif route == "deployments:volumes":
             crumbs.append(_crumb("Volumes"))
-        elif route in {"deployments:monitoring", "deployments:scaling", "deployments:jobs"}:
-            crumbs.append(_crumb(screen.title()))
+        elif route in {"deployments:monitoring", "deployments:scaling", "deployments:jobs", "deployments:networks"}:
+            crumbs.append(_crumb("Networks" if screen == "serviceNetworks" else screen.title()))
         elif route == "deployments:health_checks":
             crumbs.append(_crumb("Health checks"))
         elif route == "deployments:terminal":
@@ -376,6 +384,7 @@ def _breadcrumbs(route, kwargs, screen):
         return [_crumb("Control plane")]
 
     labels = {
+        "networks": "Networks",
         "stacks": "Stacks",
         "catalog": "Add a resource",
         "service": "Service",
@@ -466,6 +475,7 @@ class ReactDashboardMiddleware:
             get_object_or_404(Deployment.objects.only("pk"), pk=job_id, application_id=pk)
         bootstrap = {
             "canMonitor": has_permission(request.user, "servers.view"),
+            "networkPermissions": [action for action in NETWORK_ACTIONS if request.user.is_staff and has_permission(request.user, "networks." + action)],
             "stackPermissions": [action for action in ("view", "create", "change", "delete", "use", "manage_access")
                                  if request.user.is_staff and has_permission(request.user, "stacks." + action)],
             "screen": screen, "id": pk, "jobId": job_id, "provider": kwargs.get("provider"),
