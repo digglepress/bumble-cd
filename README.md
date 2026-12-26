@@ -904,3 +904,5 @@ BUMBLECD_TEST_K3S=1 python manage.py test tests.test_kubernetes_live
 ```
 
 BumbleCD is licensed under [Apache 2.0](LICENSE).
+
+Explore other self-hosted tools on [Open Source Alternative](https://opensourcealternative.dev/).
