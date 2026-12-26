@@ -291,8 +291,10 @@ The **Docker memory limit** on a server caps containers on the whole node, inclu
 
 **Moving from Waggle to BumbleCD**
 
+Waggle v1.0.39 hides **Upgrade** because its agent looks for `waggle-release.env` and a Waggle image. The first BumbleCD release (v1.0.40) uses new names for both. This transition requires a one-time installer refresh.
+
 1. Back up your database, volumes and `deploy/.env` before the first upgrade. Keep the original secret keys. Older release assets and image signatures retain their original names.
-2. Once a BumbleCD release is published, rerun its [installer](#install-the-latest-release) on the manager during a maintenance window. The old upgrade agent expects different release files. The installer reuses `/opt/waggle` when it finds the original installation there and `/opt/bumblecd` is absent. For a custom installation, set `BUMBLECD_INSTALL_DIR` to the existing directory.
+2. Run the [latest installer](#install-the-latest-release) on the manager during a maintenance window. The installer reuses `/opt/waggle` when it finds the original installation there and `/opt/bumblecd` is absent. For a custom installation, set `BUMBLECD_INSTALL_DIR` to the existing directory.
 3. The installer backs up the original environment file and converts `WAGGLE_*` setting names to `BUMBLECD_*`. It retains the original Compose project, data volume, SQLite file, queue and service names. Keep using your actual installation directory in the commands below. If you customized the Compose project or volume names, verify `BUMBLECD_COMPOSE_NAMESPACE` and `BUMBLECD_DATA_VOLUME` against your existing Docker resources before starting the new containers.
 4. Verify **Projects**, **Servers**, routing and scheduled backups. Refresh any separately installed SSH guard and update monitoring rules to the `bumblecd_` metrics. Existing `waggle.yaml` files still work. Git sync prefers `bumblecd.yaml` when both filenames exist.
 

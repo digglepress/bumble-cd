@@ -64,6 +64,9 @@ const panelSchema = z.object({
   })),
   links: z.array(z.object({ label: z.string(), href: z.string() })),
   note: z.string().nullish(),
+  upgrade: z.object({
+    heading: z.string(), message: z.string(), warning: z.string(), busy: z.boolean(), can_check: z.boolean(),
+  }).optional(),
   secret: z.string().optional(),
   action: action.nullish(),
   secondary_action: action.nullish(),
@@ -363,7 +366,7 @@ function ServiceSections({ section, initialMounts, renderField, children, networ
   );
 }
 
-function PanelSection({ section, accounts, submit, busy, mountFields, initialMounts, destructive, networkScope }: {
+function PanelSection({ section, accounts, submit, busy, mountFields, initialMounts, destructive, networkScope, secondary }: {
   networkScope?: number;
   section: Panel['sections'][number];
   accounts: number[];
@@ -372,6 +375,7 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
   mountFields?: Field[];
   initialMounts?: Field[][];
   destructive?: boolean;
+  secondary?: boolean;
 }) {
   const [selection, setSelection] = useState(emptySelection);
   const [values, setValues] = useState<Record<string, z.infer<typeof inputValue>>>({});
@@ -519,7 +523,13 @@ function PanelSection({ section, accounts, submit, busy, mountFields, initialMou
     </BumbleCDStack>
   );
   const submitButton = (
-    <BumbleCDButton type="submit" color={destructive ? 'red' : undefined} loading={busy} disabled={busy || formDisabled || (selection.ids.length > 0 && !selection.confirmed)}>
+    <BumbleCDButton
+      type="submit"
+      variant={secondary ? 'default' : 'filled'}
+      color={destructive ? 'red' : undefined}
+      loading={busy}
+      disabled={busy || formDisabled || (selection.ids.length > 0 && !selection.confirmed)}
+    >
       {section.submit}
     </BumbleCDButton>
   );
@@ -795,37 +805,52 @@ type AuditCategory = 'all' | 'deploy' | 'service' | 'team' | 'server';
 export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const [revision, setRevision] = useState(0);
-  const reload = () => setRevision((previous) => previous + 1);
+  const [request, setRequest] = useState({ checkUpdates: false });
+  const reload = () => setRequest({ checkUpdates: false });
   const base = bootstrap.panelPath ?? '';
   const [data, setData] = useState<Panel>();
   const [problem, setProblem] = useState('');
   const [statusCode, setStatusCode] = useState<number>();
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [pending, setPending] = useState<{ label: string; fields: Values; endpoint?: string }>();
   const [filter, setFilter] = useState('');
   const [auditCat, setAuditCat] = useState<AuditCategory>('all');
 
   useEffect(() => {
     const controller = new AbortController();
+    const check = request.checkUpdates && base === 'panels/upgrade/';
     setProblem('');
-    setData(undefined);
-    fetch('/api/ui/v1/' + base + search, { signal: controller.signal })
+    setChecking(check);
+    if (!check) setData(undefined);
+    fetch('/api/ui/v1/' + base + (check ? '?refresh=1' : search), { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           setStatusCode(response.status);
           throw new Error('This management page is unavailable.');
         }
         setStatusCode(response.status);
-        setData(panelSchema.parse(await response.json()));
+        const result = panelSchema.parse(await response.json());
+        if (controller.signal.aborted) return;
+        // Preserve unsaved settings and field errors while refreshing release information.
+        setData((current) => check && current ? { ...result, sections: current.sections } : result);
       })
       .catch((caught: unknown) => {
-        if (!controller.signal.aborted) {
+        if (controller.signal.aborted) return;
+        if (check) {
+          setData((current) => current?.upgrade ? {
+            ...current, action: null,
+            upgrade: { ...current.upgrade, message: '', warning: 'Could not refresh the upgrade status. Please try again.' },
+          } : current);
+        } else {
           setProblem(caught instanceof Error ? caught.message : 'Could not load page.');
         }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setChecking(false);
       });
     return () => controller.abort();
-  }, [base, search, revision]);
+  }, [base, search, request]);
 
   async function save(fields: Values, endpoint?: string) {
     if (busy) return;
@@ -917,14 +942,43 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
       {problem && data && <BumbleCDAlert color="red">{problem}</BumbleCDAlert>}
       {!data && !problem && <LoadingState label="Loading management page" rows={3} />}
 
-      {data?.note && (
+      {data?.upgrade ? (
+        <FormSection>
+          <BumbleCDGroup justify="space-between" role="region" aria-label="Control plane updates">
+            <BumbleCDStack gap="xs" aria-live="polite">
+              <h2 className="wg-card-title">{data.upgrade.heading}</h2>
+              <BumbleCDStack gap="xs" id="upgrade-status">
+                {data.upgrade.message && <BumbleCDText size="sm">{data.upgrade.message}</BumbleCDText>}
+                {data.upgrade.warning && (
+                  <BumbleCDText size="sm" c="var(--wg-danger)">{data.upgrade.warning}</BumbleCDText>
+                )}
+              </BumbleCDStack>
+            </BumbleCDStack>
+            <BumbleCDGroup gap="sm">
+              {data.upgrade.can_check && (
+                <BumbleCDButton variant="default" loading={checking} disabled={busy} onClick={() => setRequest({ checkUpdates: true })}>
+                  {data.upgrade.busy ? 'Refresh status' : 'Check for updates'}
+                </BumbleCDButton>
+              )}
+              <BumbleCDButton
+                aria-describedby="upgrade-status"
+                disabled={!data.action || busy || checking}
+                c={!data.action ? 'var(--wg-text-muted)' : undefined}
+                onClick={() => data.action && setPending(data.action)}
+              >
+                {data.action?.label ?? 'Upgrade'}
+              </BumbleCDButton>
+            </BumbleCDGroup>
+          </BumbleCDGroup>
+        </FormSection>
+      ) : data?.note && (
         <BumbleCDAlert color={isDelete ? 'red' : 'blue'}>
           {data.note}
         </BumbleCDAlert>
       )}
       {data?.secret && <SecretBox value={data.secret} />}
 
-      {(data?.action || data?.secondary_action) && (
+      {!data?.upgrade && (data?.action || data?.secondary_action) && (
         <BumbleCDGroup>
           {data?.action && actionButton(data.action)}
           {data?.secondary_action && actionButton(data.secondary_action)}
@@ -947,6 +1001,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           initialMounts={data.mounts}
           networkScope={bootstrap.networkPermissions?.includes('attach_service') && (base.includes('/new/') || base.includes('/databases/')) && base.includes('environments/') ? bootstrap.id ?? undefined : undefined}
           destructive={isDelete}
+          secondary={!!data.upgrade}
           submit={(fields) => void save(fields)}
           busy={busy}
         />
@@ -964,7 +1019,7 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
         </section>
       )}
 
-      {data && data.rows.length > 0 && !isTeam && (
+      {data && data.rows.length > 0 && !isTeam && !data.upgrade && (
         <Section title={isTeam ? 'Team roster' : data.sections.length > 0 ? 'Entries' : undefined}>
           {showFilter && (
             <div className="wg-toolbar">
@@ -1084,7 +1139,11 @@ export function ManagementPanel({ bootstrap }: { bootstrap: Bootstrap }) {
           tone={isDestructiveAction(pending.label) ? 'danger' : 'brand'}
           title={pending.label}
           description={
-            <span>
+            data?.upgrade ? (
+              <BumbleCDText size="sm" pt="sm">
+                The manager will back up the database and restart the control plane. The dashboard may briefly disconnect.
+              </BumbleCDText>
+            ) : <span>
               Run <strong>{pending.label}</strong> on <strong>{data?.title ?? 'this resource'}</strong>?
               {isDestructiveAction(pending.label)
                 ? ' Affected configuration or access will be removed immediately.'
