@@ -40,6 +40,7 @@ class DatabaseTemplateTests(TestCase):
                     spec = make_spec(job, app.image)
                     with patch("apps.deployments.services.get_orchestrator") as client:
                         client.return_value.get_service.return_value = None
+                        client.return_value.ensure_environment_network.return_value = "env-overlay-id"
                         self.assertEqual(deploy(job), engine.image)
                         client.return_value.create_service.assert_called_once()
                         job.spec["image"] = "private.example.org/custom:latest"

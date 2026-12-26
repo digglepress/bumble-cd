@@ -24,6 +24,7 @@ const Monitoring = lazy(() => import('@/features/monitoring/Monitoring'));
 const Jobs = lazy(() => import('@/features/jobs/Jobs'));
 const Scaling = lazy(() => import('@/features/monitoring/Scaling'));
 const Install = lazy(() => import('@/features/resources/Install'));
+const Networks = lazy(() => import('@/features/networks/Networks'));
 const Stacks = lazy(() => import('@/features/stacks/Stacks'));
 const Manager = lazy(() => import('@/features/resources/Manager'));
 const RuntimeSettings = lazy(() => import('@/features/management/RuntimeSettings').then((module) => ({ default: module.RuntimeSettings })));
@@ -90,6 +91,7 @@ export const routes: RouteObject[] = [{
         { path: 'cluster', Component: Cluster },
         { path: 'operations', element: <Page component={Operations} /> },
         { path: 'monitoring', element: <Page component={Monitoring} /> },
+        { path: 'networks', handle: '/networks/', element: <Page component={Networks} /> },
         { path: 'stacks', handle: '/stacks/', children: [
           { index: true, element: <Page component={Stacks} /> },
           { path: 'save/:serviceId', element: <Page component={Stacks} /> },
@@ -140,6 +142,7 @@ export const routes: RouteObject[] = [{
             { path: 'variables', element: <Page component={RuntimeSettings} /> },
             { path: 'volumes', element: <Page component={RuntimeSettings} /> },
             { path: 'monitoring', element: <Page component={Monitoring} /> },
+            { path: 'networks', element: <Page component={Networks} /> },
             { path: 'jobs', element: <Page component={Jobs} /> },
             { path: 'scaling', element: <Page component={Scaling} /> },
             { path: 'health-checks', element: <Page component={HealthChecks} /> },

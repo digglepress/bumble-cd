@@ -13,6 +13,7 @@ urlpatterns = [
     path("environments/<int:env_id>/new/", views.choose_source, name="choose_source"),
     path("environments/<int:env_id>/new/templates/<slug:template>/", views.choose_source, name="install_template"),
     path("<int:pk>/monitoring/", views.detail, name="monitoring"),
+    path("<int:pk>/networks/", views.detail, name="networks"),
     path("<int:pk>/jobs/", views.detail, name="jobs"),
     path("<int:pk>/scaling/", views.detail, name="scaling"),
     path("<int:pk>/manage/", views.detail, name="resource_manager"),

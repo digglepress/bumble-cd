@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 
 from apps.deployments.git_oauth import resolve_branch
 from apps.deployments.models import Deployment
+from apps.deployments.networking import extras
 from apps.deployments.scheduling import PolicyError, check_revision, lock_scope, network_name
 from apps.deployments.services import snapshot
 from apps.deployments.tasks import deploy_application
@@ -38,7 +39,8 @@ def create_deployment(app, operation, *, target=None, resolved_revision=None) ->
         with transaction.atomic():
             scope = lock_scope(app.scope_id)
             app.scope = scope
-            spec = {**target.spec, "network": network_name(scope)} if target else snapshot(app)
+            spec = {**target.spec, "network": network_name(scope),
+                      "additional_networks": [n.docker_name for n in extras(app)]} if target else snapshot(app)
             if revision:
                 spec["revision"] = revision
             if operation != Deployment.Operation.STOP and app.storage.exclude(

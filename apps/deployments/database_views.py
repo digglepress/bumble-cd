@@ -108,12 +108,14 @@ def configure(request, env_id, engine_id):
                     )
                     admit(app)
                     app.save()
+                    app.assigned_members.add(request.user)
+                    from .network_api import initial_networks
+                    initial_networks(request, app, request.POST.getlist("networks"), request.POST.get("confirm_networks") == "yes")
             except PolicyError as exc:
                 form.add_error(None, str(exc))
             except IntegrityError:
                 form.add_error("slug", "This service name is already in use.")
             else:
-                app.assigned_members.add(request.user)
                 audit.record(request, "database.create", target=app, detail={"engine": engine_id})
                 messages.success(request, "Database configured. Deploy it to start the service.")
                 return redirect("deployments:detail", pk=app.pk)

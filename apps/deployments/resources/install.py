@@ -78,6 +78,8 @@ def catalog(scope, user):
 
 
 class InstallInput(serializers.Serializer):
+    networks = serializers.ListField(child=serializers.IntegerField(min_value=1), default=list)
+    confirm_networks = serializers.BooleanField(default=False)
     template = serializers.ChoiceField(choices=list(TEMPLATES))
     slug = serializers.RegexField(r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=40)
     node = serializers.CharField(max_length=64)
@@ -293,6 +295,8 @@ class Install(SessionView):
                 admit(app)
                 app.save()
                 app.assigned_members.add(request.user)
+                from ..network_api import initial_networks
+                initial_networks(request, app, data["networks"], data["confirm_networks"])
                 if data["domain"]:
                     if app.database_engine:
                         raise ValidationError("Databases are private.")

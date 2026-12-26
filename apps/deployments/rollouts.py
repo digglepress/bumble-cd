@@ -142,6 +142,7 @@ def prepare(engine, row, name):
         image = services.build_image(job, connection)
         auth = services._built_image_auth(values, image)
     spec = services.make_spec(job, image, auth)
+    services.networking.prepare(engine, job.application, spec)
     shared.ensure_files(engine, values)
     labels = {"bumblecd.preview": str(row.pk), "traefik.enable": "false"}
     engine.create_service(replace(spec, name=name, network_aliases={}, labels=labels))

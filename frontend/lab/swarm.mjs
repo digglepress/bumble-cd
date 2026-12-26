@@ -549,6 +549,72 @@ async function operationsTest(env, registry) {
   console.log('OK volume restore, Stack, shared file, canary promotion and global workload');
 }
 
+async function networkTest(env, registry) {
+  await cacheImage('alpine:3.22', [manager, ...workers]);
+  const project = await api('projects/', { name: 'Prohub ' + run });
+  const [workspace] = await api('projects/' + project.url.split('/')[3] + '/');
+  const remote = workspace.environments.find(e => e.name === 'Staging').id;
+  const net = (await api('networks/')).networks.find(n => n.owner === remote);
+  const shared = await api('networks/', { name: 'internal-' + run });
+  assert.equal(shared.attachable, false);
+  const overlay = JSON.parse(engine('network', 'inspect', shared.docker_id))[0];
+  assert.equal(overlay.Driver, 'overlay');
+  assert.equal(overlay.Attachable, false);
+  const host = 'prohub-' + run;
+  const deployed = [];
+  async function start(scope, slug, server = false) {
+    const result = await api('panels/environments/' + scope + '/new/registry/', {
+      slug, connection: String(registry.id), node_role: 'worker', port: '80', replicas: '1',
+      image: server ? 'traefik/whoami:v1.11' : 'alpine:3.22',
+      container_command: server ? '' : 'sleep 1200',
+      ...(server ? { networks: [String(shared.id)], confirm_networks: 'yes' } : {}),
+    });
+    const id = Number(result.url.split('/')[2]);
+    await lifecycle(id, 'deploy');
+    deployed.push(id);
+    return id;
+  }
+  async function reachable(id, expected) {
+    const path = 'services/' + id + '/terminal/';
+    const task = (await api(path)).replicas[0].id;
+    const result = await api(path, { task, command: 'wget -T 3 -qO- http://' + host + '/' });
+    assert.equal(result.exit_code === 0 && result.output.includes('Hostname:'), expected);
+  }
+  async function change(path, action, affected) {
+    await api(path + '/networks/', { action, network: net.id, confirm: true });
+    for (const id of affected) await until(action + ' network on service ' + id, async () => {
+      const { services } = await api('services/' + id + '/networks/');
+      if (services[0].status === 'failed') throw new Error('Network change failed on ' + id);
+      return services[0].status === 'ready';
+    });
+  }
+  try {
+    const serverId = await start(remote, host, true);
+    const serverName = 'bumblecd-service-' + serverId + '-' + host;
+    assert.ok(JSON.parse(engine('service', 'inspect', serverName))[0].Spec.TaskTemplate.Networks
+      .some(network => network.Target === shared.docker_id));
+    const client = await start(env, 'metaview-' + run);
+    const peer = await start(env, 'sibling-' + run);
+    await reachable(client, false);
+    await change('services/' + client, 'attach', [client]);
+    await reachable(client, true);
+    await reachable(peer, false);
+    await change('environments/' + env, 'attach', [peer]);
+    await reachable(peer, true);
+    const future = await start(env, 'future-' + run);
+    await reachable(future, true);
+    await change('environments/' + env, 'detach', [peer, future]);
+    await reachable(client, true);
+    await reachable(peer, false);
+    await reachable(future, false);
+    await change('services/' + client, 'detach', [client]);
+    await reachable(client, false);
+    console.log('OK isolated overlays, direct access, environment inheritance, future services and revocation');
+  } finally {
+    for (const id of deployed.reverse()) await lifecycle(id, 'stop');
+  }
+}
+
 async function runLab() {
   await page.goto('/login/');
   await page.locator('[name=username]').fill('admin');
@@ -564,6 +630,11 @@ async function runLab() {
   console.log('OK lab project', project.url, 'Testing', env);
   const registry = (await api('registries/')).find(item => item.host === 'docker.io') ||
     await api('registries/', { name: 'Lab Docker Hub', host: 'docker.io' });
+  if (process.argv.includes('--networks-only')) {
+    await networkTest(workspace.environments.find(e => e.name === 'Staging').id, registry);
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes('--ops-only')) {
     await operationsTest(env, registry);
     assert.deepEqual(errors, []);
@@ -636,6 +707,7 @@ async function runLab() {
   assert.equal((await api(service)).live.desired, 0);
   // The backup client runs on the lab manager and joins the attachable overlay.
   if (!process.argv.includes('--recovery-only')) {
+    await networkTest(second, registry);
     await scalingTest(env, registry);
     await jobsTest(env, registry);
     await operationsTest(env, registry);
