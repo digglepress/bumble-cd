@@ -19,7 +19,7 @@ function required(env, name) {
 
 // Retry rate limits and idempotent reads. A timeout after submitting a post may
 // mean it was accepted. Surface that case for review instead of sending it twice.
-async function request(url, { method = 'POST', headers, json, body, publish = false, parse = true },
+async function request(url, { method = 'POST', headers, json, body, publish = false },
                        { fetch: send = fetch, wait = pause }) {
   const options = {
     method, redirect: 'error', headers: { ...headers },
@@ -31,7 +31,7 @@ async function request(url, { method = 'POST', headers, json, body, publish = fa
     let data;
     try {
       response = await send(url, { ...options, signal: AbortSignal.timeout(30000) });
-      if (response.ok && parse && method !== 'PUT') {
+      if (response.ok && method !== 'PUT') {
         const text = await response.text();
         data = text ? JSON.parse(text) : null;
       }
@@ -59,19 +59,14 @@ function confirmed(id) {
   if (!id) throw new DeliveryError('Provider did not confirm publication', true);
 }
 
-async function releasePdf(ctx) {
-  const pdf = await (ctx.readFile || readFile)('media/BumbleCD.pdf');
-  if (pdf.length > 100000000 || pdf.subarray(0, 5).toString() !== '%PDF-') throw new DeliveryError('Invalid release PDF');
-  return pdf;
-}
-
 async function linkedin(ctx) {
   const { env, tag, caption, wait = pause } = ctx;
   const author = required(env, 'LINKEDIN_AUTHOR');
   if (!/^urn:li:(person|organization):[\w-]+$/.test(author)) throw new DeliveryError('Invalid LinkedIn author URN');
   const auth = { Authorization: 'Bearer ' + required(env, 'LINKEDIN_TOKEN') };
   const headers = { ...auth, 'LinkedIn-Version': env.LINKEDIN_VERSION || '202611', 'X-Restli-Protocol-Version': '2.0.0' };
-  const pdf = await releasePdf(ctx);
+  const pdf = await (ctx.readFile || readFile)('media/BumbleCD.pdf');
+  if (pdf.length > 100000000 || pdf.subarray(0, 5).toString() !== '%PDF-') throw new DeliveryError('Invalid release PDF');
   const api = 'https://api.linkedin.com/rest/';
   const init = await request(api + 'documents?action=initializeUpload', {
     headers, json: { initializeUploadRequest: { owner: author } },
@@ -254,49 +249,4 @@ async function discussions(ctx) {
   confirmed(result?.createDiscussion?.discussion?.id);
 }
 
-async function slack(ctx) {
-  const channel = required(ctx.env, 'SLACK_CHANNEL_ID');
-  const headers = { Authorization: 'Bearer ' + required(ctx.env, 'SLACK_BOT_TOKEN') };
-  const files = [];
-  for (const { name, bytes, alt } of await screenshots(ctx)) {
-    const { data } = await request('https://slack.com/api/files.getUploadURLExternal', {
-      headers, body: new URLSearchParams({ filename: name + '.png', length: String(bytes.length), alt_txt: alt }),
-    }, ctx);
-    if (!data?.ok || !data.file_id || !data.upload_url) throw new DeliveryError('Slack did not authorize the upload');
-    const upload = new URL(data.upload_url);
-    if (upload.origin !== 'https://files.slack.com' || !upload.pathname.startsWith('/upload/')) {
-      throw new DeliveryError('Unexpected Slack upload destination');
-    }
-    await request(upload.href, { headers: { 'Content-Type': 'application/octet-stream' }, body: bytes, parse: false }, ctx);
-    files.push({ id: data.file_id, title: alt });
-  }
-  const { data } = await request('https://slack.com/api/files.completeUploadExternal', {
-    headers, publish: true, json: { files, channel_id: channel, initial_comment: ctx.caption },
-  }, ctx);
-  if (data?.ok === false) throw new DeliveryError('Slack rejected the announcement');
-  confirmed(data?.ok && files.every(file => data.files?.some(sent => sent.id === file.id)));
-}
-
-async function ntfy(ctx) {
-  const topic = new URL(required(ctx.env, 'NTFY_TOPIC_URL'));
-  if (topic.protocol !== 'https:' || topic.username || topic.password || topic.search || topic.hash ||
-      !/^\/[A-Za-z0-9_-]{1,64}$/.test(topic.pathname)) {
-    throw new DeliveryError('Use an HTTPS ntfy topic URL without credentials or query parameters');
-  }
-  // The PDF occupies the request body. Pass Unicode text as a UTF-8 query parameter.
-  topic.searchParams.set('message', ctx.caption);
-  const headers = {
-    'Content-Type': 'application/pdf',
-    'X-Filename': 'BumbleCD-' + ctx.tag + '.pdf',
-    'X-Title': 'BumbleCD ' + ctx.tag,
-    'X-Click': ctx.url,
-  };
-  if (ctx.env.NTFY_TOKEN) headers.Authorization = 'Bearer ' + ctx.env.NTFY_TOKEN;
-  const { data } = await request(topic.href, { headers, body: await releasePdf(ctx), publish: true }, ctx);
-  confirmed(data?.id && data.event === 'message' && data.attachment?.url);
-}
-
-module.exports = {
-  DeliveryError,
-  publishers: { linkedin, bluesky, mastodon, discord, telegram, discussions, slack, ntfy },
-};
+module.exports = { DeliveryError, publishers: { linkedin, bluesky, mastodon, discord, telegram, discussions } };

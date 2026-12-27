@@ -13,7 +13,7 @@ on:
       channel:
         description: Destination
         type: choice
-        options: [all, linkedin, bluesky, mastodon, discord, telegram, discussions, slack, ntfy]
+        options: [all, linkedin, bluesky, mastodon, discord, telegram, discussions]
         default: all
       screenshots:
         description: Optional override of three comma-separated screenshot names
@@ -165,10 +165,6 @@ jobs:
           MASTODON_SERVER: ${{ vars.MASTODON_SERVER }}
           MASTODON_TOKEN: ${{ matrix.channel == 'mastodon' && secrets.MASTODON_TOKEN || '' }}
           DISCORD_WEBHOOK: ${{ matrix.channel == 'discord' && secrets.DISCORD_WEBHOOK || '' }}
-          SLACK_CHANNEL_ID: ${{ vars.SLACK_CHANNEL_ID }}
-          SLACK_BOT_TOKEN: ${{ matrix.channel == 'slack' && secrets.SLACK_BOT_TOKEN || '' }}
-          NTFY_TOPIC_URL: ${{ matrix.channel == 'ntfy' && secrets.NTFY_TOPIC_URL || '' }}
-          NTFY_TOKEN: ${{ matrix.channel == 'ntfy' && secrets.NTFY_TOKEN || '' }}
           TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           TELEGRAM_BOT_TOKEN: ${{ matrix.channel == 'telegram' && secrets.TELEGRAM_BOT_TOKEN || '' }}
         with:

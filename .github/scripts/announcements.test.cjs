@@ -146,8 +146,6 @@ function provider(responses) {
     tag, url, repo, caption: 'Café 🐝 ' + tag + '\n\n' + url, requests, waits,
     env: {
       SCREENS: 'networks,attachment,upgrades',
-      SLACK_BOT_TOKEN: 'test', SLACK_CHANNEL_ID: 'C123',
-      NTFY_TOPIC_URL: 'https://notify.example/updates', NTFY_TOKEN: 'private',
       BLUESKY_IDENTIFIER: 'demo.example', BLUESKY_APP_PASSWORD: 'test',
       LINKEDIN_AUTHOR: 'urn:li:person:123', LINKEDIN_TOKEN: 'test', MASTODON_TOKEN: 'test',
       MASTODON_SERVER: 'https://social.example', TELEGRAM_BOT_TOKEN: 'bot-secret',
@@ -247,64 +245,6 @@ test('invalid media prevents a send, incomplete publication receipts require man
   await assert.rejects(publishers.discord(ctx), err => err.uncertain);
 });
 
-test('Slack uploads three images and shares them together with one channel message', async () => {
-  const files = ['F1', 'F2', 'F3'].map(id => ({ id }));
-  const ctx = provider([
-    ...files.flatMap(({ id }) => [
-      Response.json({ ok: true, file_id: id, upload_url: 'https://files.slack.com/upload/v1/' + id }),
-      new Response('OK - 24'),
-    ]),
-    Response.json({ ok: true, files }),
-  ]);
-  await publishers.slack(ctx);
-  assert.equal(ctx.requests.length, 7);
-  assert.match(ctx.requests[0].body.get('alt_txt'), /inventory database/);
-  for (const upload of [1, 3, 5]) {
-    assert.equal(ctx.requests[upload].headers.Authorization, undefined);
-    assert.equal(ctx.requests[upload].body.length, 24);
-  }
-  const final = ctx.requests.at(-1);
-  assert.equal(final.uri, 'https://slack.com/api/files.completeUploadExternal');
-  const body = JSON.parse(final.body);
-  assert.equal(body.channel_id, 'C123');
-  assert.equal(body.initial_comment, ctx.caption);
-  assert.deepEqual(body.files.map(f => f.id), files.map(f => f.id));
-});
-
-test('Slack stops before sharing if upload authorization fails or the host is unexpected', async () => {
-  for (const data of [{ ok: false }, { ok: true, file_id: 'F1', upload_url: 'https://example.org/upload/v1/test' }]) {
-    const ctx = provider([Response.json(data)]);
-    await assert.rejects(publishers.slack(ctx), err => err instanceof DeliveryError && !err.uncertain);
-    assert.equal(ctx.requests.length, 1);
-  }
-});
-
-test('ntfy sends the PDF with a Unicode caption, authenticates and checks the attachment receipt', async () => {
-  const ctx = provider([Response.json({ event: 'message', id: '1', attachment: { url: 'https://notify.example/file/test.pdf' } })]);
-  await publishers.ntfy(ctx);
-  const [sent] = ctx.requests;
-  assert.equal(new URL(sent.uri).searchParams.get('message'), ctx.caption);
-  assert.equal(sent.headers['X-Click'], url);
-  assert.equal(sent.headers.Authorization, 'Bearer private');
-  assert.equal(sent.body.toString(), '%PDF-1.3');
-  assert.equal(sent.headers['X-Filename'], 'BumbleCD-' + tag + '.pdf');
-  assert.equal(sent.redirect, 'error');
-});
-
-test('ntfy rejects insecure topic URLs and treats missing confirmation as uncertain', async () => {
-  const ctx = provider([Response.json({ id: '1', event: 'message' })]);
-  for (const topic of ['http://example.org/updates', 'https://user:pw@example.org/news', 'https://example.org/news?email=test']) {
-    ctx.env.NTFY_TOPIC_URL = topic;
-    await assert.rejects(publishers.ntfy(ctx), /HTTPS ntfy/);
-  }
-  assert.equal(ctx.requests.length, 0);
-  ctx.env.NTFY_TOPIC_URL = 'https://ntfy.example.org/updates';
-  ctx.env.NTFY_TOKEN = '';
-  await assert.rejects(publishers.ntfy(ctx), error => error.uncertain);
-  assert.equal(ctx.requests[0].headers.Authorization, undefined);
-  assert.equal(ctx.requests.length, 1);
-});
-
 test('r/selfhosted is a review draft only and never enters the automatic publisher list', () => {
   const { redditDraft } = require('./reddit-draft.cjs');
   const draft = redditDraft({ TAG: tag, TEXT: 'Share a private network.', RELEASE_URL: url });
@@ -313,8 +253,6 @@ test('r/selfhosted is a review draft only and never enters the automatic publish
   assert.match(draft, /AI tools/);
   assert.ok(draft.includes(url));
   assert.throws(() => destinations('reddit', 'all', false), /supported channels/);
-  assert.deepEqual(destinations('slack,ntfy', 'all', false), ['slack', 'ntfy']);
-  assert.throws(() => destinations('discord', 'slack', false), /not enabled/);
 });
 
 test('GitHub Discussions resolves the category and submits a single versioned discussion', async () => {
