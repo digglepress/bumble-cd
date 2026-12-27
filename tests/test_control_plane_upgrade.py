@@ -37,6 +37,7 @@ class ControlPlaneUpgradeTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"url": self.url})
         self.assertEqual(self.client.get(panel_url).json()["rows"][0]["detail"], "queued")
+        self.assertTrue(self.client.get(panel_url).json()["upgrade"]["busy"])
         self.client.post(panel_url, {"version": "v1.0.2"}, content_type="application/json")
         self.assertEqual((self.bridge / "requests" / "pending").read_text(), "v1.0.2\n")
         self.assertEqual(AuditEvent.objects.filter(action="control_plane.upgrade_requested").count(), 1)
@@ -59,8 +60,44 @@ class ControlPlaneUpgradeTests(TestCase):
         panel_url = "/api/ui/v1/panels/upgrade/"
         response = self.client.get(panel_url)
         self.assertEqual(response.json()["rows"][0]["detail"], "unavailable")
+        self.assertIsNone(response.json()["action"])
+        self.assertIn("upgrade agent is unavailable", response.json()["upgrade"]["warning"])
         self.assertIn("Host settings are unavailable", response.json()["note"])
         self.client.post(panel_url, {"version": "v1.0.2"}, content_type="application/json")
+        self.assertFalse((self.bridge / "requests" / "pending").exists())
+
+    def test_upgrade_explains_why_a_release_cannot_be_installed(self):
+        self.client.force_login(self.owner)
+        for installed, available, phase, reason in (
+            ("v1.0.40", "", "idle", "Could not verify"),
+            ("v1.0.40", "v1.0.40", "idle", "latest release"),
+            ("v1.0.40", "v1.0.39", "idle", "newer than"),
+            ("v1.0.40", "v1.0.41", "running v1.0.41", "Upgrading to v1.0.41"),
+            ("v1.0.40", "v1.0.41", "running settings", "applying a control-plane change"),
+            ("", "v1.0.41", "idle", "require an installed release"),
+        ):
+            with self.subTest(reason=reason), patch.object(upgrades, "BUILD_TAG", installed):
+                (self.bridge / "status" / "state").write_text(phase)
+                upgrades.latest_release.reset_mock()
+                upgrades.latest_release.return_value = available
+                data = self.client.get("/api/ui/v1/panels/upgrade/").json()
+                self.assertIsNone(data["action"])
+                self.assertIn(reason, data["upgrade"]["message"] or data["upgrade"]["warning"])
+                self.assertEqual(data["upgrade"]["can_check"], bool(installed))
+                if not installed or phase.startswith("running"):
+                    upgrades.latest_release.assert_not_called()
+
+    def test_refresh_is_read_only_and_confirmation_rechecks_target(self):
+        self.client.force_login(self.owner)
+        panel_url = "/api/ui/v1/panels/upgrade/"
+        (self.bridge / "status" / "state").write_text("failed v1.0.2")
+        data = self.client.get(panel_url, {"refresh": "1"}).json()
+        upgrades.latest_release.assert_called_once_with(refresh=True)
+        self.assertIn("failed", data["upgrade"]["warning"])
+        self.assertEqual(data["action"]["fields"], {"version": "v1.0.2"})
+        upgrades.latest_release.return_value = "v1.0.3"
+        self.client.post(panel_url, data["action"]["fields"], content_type="application/json")
+        upgrades.latest_release.assert_called_with(refresh=True)
         self.assertFalse((self.bridge / "requests" / "pending").exists())
 
     def test_react_panel_keeps_dashboard_settings_visible_without_host_status(self):
@@ -130,6 +167,26 @@ class ControlPlaneUpgradeTests(TestCase):
 
 
 class ReleaseDiscoveryTests(TestCase):
+    def test_manual_refresh_retries_a_cached_release_lookup_failure(self):
+        cache.delete("control-plane-release")
+        self.addCleanup(cache.delete, "control-plane-release")
+        digest = "sha256:" + "a" * 64
+        with patch.object(upgrades, "urlopen") as request:
+            request.side_effect = OSError("release metadata missing")
+            self.assertEqual(upgrades.latest_release(), "")
+            request.side_effect = None
+            request.return_value.__enter__.return_value.read.return_value = (
+                f"BUMBLECD_VERSION=v1.0.40\nBUMBLECD_IMAGE=ghcr.io/digglepress/bumblecd@{digest}\n"
+                f"BUMBLECD_IMAGE_DIGEST={digest}\n"
+            ).encode()
+            self.assertEqual(upgrades.latest_release(), "")
+            self.assertEqual(upgrades.latest_release(refresh=True), "v1.0.40")
+            self.assertEqual(upgrades.latest_release(), "v1.0.40")
+            self.assertEqual(request.call_count, 2)
+            request.assert_called_with(
+                "https://github.com/digglepress/bumble-cd/releases/latest/download/bumblecd-release.env", timeout=5,
+            )
+
     def test_metadata_must_publish_a_matching_image_digest(self):
         cache.delete("control-plane-release")
         self.addCleanup(cache.delete, "control-plane-release")

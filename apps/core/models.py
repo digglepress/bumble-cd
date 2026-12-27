@@ -26,7 +26,21 @@ RESOURCE_ACTIONS = {
     "delete_object": "Delete objects",
     "credentials": "Read or change managed credentials",
 }
+NETWORK_ACTIONS = {
+    "view": "View networks",
+    "create": "Create custom networks",
+    "change": "Edit custom networks",
+    "delete": "Delete unused custom networks",
+    "attach_environment": "Connect an environment",
+    "detach_environment": "Disconnect an environment",
+    "attach_service": "Connect a service",
+    "detach_service": "Disconnect a service",
+    "share": "Share networks across projects",
+    "reconcile": "Retry network updates",
+}
+
 TEAM_PERMISSIONS = (
+    *((f"networks.{key}", label, f"{label} in the Swarm cluster.") for key, label in NETWORK_ACTIONS.items()),
     ("stacks.view", "View stacks", "Browse assigned stacks, versions and instances."),
     ("stacks.create", "Create stacks", "Capture service configurations and duplicate stacks."),
     ("stacks.change", "Change stacks", "Edit a stack or restore an earlier version."),

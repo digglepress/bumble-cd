@@ -68,6 +68,8 @@ class ServiceInfo:
     limits: dict[str, int] = field(default_factory=dict)
     reservations: dict[str, int] = field(default_factory=dict)
     placement: dict = field(default_factory=dict)
+    network_ids: tuple[str, ...] = ()
+    previous_network_ids: tuple[str, ...] = ()
 
     @property
     def is_converged(self) -> bool:

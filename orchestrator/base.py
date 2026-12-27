@@ -49,6 +49,12 @@ class Orchestrator(ABC):
     ) -> str:
         """Create an overlay network if missing and return its id."""
 
+    def custom_overlay(self, name, identity, *, subnet, gateway, encrypted, attachable, expected_id, remove=False):
+        raise NotImplementedError
+
+    def change_networks(self, service, primary_id, additional_ids):
+        raise NotImplementedError
+
     def ensure_environment_network(self, name: str, *, routed: bool) -> str:
         return self.ensure_network(name)
 

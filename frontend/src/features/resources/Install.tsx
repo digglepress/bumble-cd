@@ -1,3 +1,4 @@
+import { NetworkPicker, emptySelection } from '@/features/networks/NetworkPicker';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { z } from 'zod';
@@ -26,6 +27,7 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
   const { data, error, loading, reload } = useResource(base + 'catalog/', catalogSchema);
   const item = data?.templates.find(t => t.key === template);
   const navigate = useNavigate();
+  const [selection, setSelection] = useState(emptySelection);
   const [probes, setProbes] = useState<Probes>();
   const [values, setValues] = useState<Fields>({});
   const [names, setNames] = useState<string[]>([]);
@@ -69,7 +71,7 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
     setProblem('');
     setPending(true);
     try {
-      const body = { probes, ...Object.fromEntries(Object.entries(fields).filter(([k]) => !item.settings.includes(k))), template, dependency: fields.dependency || null, cpu_millicores: fields.cpu_millicores || null,
+      const body = { networks: selection.ids.map(Number), confirm_networks: selection.confirmed, probes, ...Object.fromEntries(Object.entries(fields).filter(([k]) => !item.settings.includes(k))), template, dependency: fields.dependency || null, cpu_millicores: fields.cpu_millicores || null,
         memory_mb: fields.memory_mb || null, reserve_cpu_millicores: fields.reserve_cpu_millicores || null,
         reserve_memory_mb: fields.reserve_memory_mb || null, settings: Object.fromEntries(item.settings.map(key => [key, fields[key] ?? ''])) };
       const created = await request(base + 'install/', response, undefined, { body, csrf: bootstrap.csrf });
@@ -114,6 +116,8 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
         </>)}
         {!db && section('Domains', <BumbleCDTextInput label="Hostname" description="Optional. Point DNS at the manager." placeholder="service.example.org" {...bind('domain')} />)}
         {section('Environment variables', <BumbleCDTextarea className={styles.fullWidth} label="Additional variables" description="One NAME=value per line. Template credentials are managed separately." minRows={4} autosize {...bind('environment')} />)}
+        {bootstrap.networkPermissions?.includes('attach_service') && bootstrap.id && section('Networking',
+          <div className={styles.fullWidth}><NetworkPicker environment={bootstrap.id} value={selection} onChange={setSelection} /></div>)}
         {section('Persistent storage', <>
           <BumbleCDNativeSelect required label="Storage node" description="The writable volume stays on this node." data={data.nodes.map(n => ({ value: n.id, label: n.name }))} {...bind('node')} />
           <BumbleCDTextInput label="Data directory" description="Persistent volume mount inside the container." readOnly value={item.path} />
@@ -138,7 +142,7 @@ export default function Install({ bootstrap }: { bootstrap: Bootstrap }) {
     {problem && <BumbleCDAlert color="red">{problem}</BumbleCDAlert>}
     <BumbleCDGroup justify="end">
       <BumbleCDButton component={Link} variant="default" to={'/apps/' + base + 'new/'}>Cancel</BumbleCDButton>
-      <BumbleCDButton loading={pending} disabled={!data.nodes.length} onClick={() => void submit()}>Install and deploy</BumbleCDButton>
+      <BumbleCDButton loading={pending} disabled={!data.nodes.length || (selection.ids.length > 0 && !selection.confirmed)} onClick={() => void submit()}>Install and deploy</BumbleCDButton>
     </BumbleCDGroup>
   </BumbleCDStack>;
 }

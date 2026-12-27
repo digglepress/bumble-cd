@@ -37,6 +37,51 @@ class Environment(TimeStampedModel):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.private_network:
+            SwarmNetwork.objects.get_or_create(owner=self)
+
+
+class SwarmNetwork(TimeStampedModel):
+    # An environment owns exactly one protected overlay. Its name follows
+    # the installation prefix, including on installations upgraded from Waggle.
+    owner = models.OneToOneField(Environment, null=True, on_delete=models.CASCADE, related_name="overlay")
+    name = models.SlugField(max_length=50, null=True, blank=True, unique=True)
+    description = models.CharField(max_length=300, blank=True)
+    subnet = models.CharField(max_length=18, blank=True)
+    gateway = models.GenericIPAddressField(protocol="IPv4", null=True)
+    encrypted = models.BooleanField(default=False)
+    attachable = models.BooleanField(default=False)
+    docker_id = models.CharField(max_length=80, blank=True)
+    identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+
+    @property
+    def docker_name(self):
+        from django.conf import settings
+        if self.owner_id:
+            return f"{settings.OBJECT_PREFIX}-env-{self.owner_id}"
+        return f"{settings.OBJECT_PREFIX}-net-{self.identity.hex}"
+
+    def __str__(self):
+        return self.name or f"{self.owner.project.name} / {self.owner.name}"
+
+
+class EnvironmentNetwork(TimeStampedModel):
+    environment = models.ForeignKey(Environment, on_delete=models.CASCADE, related_name="network_links")
+    network = models.ForeignKey(SwarmNetwork, on_delete=models.PROTECT, related_name="environment_links")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["environment", "network"], name="unique_environment_network")]
+
+
+class ServiceNetwork(TimeStampedModel):
+    application = models.ForeignKey("Application", on_delete=models.CASCADE, related_name="network_links")
+    network = models.ForeignKey(SwarmNetwork, on_delete=models.PROTECT, related_name="service_links")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["application", "network"], name="unique_service_network")]
+
 
 class GitOAuthClient(TimeStampedModel):
     provider = models.CharField(max_length=16, unique=True)
@@ -267,6 +312,9 @@ ACTIVE_DEPLOYMENT_STATES = (
 
 
 class ServiceRuntime(models.Model):
+    network_state = models.CharField(max_length=20, blank=True)
+    network_revision = models.PositiveIntegerField(default=0)
+
     class Policy(models.TextChoices):
         AUTO = "automatic", "Automatic"
         MONITOR = "monitor", "Monitor only"

@@ -12,6 +12,7 @@ from apps.deployments.domains import MAX_DOMAINS, DomainForm, service_hostnames
 from apps.deployments.envvars import parse_variable_items
 from apps.deployments.forms import ApplicationForm
 from apps.deployments.models import Application, Environment
+from apps.deployments.networking import inherited
 from apps.deployments.resources.catalog import TEMPLATES
 from apps.deployments.resources.install import InstallInput, configure, nodes
 from apps.deployments.scheduling import PolicyError, check_quota, network_name
@@ -197,6 +198,7 @@ def prepare(user, definition, row, ready):
         environment=scope.name,
         project=scope.project.name,
         network=network_name(scope),
+        additional_networks=inherited(scope),
         revision=app.revision,
         image=app.image,
         domains=domains,

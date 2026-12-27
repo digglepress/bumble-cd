@@ -116,6 +116,7 @@ def _execute(pk):
         if success:
             stopped = job.operation == Deployment.Operation.STOP
             ServiceRuntime.objects.filter(pk=runtime.pk).update(
+                **({"network_state": "pending"} if not stopped and (runtime.network_state or job.spec.get("additional_networks")) else {}),
                 applied=applied, stopped=stopped, state="stopped" if stopped else "pending",
                 message="", attempts=0, retry_at=None, checked_at=None,
                 **({

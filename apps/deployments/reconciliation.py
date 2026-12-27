@@ -31,6 +31,7 @@ from .models import (
     ServiceJobRun,
     ServiceRuntime,
 )
+from .networking import reconcile_networks
 from .probes import needs_restart, ready
 from .scaling import autoscale
 from .scheduling import network_name
@@ -387,12 +388,12 @@ def inspect_service(app_id, engine, maintenance):
             if active:
                 return recover_job(active)
             runtime = (
-                ServiceRuntime.objects.select_related("application", "applied")
+                ServiceRuntime.objects.select_related("application__scope", "applied")
                 .filter(application_id=app_id)
                 .first()
             )
             if not runtime or (
-                runtime.policy == Policy.PAUSED
+                runtime.policy == Policy.PAUSED and runtime.network_state not in {"pending", "rolling"}
                 and not (runtime.applied and runtime.applied.spec.get("probes"))
             ):
                 return
@@ -403,9 +404,11 @@ def inspect_service(app_id, engine, maintenance):
             try:
                 live = (
                     engine.get_service(service_name(runtime.application))
-                    if not runtime.stopped
+                    if not runtime.stopped or runtime.network_state in {"pending", "rolling"}
                     else None
                 )
+                if reconcile_networks(runtime, engine, live, maintenance):
+                    return
                 reconcile(runtime, engine, live, maintenance)
                 if (
                     live

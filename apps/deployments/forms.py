@@ -112,10 +112,12 @@ class NameForm(StyledForm, forms.Form):
             return Environment.objects.create(project=self.project, **values)
         with transaction.atomic():
             project = Project.objects.create(**values)
-            Environment.objects.bulk_create([
+            from .models import SwarmNetwork
+            scopes = Environment.objects.bulk_create([
                 Environment(project=project, name=name, slug=slugify(name))
                 for name in ("Production", "Staging", "Testing")
             ])
+            SwarmNetwork.objects.bulk_create([SwarmNetwork(owner=scope) for scope in scopes])
         return project
 
 
