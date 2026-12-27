@@ -1,3 +1,4 @@
+const { captionFor } = require('./announcement-plan.cjs');
 const { publishers, DeliveryError } = require('./announcement-publishers.cjs');
 
 // The workflow serializes by tag and channel. A check on the *released* commit
@@ -29,7 +30,7 @@ async function announce({ github, context, core, env = process.env, publish }) {
     output: { title, summary: name },
   });
   try {
-    await (publish || publishers[channel])({ github, repo, env, tag, url, caption: text + '\n\n' + url });
+    await (publish || publishers[channel])({ github, repo, env, tag, url, caption: captionFor(channel, text, url) });
   } catch (error) {
     const message = error instanceof DeliveryError ? error.message : 'Check credentials and channel configuration';
     const uncertain = error instanceof DeliveryError && error.uncertain;
