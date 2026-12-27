@@ -21,15 +21,21 @@ Use **Settings → Secrets and variables → Actions** in the BumbleCD repositor
 | `mastodon` | `MASTODON_TOKEN` | Set `MASTODON_SERVER` to the HTTPS origin of the account’s server. Grant [write:statuses](https://docs.joinmastodon.org/methods/statuses/) and [write:media](https://docs.joinmastodon.org/methods/media/). Posts are public. |
 | `discord` | `DISCORD_WEBHOOK` | Copy the [incoming webhook](https://docs.discord.com/developers/resources/webhook) URL from the destination channel. Mentions are disabled. |
 | `telegram` | `TELEGRAM_BOT_TOKEN` | Set `TELEGRAM_CHAT_ID` to the numeric channel ID or public `@channelname`. Give the [bot](https://core.telegram.org/bots/api#sendmediagroup) permission to post photos in that channel. |
+| `slack` | `SLACK_BOT_TOKEN` | Set `SLACK_CHANNEL_ID` to the intended channel ID. Give your Slack app [files:write](https://docs.slack.dev/reference/methods/files.completeUploadExternal/) and invite the bot to the channel. One message shares three PNG files with descriptions. |
+| `ntfy` | `NTFY_TOPIC_URL`, optional `NTFY_TOKEN` | Use a dedicated HTTPS topic such as `https://notify.example.org/bumblecd`. Allow [file attachments](https://docs.ntfy.sh/publish/#attachments). Each notification includes a three-page PDF and opens the release when tapped. Use an authenticated topic for private audiences. |
 | `discussions` | Built-in GitHub token | Enable Discussions in repository settings. Use the `announcements` category or set `DISCUSSION_CATEGORY` to the slug of another category that permits the Actions bot to post. |
 
-Finally set the repository variable **ANNOUNCEMENT_CHANNELS** to a comma-separated list of the configured destinations. For example, to enable all six, use
+Finally set the repository variable **ANNOUNCEMENT_CHANNELS** to a comma-separated list of the configured destinations. For example, to enable all eight, use
 
 ```text
-linkedin,bluesky,mastodon,discord,telegram,discussions
+linkedin,bluesky,mastodon,discord,telegram,discussions,slack,ntfy
 ```
 
 An absent or empty variable disables all automatic posts. Removing a channel disables live sends to that channel. Only the selected publisher receives its social secret. Changing the list does not backfill past releases.
+
+## Review the Reddit draft
+
+The screenshot artifact also contains `reddit-selfhosted-draft.txt`. Review the project description, highlights and AI disclosure before sharing any update. The workflow never submits to Reddit. [Reddit requires explicit approval for external automation](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy). Check [r/selfhosted’s rules](https://www.reddit.com/r/selfhosted/wiki/rules/) before posting. Use the New Project Megathread for projects under three months old and avoid frequent promotional updates.
 
 ## Choose the caption and screenshots
 

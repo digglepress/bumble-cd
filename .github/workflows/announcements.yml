@@ -13,7 +13,7 @@ on:
       channel:
         description: Destination
         type: choice
-        options: [all, linkedin, bluesky, mastodon, discord, telegram, discussions]
+        options: [all, linkedin, bluesky, mastodon, discord, telegram, discussions, slack, ntfy]
         default: all
       screenshots:
         description: Optional override of three comma-separated screenshot names
@@ -108,6 +108,13 @@ jobs:
           npx playwright install --with-deps chromium
           npx playwright test announcement.spec.ts --workers=1
           python ../tools/.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR" "$BUMBLECD_BUILD_VERSION"
+      - name: Prepare r/selfhosted draft for manual review only
+        env:
+          ANNOUNCEMENT_DIR: ${{ runner.temp }}/media
+          TAG: ${{ needs.plan.outputs.tag }}
+          TEXT: ${{ needs.plan.outputs.text }}
+          RELEASE_URL: ${{ needs.plan.outputs.url }}
+        run: node tools/.github/scripts/reddit-draft.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots-${{ needs.plan.outputs.tag }}
@@ -158,6 +165,10 @@ jobs:
           MASTODON_SERVER: ${{ vars.MASTODON_SERVER }}
           MASTODON_TOKEN: ${{ matrix.channel == 'mastodon' && secrets.MASTODON_TOKEN || '' }}
           DISCORD_WEBHOOK: ${{ matrix.channel == 'discord' && secrets.DISCORD_WEBHOOK || '' }}
+          SLACK_CHANNEL_ID: ${{ vars.SLACK_CHANNEL_ID }}
+          SLACK_BOT_TOKEN: ${{ matrix.channel == 'slack' && secrets.SLACK_BOT_TOKEN || '' }}
+          NTFY_TOPIC_URL: ${{ matrix.channel == 'ntfy' && secrets.NTFY_TOPIC_URL || '' }}
+          NTFY_TOKEN: ${{ matrix.channel == 'ntfy' && secrets.NTFY_TOKEN || '' }}
           TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           TELEGRAM_BOT_TOKEN: ${{ matrix.channel == 'telegram' && secrets.TELEGRAM_BOT_TOKEN || '' }}
         with:

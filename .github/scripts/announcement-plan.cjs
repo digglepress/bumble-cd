@@ -1,4 +1,4 @@
-const channels = ['linkedin', 'bluesky', 'mastodon', 'discord', 'telegram', 'discussions'];
+const channels = ['linkedin', 'bluesky', 'mastodon', 'discord', 'telegram', 'discussions', 'slack', 'ntfy'];
 const version = /^v\d+\.\d+\.\d+$/;
 
 function destinations(config, requested, preview) {
