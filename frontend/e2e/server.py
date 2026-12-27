@@ -38,6 +38,26 @@ def seed_workspace():
     Application.objects.create(scope=scope, slug="demo-database", image="postgres:17", database_engine="postgres")
     seed_metrics(scope, registry)
 
+    if os.environ.get("ANNOUNCEMENT_DIR"):
+        from apps.core import upgrades
+
+        inventory = Project.objects.create(name="Inventory", slug="inventory")
+        stock = Environment.objects.create(name="Staging", project=inventory, slug="staging")
+        Application.objects.create(scope=stock, slug="stock-db", image="postgres:17", database_engine="postgres")
+        shop = Project.objects.create(name="Storefront", slug="storefront")
+        staging = Environment.objects.create(name="Staging", project=shop, slug="staging")
+        for name in ("storefront-api", "email-worker"):
+            Application.objects.create(scope=staging, slug=name, image="nginx:alpine", connection=registry)
+
+        # Never contact the host upgrade bridge or GitHub for a release capture.
+        upgrades.BRIDGE = Path(os.environ["BUMBLECD_DATA_DIR"]) / "bridge"
+        (upgrades.BRIDGE / "requests").mkdir(parents=True)
+        status = upgrades.BRIDGE / "status"
+        status.mkdir()
+        (status / "state").write_text("idle")
+        (status / "settings").write_text("deploy.example.org 0 384m")
+        upgrades.latest_release = lambda **kwargs: upgrades.BUILD_TAG
+
 
 def seed_metrics(scope, registry):
     from datetime import timedelta

@@ -28,6 +28,8 @@ Never push changes directly to `development`, `testing` or `main`. Never force-p
 
 Use merge commits for promotions between the long-lived branches to preserve shared history. Keep `development` and `testing` after merging. If a check fails, correct the issue on a feature branch and repeat the affected stages. If a source commit changes, wait for its own checks. Never bypass a failed, cancelled or missing check.
 
+When merging `testing` into `main`, follow [Release announcements](.github/ANNOUNCEMENTS.md). Include a short user-facing `Announcement:`, additional `Highlight:` lines for other features, and three matching `Screenshots:` names in the merge message. For new UI features, add and test a synthetic screenshot view on the feature branch.
+
 ## Release from main
 
 Fetch `origin` again and confirm the verified merge commit is still the tip of `origin/main`. Create the requested version tag (for example, `v1.2.3`) on that exact commit and push only that tag. Monitor the Release workflow and verify the published GitHub release, image and deployment assets. Never move an existing release tag.
