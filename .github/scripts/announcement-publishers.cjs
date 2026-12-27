@@ -1,3 +1,5 @@
+const { createHash } = require('node:crypto');
+const { screenLabels } = require('./announcement-plan.cjs');
 const { readFile } = require('node:fs/promises');
 const { setTimeout: pause } = require('node:timers/promises');
 
@@ -92,18 +94,43 @@ async function linkedin(ctx) {
   throw new DeliveryError('LinkedIn did not finish processing the PDF');
 }
 
+async function screenshots(ctx) {
+  const names = required(ctx.env, 'SCREENS').split(',');
+  if (names.length !== 3 || new Set(names).size !== 3 || names.some(n => !Object.hasOwn(screenLabels, n))) {
+    throw new DeliveryError('Invalid screenshot selection');
+  }
+  return Promise.all(names.map(async (name, i) => {
+    const bytes = await (ctx.readFile || readFile)('media/' + (i + 1) + '.png');
+    if (bytes.length < 24 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
+        bytes.readUInt32BE(16) !== 3840 || bytes.readUInt32BE(20) !== 2160) {
+      throw new DeliveryError('Expected a 3840 by 2160 release screenshot');
+    }
+    return { bytes, name, alt: screenLabels[name], file: new Blob([bytes], { type: 'image/png' }) };
+  }));
+}
+
 async function bluesky(ctx) {
   const { env, caption, url } = ctx;
+  const images = await screenshots(ctx);
   const base = 'https://bsky.social/xrpc/';
   const { data } = await request(base + 'com.atproto.server.createSession', { json: {
     identifier: required(env, 'BLUESKY_IDENTIFIER'), password: required(env, 'BLUESKY_APP_PASSWORD'),
   } }, ctx);
-  if (!data?.accessJwt || !data.did) throw new DeliveryError('Bluesky login failed');
+  if (!data?.accessJwt || !data.did || data.active === false) throw new DeliveryError('Bluesky login failed or inactive account');
+  const headers = { Authorization: 'Bearer ' + data.accessJwt };
+  const embed = { $type: 'app.bsky.embed.images', images: [] };
+  for (const { bytes, alt } of images) {
+    if (bytes.length > 1000000) throw new DeliveryError('Bluesky screenshot exceeds 1 MB');
+    const upload = await request(base + 'com.atproto.repo.uploadBlob', {
+      headers: { ...headers, 'Content-Type': 'image/png' }, body: bytes,
+    }, ctx);
+    if (!upload.data?.blob?.ref) throw new DeliveryError('Bluesky image upload failed');
+    embed.images.push({ image: upload.data.blob, alt, aspectRatio: { width: 3840, height: 2160 } });
+  }
   const type = 'app.bsky.feed.post';
   const result = await request(base + 'com.atproto.repo.createRecord', {
-    headers: { Authorization: 'Bearer ' + data.accessJwt }, publish: true,
-    json: { repo: data.did, collection: type, record: {
-      $type: type, text: caption, createdAt: new Date().toISOString(),
+    headers, publish: true, json: { repo: data.did, collection: type, record: {
+      $type: type, text: caption, createdAt: new Date().toISOString(), embed,
       facets: [{
         index: { byteStart: Buffer.byteLength(caption.slice(0, -url.length)), byteEnd: Buffer.byteLength(caption) },
         features: [{ $type: 'app.bsky.richtext.facet#link', uri: url }],
@@ -118,11 +145,28 @@ async function mastodon(ctx) {
   if (instance.protocol !== 'https:' || instance.pathname !== '/' || instance.username || instance.password) {
     throw new DeliveryError('MASTODON_SERVER must be an HTTPS origin');
   }
+  const headers = { Authorization: 'Bearer ' + required(ctx.env, 'MASTODON_TOKEN') };
+  const ids = [];
+  for (const { file, name, alt } of await screenshots(ctx)) {
+    const body = new FormData();
+    body.append('file', file, name + '.png');
+    body.append('description', alt);
+    let { data } = await request(instance.origin + '/api/v2/media', { headers, body }, ctx);
+    const id = data?.id;
+    if (!id) throw new DeliveryError('Mastodon image upload failed');
+    for (let attempt = 0; !data?.url && attempt < 15; attempt++) {
+      await (ctx.wait || pause)(2000);
+      ({ data } = await request(instance.origin + '/api/v1/media/' + encodeURIComponent(id),
+        { method: 'GET', headers }, ctx));
+    }
+    if (!data?.url) throw new DeliveryError('Mastodon did not finish processing screenshots');
+    ids.push(id);
+  }
   const result = await request(instance.origin + '/api/v1/statuses', {
-    headers: { Authorization: 'Bearer ' + required(ctx.env, 'MASTODON_TOKEN'), 'Idempotency-Key': 'bumblecd-' + ctx.tag },
-    json: { status: ctx.caption, visibility: 'public' }, publish: true,
+    headers: { ...headers, 'Idempotency-Key': 'bumblecd-' + ctx.tag },
+    json: { status: ctx.caption, visibility: 'public', media_ids: ids }, publish: true,
   }, ctx);
-  confirmed(result.data?.id);
+  confirmed(result.data?.id && result.data.media_attachments?.length === ids.length);
 }
 
 async function discord(ctx) {
@@ -131,18 +175,54 @@ async function discord(ctx) {
     throw new DeliveryError('Invalid Discord webhook');
   }
   webhook.searchParams.set('wait', 'true');
-  const result = await request(webhook.href, {
-    json: { content: ctx.caption, allowed_mentions: { parse: [] } }, publish: true,
-  }, ctx);
-  confirmed(result.data?.id);
+  const body = new FormData();
+  const attachments = (await screenshots(ctx)).map(({ file, name, alt }, id) => {
+    const filename = name + '.png';
+    body.append('files[' + id + ']', file, filename);
+    return { id, filename, description: alt };
+  });
+  body.append('payload_json', JSON.stringify({ content: ctx.caption, allowed_mentions: { parse: [] }, attachments }));
+  const result = await request(webhook.href, { body, publish: true }, ctx);
+  confirmed(result.data?.id && result.data.attachments?.length === attachments.length);
 }
 
 async function telegram(ctx) {
   const token = required(ctx.env, 'TELEGRAM_BOT_TOKEN');
-  const result = await request('https://api.telegram.org/bot' + token + '/sendMessage', {
-    json: { chat_id: required(ctx.env, 'TELEGRAM_CHAT_ID'), text: ctx.caption }, publish: true,
-  }, ctx);
-  confirmed(result.data?.ok && result.data.result?.message_id);
+  const body = new FormData();
+  body.append('chat_id', required(ctx.env, 'TELEGRAM_CHAT_ID'));
+  const media = (await screenshots(ctx)).map(({ file, name }, i) => {
+    body.append(name, file, name + '.png');
+    return { type: 'photo', media: 'attach://' + name, caption: i === 0 ? ctx.caption : undefined };
+  });
+  body.append('media', JSON.stringify(media));
+  const result = await request('https://api.telegram.org/bot' + token + '/sendMediaGroup', { body, publish: true }, ctx);
+  const sent = result.data?.result;
+  confirmed(result.data?.ok && Array.isArray(sent) && sent.length === media.length && sent.every(m => m.message_id));
+}
+
+// GitHub Discussions needs durable public URLs. Reuse identical screenshots on
+// retries, never replace existing release assets or link to expiring CI artifacts.
+async function discussionImages(ctx) {
+  const { repo, tag, github } = ctx;
+  const { data: release } = await github.rest.repos.getReleaseByTag({ ...repo, tag });
+  const links = [];
+  for (const { bytes, name, alt } of await screenshots(ctx)) {
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const filename = 'screenshot-' + name + '-' + hash.slice(0, 16) + '.png';
+    let asset = release.assets.find(a => a.name === filename);
+    if (!asset) {
+      ({ data: asset } = await github.rest.repos.uploadReleaseAsset({
+        ...repo, release_id: release.id, name: filename, data: bytes,
+        headers: { 'content-type': 'image/png', 'content-length': bytes.length },
+      }));
+    }
+    if (asset.state !== 'uploaded' || asset.digest !== 'sha256:' + hash) {
+      throw new DeliveryError('GitHub did not confirm the release screenshot');
+    }
+    links.push('![' + alt + '](https://github.com/' + repo.owner + '/' + repo.repo +
+      '/releases/download/' + tag + '/' + filename + ')');
+  }
+  return links.join('\n\n');
 }
 
 async function discussions(ctx) {
@@ -152,13 +232,14 @@ async function discussions(ctx) {
     { owner: repo.owner, repo: repo.repo, slug: env.DISCUSSION_CATEGORY || 'announcements' },
   );
   if (!repository?.discussionCategory) throw new DeliveryError('Enable GitHub Discussions and check DISCUSSION_CATEGORY');
+  const images = await discussionImages(ctx);
   let result;
   try {
     result = await github.graphql(
       'mutation($input:CreateDiscussionInput!) { createDiscussion(input:$input) { discussion { id } } }',
       { input: {
         repositoryId: repository.id, categoryId: repository.discussionCategory.id,
-        title: 'BumbleCD ' + tag, body: caption + '\n\nHow did the upgrade go for you?',
+        title: 'BumbleCD ' + tag, body: caption + '\n\n' + images + '\n\nHow did the upgrade go for you?',
       } },
     );
   } catch (error) {

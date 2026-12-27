@@ -11,26 +11,118 @@ function destinations(config, requested, preview) {
   return [requested];
 }
 
-// Release notes in release.yml contain installation instructions, not a changelog.
-// Prefer a reviewed highlight in the testing -> main merge commit. The tag fixes that copy.
-function copy(tag, message) {
-  const explicit = message.match(/^Announcement: (.+)$/m)?.[1];
-  const title = message.match(/^Release BumbleCD v[\d.]+ (with .+)$/mi)?.[1];
-  const intro = 'BumbleCD ' + tag + ' is out.';
-  const text = (explicit ? intro + ' ' + explicit : title ? intro.slice(0, -1) + ' ' + title : intro)
-    .trim().replace(/([^.!?])$/, '$1.');
-  if (text.length > 210 || /[@<>]|https?:\/\/|[\x00-\x1f]/i.test(text)) {
-    if (explicit) throw new Error('Use a short plain-text Announcement without mentions or links.');
-    return intro;
+const screenLabels = {
+  networks: 'Networks showing the inventory database on its staging network',
+  attachment: 'Attach network with only the storefront API selected',
+  upgrades: 'Control plane showing the installed version, update check and Upgrade button',
+  dashboard: 'Dashboard showing cluster health and resource counts',
+  monitoring: 'Service monitoring with response times and per-replica resource usage',
+  jobs: 'Scheduled job and its run history',
+  catalog: 'Object storage templates in the resource catalog',
+  servers: 'Registered servers and their readiness',
+};
+
+// Only publish reviewed prose or these curated descriptions. Never dump commits,
+// installation commands, issue text or credentials into a public announcement.
+const topics = [
+  {
+    title: /\b(?:networks?|networking|overlays?)\b/i, file: /\/(?:networking\.py|network_api\.py|networks\/)/,
+    views: ['networks', 'attachment'],
+    text: 'Share a private Swarm network with one service or a whole environment. If only your storefront API needs the inventory database, attach just the API. Your email worker stays off that network.',
+  },
+  {
+    title: /\bupgrades?\b/i, file: /\/upgrades\.py$/,
+    views: ['upgrades'],
+    text: 'The Upgrade button stays visible and explains why it’s disabled. Check for updates in Control plane without losing unsaved settings.',
+  },
+  {
+    title: /\b(?:announcement|announcements)\b/i, file: /\/announcement[-s.]/,
+    views: ['dashboard'],
+    text: 'Release updates now include a walkthrough with three 4K screenshots. Open the images to see where to find each feature.',
+  },
+  {
+    title: /\b(?:monitoring|metrics|autoscaling)\b/i, file: /\/monitoring\//,
+    views: ['monitoring'], text: 'Open Monitoring to compare response times and resource use across replicas.',
+  },
+  {
+    title: /\b(?:jobs?|cron)\b/i, file: /\/jobs\//,
+    views: ['jobs'], text: 'Schedule a job from your service and check its run history and output in one place.',
+  },
+  {
+    title: /\b(?:catalog|object storage|templates?)\b/i, file: /\/catalog\//,
+    views: ['catalog'], text: 'Browse storage templates under Add a resource and configure one in your environment.',
+  },
+  {
+    title: /\b(?:servers?|nodes?|swap)\b/i, file: /\/servers\//,
+    views: ['servers'], text: 'Open Servers to check which hosts are ready to run your services.',
+  },
+];
+
+function plain(value, limit) {
+  const text = value.trim().replace(/([^.!?])$/, '$1.');
+  if (!text || text.length > limit || /[@<>]|https?:|www\.|[\x00-\x1f\x7f]|\]\(/i.test(text)) {
+    throw new Error('Use a short plain-text announcement without mentions or links.');
   }
   return text;
 }
 
-function screens(message) {
-  const selected = message.match(/^Screenshots: (.+)$/m)?.[1] || 'dashboard,monitoring,jobs';
-  const names = selected.split(',').map(s => s.trim());
-  if (names.length !== 3 || new Set(names).size !== 3 ||
-      names.some(n => !['dashboard', 'monitoring', 'jobs', 'catalog', 'servers'].includes(n))) {
+function highlights(body) {
+  const section = body?.split(/^#{2,3} What['’]s new\s*$/im)[1]?.split(/^#|^\x60\x60\x60/m)[0];
+  return (section || '').split('\n').filter(line => /^[-*] /.test(line)).slice(0, 3)
+    .map(line => line.slice(2).replaceAll('**', '').replaceAll('\x60', ''))
+    .filter(line => !/https?:|[@<>]|\]\(/i.test(line));
+}
+
+function selectTopics(message, files) {
+  const subjects = message.split('\n').filter(line => !/^Merge pull request|^Screenshots:/i.test(line)).join(' ');
+  const named = topics.filter(topic => topic.title.test(subjects));
+  return named.length ? named : topics.filter(topic => files.some(f => topic.file.test(f.filename)));
+}
+
+function copy(tag, message, body = '', files = []) {
+  const reviewed = [...message.matchAll(/^(?:Announcement|Highlight): (.+)$/gm)].map(m => m[1]);
+  const notes = highlights(body);
+  const title = message.match(/^Release BumbleCD v[\d.]+ with (.+)$/mi)?.[1];
+  const intro = 'BumbleCD ' + tag + ' is out';
+  if (!reviewed.length && !notes.length && title) return plain(intro + ' with ' + title, 780);
+  let paragraphs = reviewed.length ? reviewed : notes;
+  if (!paragraphs.length) paragraphs = selectTopics(message, files).map(topic => topic.text);
+  if (!paragraphs.length) {
+    throw new Error("Add a descriptive Announcement trailer or a What's new section to the release and retry.");
+  }
+  const text = [intro + '.', ...paragraphs.map(line => plain(line, 500))].join('\n\n');
+  if (text.length > 850) throw new Error('Keep the announcement under 850 characters.');
+  return text;
+}
+
+// Leave room for the release link. Use complete sentences on shorter channels.
+function captionFor(channel, text, url) {
+  const limit = { bluesky: 300, mastodon: 500 }[channel] || 1024;
+  const budget = limit - url.length - 2;
+  if (text.length > budget) {
+    const summary = text.split('\n\n').map(p => p.split(/(?<=[.!?])\s+/)[0]).join('\n\n');
+    if (summary.length <= budget && summary.length > 60) {
+      text = summary;
+    } else {
+      const prefix = text.slice(0, budget - 1);
+      const end = Math.max(prefix.lastIndexOf('. '), prefix.lastIndexOf('.\n'), prefix.lastIndexOf('? '));
+      const space = prefix.lastIndexOf(' ');
+      const cut = space > 60 ? prefix.slice(0, space) : prefix.replace(/[\uD800-\uDBFF]$/, '');
+      text = end > 60 ? prefix.slice(0, end + 1) : cut.trimEnd() + '…';
+    }
+  }
+  return text + '\n\n' + url;
+}
+
+function screens(message, files = []) {
+  const explicit = message.match(/^Screenshots:[ \t]*(.*)$/m)?.[1];
+  const matched = selectTopics(message, files);
+  const views = matched.length > 2 ? matched.map(t => t.views[0]) : matched.flatMap(t => t.views);
+  const defaults = [...views, 'dashboard', 'monitoring', 'jobs'];
+  const names = explicit !== undefined
+    ? explicit.split(',').map(s => s.trim())
+    : [...new Set(defaults)].slice(0, 3);
+  if (names.length !== 3 || new Set(names).size !== 3 || names.some(n => !Object.hasOwn(screenLabels, n))) {
     throw new Error('Pick three different release screenshots.');
   }
   return names.join(',');
@@ -68,22 +160,19 @@ async function plan({ github, context, core, config }) {
     }
   }
   const message = commit.commit.message.replaceAll('\r', '');
-  const text = copy(tag, message);
+  const text = copy(tag, message, release.body, commit.files);
+  const override = manual && payload.inputs.screenshots?.trim();
+  const selection = override ? 'Screenshots: ' + override : [message, ...highlights(release.body)].join('\n');
+  const media = screens(selection, commit.files);
   const url = 'https://github.com/' + repository + '/releases/tag/' + tag;
-  // A mistake in the PDF selection must not suppress the text destinations.
-  let media = '';
-  if (selected.includes('linkedin')) {
-    try {
-      media = screens(message);
-    } catch (error) {
-      core.warning(error.message);
-    }
-  }
   for (const [name, value] of Object.entries({
+    social: JSON.stringify(selected.filter(c => c !== 'discussions')),
     channels: JSON.stringify(selected), tag, sha, preview: String(preview), text, url, media,
   })) core.setOutput(name, value);
-  await core.summary.addHeading((preview ? 'Preview ' : 'Announce ') + tag)
-    .addRaw(selected.join(', '), true).addCodeBlock(text + '\n\n' + url).write();
+  core.summary.addHeading((preview ? 'Preview ' : 'Announce ') + tag)
+    .addRaw('Screenshots: ' + media, true);
+  for (const channel of selected) core.summary.addHeading(channel, 3).addCodeBlock(captionFor(channel, text, url));
+  await core.summary.write();
 }
 
-module.exports = { plan, verifiedRun, copy, screens, destinations };
+module.exports = { plan, verifiedRun, copy, screens, destinations, captionFor, screenLabels };
