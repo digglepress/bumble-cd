@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { plan, destinations, copy, screens } = require('./announcement-plan.cjs');
+const { plan, destinations, copy, screens, captionFor } = require('./announcement-plan.cjs');
 const { announce } = require('./announce.cjs');
 const { DeliveryError, publishers } = require('./announcement-publishers.cjs');
 
@@ -35,8 +35,8 @@ test('automatic plan requires a trusted run for this published release', async (
   const f = fixture();
   await plan(f);
   assert.deepEqual(f.results, {
-    channels: '["linkedin","discord"]', preview: 'false', tag, url, sha: 'sha',
-    text: 'BumbleCD v1.0.41 is out with automatic swap.', media: 'dashboard,monitoring,jobs',
+    social: '["linkedin","discord"]', channels: '["linkedin","discord"]', preview: 'false', tag, url, sha: 'sha',
+    text: 'BumbleCD v1.0.41 is out with automatic swap.', media: 'servers,dashboard,monitoring',
   });
   for (const change of [
     { event: 'pull_request' }, { head_repository: { full_name: 'fork/bumble-cd' } },
@@ -78,28 +78,63 @@ test('manual dry run is the default, live replay requires an enabled channel and
   assert.equal(f.results.channels, '["discord"]');
 });
 
-test('invalid screenshots fail closed for LinkedIn without losing text destinations', async () => {
+test('a networking promotion selects the walkthrough and excludes unrelated commit details', async () => {
   const f = fixture();
-  const warnings = [];
-  f.core.warning = warning => warnings.push(warning);
+  f.config = 'discussions';
   f.github.rest.repos.getCommit = async () => ({
-    data: { sha: 'sha', commit: { message: 'Screenshots: jobs,dashboard,../private' } },
+    data: { sha: 'sha', commit: { message: 'Merge pull request #34 from digglepress/testing\nPromote Swarm networking, control-plane upgrade improvements and README backlink to main' } },
   });
   await plan(f);
-  assert.equal(warnings.length, 1);
-  assert.equal(f.results.media, '');
-  assert.equal(f.results.channels, '["linkedin","discord"]');
+  assert.equal(f.results.media, 'networks,attachment,upgrades');
+  assert.match(f.results.text, /email worker/);
+  assert.match(f.results.text, /unsaved settings/);
+  assert.doesNotMatch(f.results.text, /README|#34/);
+  assert.equal(f.results.social, '[]');
+  const short = captionFor('bluesky', f.results.text, url);
+  assert.match(short, /Swarm network/);
+  assert.match(short, /Upgrade button/);
+  assert.ok(short.length <= 300);
+  assert.equal(screens('Promote testing', [{ filename: 'apps/core/upgrades.py' }]), 'upgrades,dashboard,monitoring');
+});
+
+test('reviewed highlights override topics and installation instructions stay out of the copy', () => {
+  const notes = "### What's new\n\n- **Connect networks** across projects.\n- Check updates.\n\n### Installation\ncurl -fsSL install.sh";
+  assert.equal(copy(tag, 'Promote testing', notes),
+    'BumbleCD v1.0.41 is out.\n\nConnect networks across projects.\n\nCheck updates.');
+  assert.equal(copy(tag, 'Announcement: One change\nHighlight: Another change', notes),
+    'BumbleCD v1.0.41 is out.\n\nOne change.\n\nAnother change.');
+  assert.throws(() => copy(tag, 'Promote testing', '## Install\ncurl -fsSL'), /descriptive/);
+  for (const channel of ['mastodon', 'bluesky']) {
+    const short = captionFor(channel, 'Keep your settings. '.repeat(35), url);
+    assert.ok(short.endsWith('settings.\n\n' + url));
+    assert.ok(short.length <= (channel === 'bluesky' ? 300 : 500));
+  }
+});
+
+test('invalid screenshots stop the plan and manual previews can replace the selection', async () => {
+  const f = fixture();
+  f.github.rest.repos.getCommit = async () => ({
+    data: { sha: 'sha', commit: { message: 'Announcement: Try our new views\nScreenshots: jobs,dashboard,../private' } },
+  });
+  await assert.rejects(plan(f), /screenshots/);
+  assert.deepEqual(f.results, {});
+  f.context.eventName = 'workflow_dispatch';
+  f.context.payload.inputs = { tag, channel: 'discord', screenshots: 'networks,attachment,upgrades' };
+  await plan(f);
+  assert.equal(f.results.preview, 'true');
+  assert.equal(f.results.media, 'networks,attachment,upgrades');
 });
 
 test('rejects unknown destinations, invalid screenshot paths and unsafe manual copy', () => {
   assert.deepEqual(destinations('mastodon, discord, mastodon', 'all', false), ['mastodon', 'discord']);
   assert.throws(() => destinations('telegram,x', 'all', false));
   assert.throws(() => destinations('', 'all', false));
-  assert.equal(copy(tag, 'private details\nAnnouncement: Save time on backups'), 'BumbleCD v1.0.41 is out. Save time on backups.');
-  assert.equal(copy(tag, 'an unrelated commit'), 'BumbleCD v1.0.41 is out.');
+  assert.equal(copy(tag, 'private details\nAnnouncement: Save time on backups'), 'BumbleCD v1.0.41 is out.\n\nSave time on backups.');
+  assert.throws(() => copy(tag, 'an unrelated commit'), /descriptive/);
   assert.throws(() => copy(tag, 'Announcement: Ping @everyone'));
-  assert.throws(() => copy(tag, 'Announcement: ' + 'x'.repeat(212)));
+  assert.throws(() => copy(tag, 'Announcement: ' + 'x'.repeat(501)));
   assert.equal(screens('Screenshots: servers, dashboard, jobs'), 'servers,dashboard,jobs');
+  assert.throws(() => screens('Screenshots: '));
   assert.throws(() => screens('Screenshots: jobs,jobs,dashboard'));
   assert.throws(() => screens('Screenshots: jobs,dashboard,../private'));
 });
@@ -110,13 +145,15 @@ function provider(responses) {
   return {
     tag, url, repo, caption: 'Café 🐝 ' + tag + '\n\n' + url, requests, waits,
     env: {
+      SCREENS: 'networks,attachment,upgrades',
       BLUESKY_IDENTIFIER: 'demo.example', BLUESKY_APP_PASSWORD: 'test',
       LINKEDIN_AUTHOR: 'urn:li:person:123', LINKEDIN_TOKEN: 'test', MASTODON_TOKEN: 'test',
       MASTODON_SERVER: 'https://social.example', TELEGRAM_BOT_TOKEN: 'bot-secret',
       TELEGRAM_CHAT_ID: '@demo', DISCORD_WEBHOOK: 'https://discord.com/api/webhooks/123/secret',
     },
     wait: async ms => waits.push(ms),
-    readFile: async () => Buffer.from('%PDF-1.3'),
+    readFile: async path => path.endsWith('.pdf') ? Buffer.from('%PDF-1.3')
+      : Buffer.from('89504e470d0a1a0a0000000d4948445200000f0000000870', 'hex'),
     fetch: async (uri, options) => {
       requests.push({ uri, ...options });
       const response = responses.shift();
@@ -152,38 +189,77 @@ test('LinkedIn registers, uploads and waits for one document before making one p
   assert.equal(failed.requests.length, 3);
 });
 
-test('Bluesky uses UTF-8 offsets for the release link', async () => {
-  const ctx = provider([Response.json({ did: 'did:plc:test', accessJwt: 'access' }), Response.json({ uri: 'at://post' })]);
+test('Bluesky embeds three images with alt text and uses UTF-8 offsets for the link', async () => {
+  const ctx = provider([Response.json({ did: 'did:plc:test', accessJwt: 'access' }),
+    ...[1, 2, 3].map(ref => Response.json({ blob: { ref } })), Response.json({ uri: 'at://post' })]);
   await publishers.bluesky(ctx);
-  const { record } = JSON.parse(ctx.requests[1].body);
+  const { record } = JSON.parse(ctx.requests[4].body);
+  assert.equal(ctx.requests[1].headers['Content-Type'], 'image/png');
+  assert.deepEqual(record.embed.images.map(i => i.image.ref), [1, 2, 3]);
+  assert.match(record.embed.images[1].alt, /storefront/);
   const { index } = record.facets[0];
   assert.equal(Buffer.from(record.text).subarray(index.byteStart, index.byteEnd).toString(), url);
   assert.equal(ctx.requests[1].headers.Authorization, 'Bearer access');
 });
 
-test('Mastodon sets the tag idempotency key and respects rate limits', async () => {
-  const ctx = provider([new Response('', { status: 429, headers: { 'retry-after': '2' } }), Response.json({ id: '1' })]);
+test('Mastodon waits for processing, respects rate limits and attaches all images', async () => {
+  const ctx = provider([new Response('', { status: 429, headers: { 'retry-after': '2' } }),
+    Response.json({ id: '1', url: null }, {status: 202}), new Response(null, { status: 206 }),
+    ...['1', '2', '3'].map(id => Response.json({ id, url: 'https://example.org/' + id })),
+    Response.json({ id: 'post', media_attachments: [{}, {}, {}] })]);
   await publishers.mastodon(ctx);
-  assert.deepEqual(ctx.waits, [2000]);
-  assert.equal(ctx.requests[1].headers['Idempotency-Key'], 'bumblecd-' + tag);
-  assert.equal(JSON.parse(ctx.requests[1].body).status, ctx.caption);
+  assert.deepEqual(ctx.waits, [2000, 2000, 2000]);
+  assert.equal(ctx.requests[2].method, 'GET');
+  const post = ctx.requests.at(-1);
+  assert.equal(post.headers['Idempotency-Key'], 'bumblecd-' + tag);
+  assert.deepEqual(JSON.parse(post.body).media_ids, ['1', '2', '3']);
   ctx.env.MASTODON_SERVER = 'http://example.com';
   await assert.rejects(publishers.mastodon(ctx), /HTTPS/);
 });
 
-test('Discord requests a receipt and disables mentions, Telegram sends plain text to the configured channel', async () => {
-  const ctx = provider([Response.json({ id: 'message' }), Response.json({ ok: true, result: { message_id: 123 } })]);
+test('Discord sends three PNGs without mentions, Telegram sends one captioned album', async () => {
+  const ctx = provider([Response.json({ id: 'message', attachments: [{}, {}, {}] }),
+    Response.json({ ok: true, result: [1,2,3].map(message_id => ({ message_id })) })]);
   await publishers.discord(ctx);
   assert.match(ctx.requests[0].uri, /wait=true/);
-  assert.deepEqual(JSON.parse(ctx.requests[0].body).allowed_mentions.parse, []);
+  const data = JSON.parse(ctx.requests[0].body.get('payload_json'));
+  assert.deepEqual(data.allowed_mentions.parse, []);
+  assert.equal(data.content, ctx.caption);
+  assert.equal(data.attachments.length, 3);
+  for (const { id, filename } of data.attachments) {
+    assert.equal(ctx.requests[0].body.get('files[' + id + ']').name, filename);
+  }
   await publishers.telegram(ctx);
-  assert.deepEqual(JSON.parse(ctx.requests[1].body), { chat_id: '@demo', text: ctx.caption });
+  assert.match(ctx.requests[1].uri, /sendMediaGroup$/);
+  const form = ctx.requests[1].body;
+  assert.equal(form.get('chat_id'), '@demo');
+  const album = JSON.parse(form.get('media'));
+  assert.deepEqual(album.map(item => item.caption), [ctx.caption, undefined, undefined]);
+  for (const item of album) assert.equal(form.get(item.media.slice(9)).type, 'image/png');
+});
+
+test('invalid media prevents a send, incomplete publication receipts require manual review', async () => {
+  const ctx = provider([Response.json({ id: 'partial', attachments: [] })]);
+  await assert.rejects(publishers.discord({ ...ctx, readFile: async () => Buffer.from('broken') }), /3840/);
+  assert.equal(ctx.requests.length, 0);
+  await assert.rejects(publishers.discord(ctx), err => err.uncertain);
 });
 
 test('GitHub Discussions resolves the category and submits a single versioned discussion', async () => {
   const ctx = provider([]);
   const calls = [];
-  ctx.github = { graphql: async (query, variables) => {
+  const assets = [];
+  const repos = {
+    getReleaseByTag: async () => ({ data: { id: 12, assets } }),
+    uploadReleaseAsset: async ({ name, data, release_id }) => {
+      assert.equal(release_id, 12);
+      const digest = 'sha256:' + require('node:crypto').createHash('sha256').update(data).digest('hex');
+      const asset = { name, digest, state: 'uploaded' };
+      assets.push(asset);
+      return { data: asset };
+    },
+  };
+  ctx.github = { rest: { repos }, graphql: async (query, variables) => {
     calls.push(variables);
     return query.startsWith('query') ? { repository: { id: 'repo', discussionCategory: { id: 'cat' } } }
       : { createDiscussion: { discussion: { id: 'posted' } } };
@@ -193,6 +269,13 @@ test('GitHub Discussions resolves the category and submits a single versioned di
   assert.equal(calls[1].input.categoryId, 'cat');
   assert.equal(calls[1].input.title, 'BumbleCD ' + tag);
   assert.ok(calls[1].input.body.includes(url));
+  assert.equal(assets.length, 3);
+  for (const asset of assets) assert.ok(calls[1].input.body.includes('/releases/download/' + tag + '/' + asset.name));
+  await publishers.discussions(ctx);
+  assert.equal(assets.length, 3);
+  assets[0].digest = 'mismatch';
+  await assert.rejects(publishers.discussions(ctx), /screenshot/);
+  assert.equal(calls.length, 5);
 });
 
 test('never prints webhook or bot credentials, nor retries ambiguous sends', async () => {

@@ -3,7 +3,9 @@ import { signIn } from './session';
 
 // Leave room for headings that wrap under the Linux runner's system fonts.
 const frame = { width: 960, height: 540 };
-const scale = 4;
+const fullViews = ['networks', 'attachment', 'upgrades'];
+const desktop = process.env.ANNOUNCEMENT_SCREENS?.split(',').every(name => fullViews.includes(name));
+const scale = desktop ? 3 : 4;
 
 test.use({
   // Leave space below the navigation to frame the selected panel without scrolling.
@@ -20,7 +22,31 @@ test('capture release screenshots', async ({ page }) => {
   await signIn(page);
 
   const header = page.locator('.wg-page-header');
+  async function networks() {
+    await page.goto('/networks/');
+    await page.getByRole('button', { name: /Inventory.*Staging/ }).click();
+    const attach = page.getByRole('button', { name: 'Attach network', exact: true });
+    await expect(attach).toBeVisible();
+    return attach;
+  }
+
   const views = {
+    networks: async () => [await networks()],
+    attachment: async () => {
+      await (await networks()).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Attach to').selectOption('service');
+      await dialog.getByPlaceholder('Choose a target').click();
+      await page.getByRole('option', { name: /storefront-api/ }).click();
+      await expect(dialog.getByText(/Connectivity changes/)).toBeVisible();
+      return [dialog];
+    },
+    upgrades: async () => {
+      await page.goto('/upgrade/');
+      const updates = page.getByRole('region', { name: 'Control plane updates' });
+      await expect(updates.getByRole('button', { name: 'Upgrade', exact: true })).toBeVisible();
+      return [updates];
+    },
     dashboard: async () => {
       await page.goto('/');
       await expect(page.getByText('Recent projects', { exact: true })).toBeVisible();
@@ -57,7 +83,7 @@ test('capture release screenshots', async ({ page }) => {
     },
   } satisfies Record<string, () => Promise<[Locator, Locator?]>>;
 
-  async function capture(path: string, [first, last = first]: [Locator, Locator?]) {
+  async function capture(path: string, full: boolean, [first, last = first]: [Locator, Locator?]) {
     const html = page.locator('html');
     await expect(html).toHaveAttribute('data-theme', 'light');
     await expect(html).toHaveAttribute('data-mantine-color-scheme', 'light');
@@ -65,6 +91,11 @@ test('capture release screenshots', async ({ page }) => {
     await expect(first).toBeVisible();
     await expect(last).toBeVisible();
     await page.mouse.move(0, 0);
+    if (full) {
+      await page.evaluate(async () => { await document.fonts.ready; });
+      await page.screenshot({ path, animations: 'disabled', caret: 'hide', scale: 'device' });
+      return;
+    }
     // Keep adjacent navigation and sections out of the centered crop.
     await first.evaluate(element => { element.style.marginTop = '128px'; });
     await last.evaluate(element => { element.style.marginBottom = '128px'; });
@@ -92,7 +123,11 @@ test('capture release screenshots', async ({ page }) => {
   expect(screens).toHaveLength(3);
   for (const [index, view] of screens.entries()) {
     expect(Object.hasOwn(views, view)).toBe(true);
+    const full = fullViews.includes(view);
+    await page.setViewportSize(desktop
+      ? { width: 1280, height: 720 }
+      : { width: frame.width, height: full ? frame.height : frame.height * 3 });
     const panels = await views[view as keyof typeof views]();
-    await capture(directory + '/' + (index + 1) + '.png', panels);
+    await capture(directory + '/' + (index + 1) + '.png', full, panels);
   }
 });
