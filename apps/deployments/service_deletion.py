@@ -6,6 +6,7 @@ import time
 from contextlib import ExitStack
 
 from apps.core.orchestration import get_orchestrator
+from apps.deployments import workloads
 from apps.deployments.models import Application, Deployment
 from apps.deployments.services import DeploymentError, owned_service, service_name
 from apps.servers.models import Server
@@ -92,6 +93,11 @@ def delete_service(job, *, log, on_removed=None):
                     raise DeploymentError(f"Could not verify Docker access on {node.hostname}.") from exc
                 remotes.append((node, executor))
 
+        runtime = getattr(app, "runtime", None)
+        if runtime and runtime.applied:
+            if service and not runtime.stopped:
+                workloads.before_stop(orchestrator, job, runtime.applied)
+            workloads.remove(orchestrator, runtime.applied)
         if service:
             orchestrator.remove_service(service.id)
             log("Swarm service removed.")

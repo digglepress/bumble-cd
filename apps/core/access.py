@@ -101,7 +101,7 @@ def has_permission(user, codename: str) -> bool:
     access = member_access(user)
     if is_owner(user):
         return True
-    if access is None and codename in {"environments.policy", "servers.labels", "services.scale", "services.manage_jobs"}:
+    if access is None and codename in {"environments.policy", "servers.labels", "services.scale", "services.manage_jobs", "services.manage_workload"}:
         return False
     if access is None and codename.startswith(("resources.", "stacks.", "networks.")):
         return False

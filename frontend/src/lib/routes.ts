@@ -83,6 +83,7 @@ const screenTitles: Record<Bootstrap['screen'], string> = {
   operations: 'Operations',
   monitoring: 'Monitoring',
   jobs: 'Jobs',
+  workload: 'Workload',
   scaling: 'Scaling',
   servers: 'Servers',
   terminal: 'Terminal',

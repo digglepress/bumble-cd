@@ -12,7 +12,7 @@ from django.conf import settings
 from apps.core.logs import deployment_log_path
 from apps.core.models import DeploymentPolicy
 from apps.core.orchestration import get_orchestrator
-from apps.deployments import networking, shared
+from apps.deployments import networking, shared, workloads
 from apps.deployments.build_logs import run_build
 from apps.deployments.database_templates import DATABASE_TEMPLATES, managed_environment
 from apps.deployments.docker_settings import relative_path
@@ -68,6 +68,7 @@ def snapshot(app):
     domains = list(app.domains.all())
     return {
         **{key: getattr(app, key) for key in DEPLOY_FIELDS},
+        **({"workload": app.workload} if app.workload else {}),
         **shared.capture(app),
         "service_name": service_name(app),
         "network": network_name(app.scope),
@@ -352,19 +353,33 @@ def deploy(deployment, *, resolved_image=None, on_converge=None, on_progress=Non
         secret = spec.secrets[0].name
         if not orchestrator.has_secret(secret):
             orchestrator.create_secret(secret, garage_config(values["environment"]).encode(), labels={"bumblecd.app-id":str(deployment.application_id)})
-    if existing:
-        if (existing.mode == "global") != spec.global_mode:
-            raise DeploymentError("Swarm cannot change workload mode in place.")
-        service_id = existing.id
-        orchestrator.update_service(service_id, spec, force=True)
+    if existing and (existing.mode == "global") != spec.global_mode:
+        raise DeploymentError("Swarm cannot change workload mode in place.")
+
+    def update():
+        if existing:
+            service_id = existing.id
+            orchestrator.update_service(service_id, spec, force=True)
+        else:
+            service_id = orchestrator.create_service(spec)
+        if on_converge:
+            on_converge()
+        _await_convergence(
+            orchestrator, service_id, None if spec.global_mode else spec.replicas, updating=bool(existing) and not changed_networks,
+            on_progress=on_progress, deployment=deployment, spec=spec,
+        )
+
+    runtime = getattr(deployment.application, "runtime", None)
+    previous = runtime.applied if runtime and not runtime.stopped else None
+    if create_only:
+        # Reconciliation must never replay migration commands.
+        workloads.check_dependencies(deployment, orchestrator)
+        update()
+    elif values.get("workload") or workloads.companions(previous):
+        workloads.rollout(orchestrator, deployment, spec, previous, update,
+                          existing=existing, changed_networks=changed_networks)
     else:
-        service_id = orchestrator.create_service(spec)
-    if on_converge:
-        on_converge()
-    _await_convergence(
-        orchestrator, service_id, None if spec.global_mode else spec.replicas, updating=bool(existing) and not changed_networks,
-        on_progress=on_progress, deployment=deployment, spec=spec,
-    )
+        update()
     return image
 
 
@@ -529,6 +544,9 @@ def rollback(app, *, on_progress=None):
         raise DeploymentError("No Swarm service to roll back.")
     previous = orchestrator.previous_service_labels(service.id)
     target = _applied_job(app, previous)
+    current = _applied_job(app, service.labels)
+    if any(job and job.spec.get("workload") for job in (current, target)):
+        raise DeploymentError("Select a recorded deployment to roll back the entire workload.")
     spec = make_spec(target, target.image) if target else None
     if not app.scope.private_network and len(service.previous_network_ids) > 1:
         raise DeploymentError("The previous service used shared overlays. Redeploy a recorded revision instead.")

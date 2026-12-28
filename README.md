@@ -352,6 +352,7 @@ For an existing installation, apply the matching database migrations and refresh
 | Recover unhealthy services | [Recovery policy and probes](#service-recovery-and-advanced-health-checks) |
 | Isolate environments and manage capacity | [Networking](#environment-networking) and [scheduling](#scheduling-and-quotas) |
 | Run commands on a schedule | [Jobs](#one-off-and-scheduled-jobs) |
+| Deploy a worker alongside an API or run migrations before rollout | [Multi-container workloads](#multi-container-workloads) |
 | Scale with load | [Monitoring and scaling](#monitoring-and-replica-scaling) |
 | Run one task per node | [Global workloads](#global-workloads-and-deployment-order) |
 | Share settings, move volumes or stage a release | [Operations for Owners](#operations-for-owners) |
@@ -464,6 +465,40 @@ Access works **in both directions on every listening port**. Joining Prohub / St
 For example, three replicas limited to 256 MiB each count as 768 MiB. BumbleCD charges the largest saved, queued or running allocation per service. A smaller draft frees running capacity only after rollout or stop. Saved services still count when stopped. Stack plans check the entire batch. Named volume quotas exclude disk bytes, bind mounts and detached volumes.
 
 Owners can delegate **Manage environment policies** or **Manage node labels** with the corresponding project or server view permission.
+
+### Multi-container workloads
+
+Open **Workload** on a Git or Docker image service. Save the configuration, then
+redeploy the service. Saving a draft leaves the current deployment running.
+Owners have access. Other staff members need `services.manage_workload`,
+`services.view`, `services.change_configuration` and `services.use_terminal`.
+
+For example, to deploy a Django API with a worker, add PostgreSQL as a **Healthy**
+dependency. Add an init step with `python manage.py migrate` and a companion
+with `celery -A config worker`. Leave both image fields empty to use the API's
+image. Enable environment inheritance only if these commands should have access
+to all the API's runtime variables, including credentials.
+
+| Phase | Behaviour |
+| --- | --- |
+| Dependencies | Wait for each selected service in this environment to be running or healthy. Healthy requires converged replicas and a recent health report. Deploy dependencies separately. BumbleCD rejects cycles. |
+| Init and pre-deploy | Run each command in order in its own temporary Swarm task, once per deployment. Choose a timeout and whether to abort or continue on command failure. |
+| Companions | Start long-running Swarm services with their own limits and replica counts. Each must converge before the primary rolls out. |
+| Post-deploy | Run after the primary converges. An abort triggers recovery of the previous group when safe. Check deployment events if Swarm cannot confirm rollback. |
+| Pre-stop | Run the applied revision's commands before an explicit stop or deletion. Redeploy to start a stopped group. |
+| Rollback | Use the recorded target's rollback hooks in place of init and pre-deploy, then restore its companions and primary and run its post-deploy checks. |
+
+Use the DNS address shown under **Workload** to reach a companion on the home
+overlay. Swarm schedules containers independently, so they may run on different
+nodes and cannot rely on a shared `localhost`. A retained volume pins placement
+to its storage node and requires a single replica. Check that concurrent writes
+are safe before sharing a volume. Companions have no public routes.
+
+Commands require `/bin/sh`. A blank companion command uses the image default.
+Alternate images must be publicly pullable. Check the deployment log for phase
+outcomes and **Workload** for individual companion logs. Recovery does not
+replay init steps. Rollback cannot undo database migrations or other external
+writes. Use a standard deployment for a group, as staged rollouts are unavailable.
 
 ### One-off and scheduled jobs
 
@@ -891,6 +926,7 @@ The suite checks lab labels, node count, Docker image and loopback binding. It e
 | `npm run test:lab -- --storage-only` | PostgreSQL backups and restores. Append `garage` or `silo` for one provider. |
 | `npm run test:lab -- --replica-failure` | Placement and recovery across two workers |
 | `npm run test:lab -- --jobs-only` | Job output, failure, cancellation, scheduling and cleanup |
+| `npm run test:lab -- --workloads-only` | Dependency readiness, init, hooks, companion DNS, logs, restart and cleanup |
 | `npm run test:lab -- --scaling-only` | Metrics, scale-up, routing and stabilization |
 | `npm run test:lab -- --ops-only` | Retained volumes, multi-service plans, shared files, staged traffic and global workloads |
 

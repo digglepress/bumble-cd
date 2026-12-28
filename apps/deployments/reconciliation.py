@@ -18,7 +18,7 @@ from apps.core.orchestration import get_orchestrator
 from orchestrator.convert import placement_spec, resources_spec
 from orchestrator.errors import OrchestratorError
 
-from . import fleets, jobs, monitoring, readiness, rollouts
+from . import fleets, jobs, monitoring, readiness, rollouts, workloads
 from .domains import DomainError, requested_domains, validate_routing
 from .health import check_tasks, edge_available
 from .models import (
@@ -319,6 +319,8 @@ def reconcile(runtime, engine, live, maintenance):
             previous_replicas=None,
         )
         runtime.previous_replicas = None
+    if workloads.reconcile_companions(runtime, engine, maintenance):
+        return
     if target := autoscale(runtime, set(running)):
         engine.repair_service(
             live, replicas=target, labels=live.labels, limits=live.limits, reservations=live.reservations,
@@ -331,7 +333,7 @@ def reconcile(runtime, engine, live, maintenance):
     )
 
 
-def recover_job(job):
+def recover_job(job, engine=None):
     """Called with the same exclusive file lock held throughout deployment."""
     from .queueing import enqueue_deployment
 
@@ -348,6 +350,8 @@ def recover_job(job):
             )
             enqueue_deployment(job)
         return
+    if engine:
+        workloads.cleanup_interrupted(engine, job)
     message = "Worker interrupted. Check the live service before retrying."
     if rows.update(state=Deployment.State.FAILED, error=message, updated_at=timezone.now()):
         job.state, job.error = Deployment.State.FAILED, message
@@ -386,7 +390,7 @@ def inspect_service(app_id, engine, maintenance):
                 application_id=app_id, state__in=ACTIVE_DEPLOYMENT_STATES
             ).first()
             if active:
-                return recover_job(active)
+                return recover_job(active, engine)
             runtime = (
                 ServiceRuntime.objects.select_related("application__scope", "applied")
                 .filter(application_id=app_id)

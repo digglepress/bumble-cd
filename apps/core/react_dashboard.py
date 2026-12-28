@@ -51,6 +51,7 @@ STAFF_PAGES = {
     "stack_run": ("stacks", None),
     "deployments:networks": ("serviceNetworks", Application),
     "deployments:jobs": ("jobs", Application),
+    "deployments:workload": ("workload", Application),
     "deployments:history": ("history", Application),
     "deployments:logs": ("logs", Application),
     "deployments:tasks": ("containers", Application),
@@ -77,6 +78,7 @@ STAFF_ROUTE_PERMISSIONS = {
     "stack_use": "stacks.use", "stack_run": "stacks.view",
     "deployments:networks": "networks.view",
     "deployments:jobs": "services.manage_jobs",
+    "deployments:workload": "services.manage_workload",
     "deployments:history": "services.view", "deployments:logs": "services.view", "deployments:tasks": "services.view",
     "deployments:variables": "services.view", "deployments:volumes": "services.view",
     "deployments:health_checks": "services.view", "deployments:terminal": "services.use_terminal",
@@ -162,6 +164,7 @@ SERVICE_TABS = [
     ("scaling", "Scaling", "scaling/"),
     ("networks", "Networks", "networks/"),
     ("jobs", "Jobs", "jobs/"),
+    ("workload", "Workload", "workload/"),
     ("configuration", "Configuration", "edit/"),
     ("variables", "Environment variables", "variables/"),
     ("volumes", "Volumes", "volumes/"),
@@ -184,6 +187,7 @@ SERVICE_ROUTE_TAB = {
     "deployments:scaling": "scaling",
     "deployments:networks": "networks",
     "deployments:jobs": "jobs",
+    "deployments:workload": "workload",
     "deployments:tasks": "containers",
     "deployments:variables": "variables",
     "deployments:volumes": "volumes",
@@ -230,6 +234,7 @@ def _service_tabs(application, active, user):
     from apps.deployments.jobs import authorized
     from apps.deployments.resources.access import assigned
     from apps.deployments.resources.actions import actions
+    from apps.deployments.workload_api import authorized as manage_workload
     if application.engine and not assigned(user, application):
         return []
     database = bool(application.database_engine)
@@ -243,6 +248,8 @@ def _service_tabs(application, active, user):
         "terminal": "services.use_terminal", "files": "services.browse_files", "containers": "services.view",
     }
     for key, label, suffix in SERVICE_TABS:
+        if key == "workload" and (application.engine or not manage_workload(user)):
+            continue
         if key == "jobs" and (application.engine or not authorized(user)):
             continue
         if key == "scaling" and (application.engine or application.global_mode or application.volumes):
@@ -323,7 +330,7 @@ def _breadcrumbs(route, kwargs, screen):
             crumbs.append(_crumb("Variables"))
         elif route == "deployments:volumes":
             crumbs.append(_crumb("Volumes"))
-        elif route in {"deployments:monitoring", "deployments:scaling", "deployments:jobs", "deployments:networks"}:
+        elif route in {"deployments:monitoring", "deployments:scaling", "deployments:jobs", "deployments:workload", "deployments:networks"}:
             crumbs.append(_crumb("Networks" if screen == "serviceNetworks" else screen.title()))
         elif route == "deployments:health_checks":
             crumbs.append(_crumb("Health checks"))
@@ -436,6 +443,12 @@ class ReactDashboardMiddleware:
             raise PermissionDenied
         if route in STAFF_ROUTE_PERMISSIONS and not has_permission(request.user, STAFF_ROUTE_PERMISSIONS[route]):
             raise PermissionDenied
+        if route == "deployments:workload":
+            from apps.deployments.workload_api import authorized as manage_workload
+
+            if not manage_workload(request.user):
+                raise PermissionDenied
+            get_object_or_404(Application, pk=kwargs["pk"], database_engine="", template_key="")
         if route == "deployments:jobs":
             from apps.deployments.jobs import authorized
 

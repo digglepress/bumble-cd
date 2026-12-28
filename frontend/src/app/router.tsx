@@ -22,6 +22,7 @@ import { App, Workspace } from './App';
 const Operations = lazy(() => import('@/features/operations/Operations'));
 const Monitoring = lazy(() => import('@/features/monitoring/Monitoring'));
 const Jobs = lazy(() => import('@/features/jobs/Jobs'));
+const Workload = lazy(() => import('@/features/workload/Workload'));
 const Scaling = lazy(() => import('@/features/monitoring/Scaling'));
 const Install = lazy(() => import('@/features/resources/Install'));
 const Networks = lazy(() => import('@/features/networks/Networks'));
@@ -144,6 +145,7 @@ export const routes: RouteObject[] = [{
             { path: 'monitoring', element: <Page component={Monitoring} /> },
             { path: 'networks', element: <Page component={Networks} /> },
             { path: 'jobs', element: <Page component={Jobs} /> },
+            { path: 'workload', element: <Page component={Workload} /> },
             { path: 'scaling', element: <Page component={Scaling} /> },
             { path: 'health-checks', element: <Page component={HealthChecks} /> },
             { path: 'history', element: <Page component={Inspection} /> },

@@ -77,6 +77,7 @@ TEAM_PERMISSIONS = (
     ("services.change_volume", "Change volume", "Update a service mount."),
     ("services.delete_volume", "Delete volume", "Remove a service mount."),
     ("services.manage_jobs", "Manage jobs", "Run and schedule commands in isolated service jobs. Requires terminal access."),
+    ("services.manage_workload", "Manage workloads", "Configure companion containers, lifecycle commands and dependencies. Requires service configuration and terminal access."),
     ("services.scale", "Manage scaling", "Set replica counts and automatic scaling rules for stateless services."),
     ("services.reconcile", "Manage recovery", "Pause, monitor or automatically repair service drift."),
     ("services.change_healthcheck", "Change health check", "Configure service health checks."),
