@@ -25,6 +25,9 @@ def endpoints(labels):
             and name.endswith("@file")
         ):
             route = label.removeprefix("traefik.http.routers.").removesuffix(".service")
+            name = labels.get("bumblecd.backend." + route, name)
+            if not name.endswith("@file"):
+                continue
             yield (
                 name.removesuffix("@file"),
                 labels[f"traefik.http.services.{route}.loadbalancer.server.port"],
@@ -81,7 +84,7 @@ def mirror_routes():
     local = Path(settings.LOCAL_ROUTES_DIR)
     if not settings.READINESS_DIR or not settings.LOCAL_ROUTES_DIR or shared.samefile(local):
         return
-    managed = re.compile(r"(?:service|preview)-[0-9]+\.yml")
+    managed = re.compile(r"(?:service|preview|gateway)-[0-9]+\.yml")
     # iterdir propagates I/O failures. Never withdraw all routes on a failed read.
     sources = {p.name: p for p in shared.iterdir() if managed.fullmatch(p.name)}
     for name, source in sources.items():

@@ -12,6 +12,8 @@ import {
 } from '@/ui';
 import { accessNotice, catalog, networkOption, type Overlay } from './NetworkPicker';
 import styles from './Networks.module.css';
+import { Topology } from './Policies';
+import { Traffic } from './Traffic';
 
 type Scope = 'environment' | 'service';
 type Kind = Scope | 'cluster';
@@ -169,13 +171,15 @@ export function NetworkPanel({ bootstrap, kind }: Props) {
   };
   const controls = <BumbleCDGroup>
     <BumbleCDButton variant="default" onClick={reload}>Refresh</BumbleCDButton>
-    {global && can('create') && <BumbleCDButton onClick={() => setAction({ intent: 'create' })}>Create network</BumbleCDButton>}
+    {global && can('create') && <BumbleCDButton variant="default" onClick={() => setAction({ intent: 'create' })}>Create network</BumbleCDButton>}
     {!global && can('attach_' + kind) && <BumbleCDButton variant="default" onClick={() => scoped('attach')}>Attach network</BumbleCDButton>}
   </BumbleCDGroup>;
 
-  return <BumbleCDStack>
+  return <BumbleCDStack className={styles.networks}>
     {global ? <PageHeader eyebrow="Platform" title="Networks" description="Private Swarm overlays and the services that share them." actions={controls} />
       : <Section title="Networks" hint={service ? 'Direct connections apply only to this service.' : 'Current and future services inherit these connections.'}>{controls}</Section>}
+    {global && <Topology networks={data.networks} csrf={can('policy') ? bootstrap.csrf : undefined} />}
+    {service && data.traffic && (can('balance') || can('gateway')) && <Traffic key={service} path={'services/' + service + '/traffic/'} csrf={bootstrap.csrf} />}
     {global && <BumbleCDTextInput aria-label="Filter networks" placeholder="Filter networks" value={query} onChange={e => search(e.currentTarget.value)} />}
     {data.services.filter(s => ['pending', 'rolling', 'failed'].includes(s.status)).map(s =>
       <BumbleCDAlert key={s.id} color={s.status === 'failed' ? 'red' : 'blue'}>{s.name} · Network update {s.status}. {s.status === 'failed' && 'Check Swarm and reconcile the default network.'}</BumbleCDAlert>)}

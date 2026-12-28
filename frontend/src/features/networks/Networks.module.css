@@ -1,3 +1,46 @@
 .identifier {
   overflow-wrap: anywhere;
 }
+
+.networks :global(.mantine-Accordion-item) {
+  background: var(--wg-surface);
+  border-color: var(--wg-border);
+}
+
+.networks :global(.mantine-Accordion-label) {
+  font-weight: 600;
+}
+
+.members {
+  border-inline-start: 2px solid var(--wg-border-strong);
+  margin-inline-start: var(--mantine-spacing-xs);
+  padding-inline-start: var(--mantine-spacing-md);
+}
+
+.members > * {
+  position: relative;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.members > *::before {
+  content: '';
+  position: absolute;
+  inset-inline-end: 100%;
+  top: 50%;
+  width: var(--mantine-spacing-md);
+  border-top: 1px solid var(--wg-border-strong);
+}
+
+.targets :global(.mantine-Pill-label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.targets :global(.mantine-Pill-root) {
+  flex: 0 0 auto;
+  border-radius: var(--mantine-radius-sm);
+  max-width: 100%;
+  height: auto;
+}

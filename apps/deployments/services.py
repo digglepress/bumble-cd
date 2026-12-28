@@ -246,6 +246,9 @@ def make_spec(deployment, image, registry_auth=None):
     # With startup/liveness enabled the controller owns restart decisions.
     controlled = bool(checks.keys() & {"startup", "liveness"})
     health = None if controlled else values.get("healthcheck")
+    if domains and app.pk:
+        from .traffic import bind
+        bind(labels, app, getattr(app, "traffic", None))
     spec = ServiceSpec(
         global_mode=values.get("global_mode", False),
         name=name, image=image, replicas=1 if managed else values["replicas"], env=environment,
@@ -549,6 +552,11 @@ def rollback(app, *, on_progress=None):
     if not service:
         raise DeploymentError("No Swarm service to roll back.")
     previous = orchestrator.previous_service_labels(service.id)
+    if (getattr(app, "traffic", None) and app.traffic.gateway) or any(
+        key.endswith(".middlewares") and value.startswith("gateway-")
+        for key, value in (previous or {}).items()
+    ):
+        raise DeploymentError("Redeploy a recorded revision to preserve the current API gateway.")
     target = _applied_job(app, previous)
     current = _applied_job(app, service.labels)
     if any(job and job.spec.get("workload") for job in (current, target)):
