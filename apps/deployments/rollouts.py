@@ -39,7 +39,8 @@ def validate(app, values):
     previous = runtime.applied.spec
     for spec in [values, previous]:
         if (
-            spec.get("volumes")
+            spec.get("workload")
+            or spec.get("volumes")
             or spec.get("storage")
             or spec.get("global_mode")
             or spec.get("domain_options")
@@ -50,7 +51,7 @@ def validate(app, values):
             )
         ):
             raise PolicyError(
-                "Use replicated services with unchanged root domains, port and network, without mounts or command probes."
+                "Use replicated services with unchanged root domains, port and network, without mounts, workload steps or command probes."
             )
 
 

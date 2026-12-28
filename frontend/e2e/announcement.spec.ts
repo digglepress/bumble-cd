@@ -3,7 +3,7 @@ import { signIn } from './session';
 
 // Leave room for headings that wrap under the Linux runner's system fonts.
 const frame = { width: 960, height: 540 };
-const fullViews = ['networks', 'attachment', 'upgrades'];
+const fullViews = ['networks', 'attachment', 'upgrades', 'dependencies', 'init', 'companion'];
 const desktop = process.env.ANNOUNCEMENT_SCREENS?.split(',').every(name => fullViews.includes(name));
 const scale = desktop ? 3 : 4;
 
@@ -30,7 +30,29 @@ test('capture release screenshots', async ({ page }) => {
     return attach;
   }
 
+  async function workload(phase?: 'init' | 'companion'): Promise<[Locator]> {
+    await page.goto('/apps/1/workload/');
+    await page.getByLabel('Add dependency').selectOption({ label: 'demo-database' });
+    const dependency = page.getByLabel('Condition for demo-database');
+    await expect(dependency).toHaveValue('healthy');
+    if (!phase) return [dependency];
+    await page.getByLabel('Step type').selectOption(phase);
+    await page.getByRole('button', { name: 'Add step' }).click();
+    const init = phase === 'init';
+    await page.getByRole('textbox', { name: /^Name/ }).fill(init ? 'check-postgres' : 'cache');
+    await page.getByLabel('Container image').fill(init ? 'postgres:17' : 'redis:8-alpine');
+    await page.getByRole('textbox', { name: /^Command/ }).fill(
+      init ? 'pg_isready -h demo-database -p 5432' : 'redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru'
+    );
+    const editor = page.getByRole('region', { name: 'Containers and hooks' });
+    await editor.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 106));
+    return [editor];
+  }
+
   const views = {
+    dependencies: () => workload(),
+    init: () => workload('init'),
+    companion: () => workload('companion'),
     networks: async () => [await networks()],
     attachment: async () => {
       await (await networks()).click();

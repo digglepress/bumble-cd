@@ -15,6 +15,9 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ### Added
 
+- Git and Docker image services can now deploy companion containers, run
+  ordered init steps and lifecycle hooks, and wait for services in the same
+  environment. The **Workload** tab shows companion status, DNS names and logs.
 - The installer enables 1 GiB of persistent swap on 1 GiB managers that have
   no swap configured. Existing swap files, partitions and boot entries are preserved.
 - Continuous reconciliation compares running Swarm services with their last
