@@ -30,7 +30,14 @@ def queue_deployment(app, operation, *, target=None) -> Deployment:
     return job
 
 
-def create_deployment(app, operation, *, target=None, resolved_revision=None) -> Deployment:
+def create_deployment(
+    app, operation, *, target=None, resolved_revision=None, stateful_group=None
+) -> Deployment:
+    member = getattr(app, "stateful_member", None)
+    if member and member.group_id != stateful_group:
+        raise DeploymentConflict(
+            "Use Operations → Stateful to start, redeploy or stop this replica in order."
+        )
     # Historical builds inherit the destination network, never a retired shared network.
     revision = None
     if not target and operation in {Deployment.Operation.DEPLOY, Deployment.Operation.NO_CACHE} and app.git_branch:

@@ -399,12 +399,24 @@ class ApplicationForm(StyledForm, HealthcheckFields, forms.ModelForm):
 
     def clean_slug(self):
         slug = self.cleaned_data["slug"]
+        if (
+            self.instance.pk
+            and hasattr(self.instance, "stateful_member")
+            and slug != self.instance.slug
+        ):
+            raise forms.ValidationError("Replica names belong to the stateful set.")
         if self.scope.services.filter(slug=slug).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError("A service with this name already exists in this environment.")
         return slug
 
     def clean(self):
         values = super().clean()
+        if (
+            self.instance.pk
+            and hasattr(self.instance, "stateful_member")
+            and (values.get("global_mode") or values.get("replicas") != 1)
+        ):
+            raise forms.ValidationError("Change replica counts in Operations → Stateful.")
         if self.instance.pk and self.instance.global_mode != values.get("global_mode", False) and self.instance.deployments.exists():
             self.add_error("global_mode", "Create a separate service to change the workload mode.")
         if values.get("global_mode") and (self.scope.max_cpu_millicores is not None or self.scope.max_memory_mb is not None):

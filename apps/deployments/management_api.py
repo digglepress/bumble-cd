@@ -508,6 +508,8 @@ class Volumes(StaffView):
 
     def post(self, request, pk):
         app = get_object_or_404(Application, pk=pk)
+        if hasattr(app, "stateful_member"):
+            return Response({"error": "Manage this replica's disk in Operations → Volumes."}, status=400)
         if not isinstance(request.data, dict) or request.data.get("version") != app.updated_at.isoformat():
             return Response({"error": "The service changed. Reload and review the latest mounts."}, status=409)
         rows = request.data.get("mounts", [])

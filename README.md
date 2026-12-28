@@ -574,6 +574,44 @@ takes effect on the next deployment. Earlier deployment snapshots and Swarm
 secret versions can still be needed for rollback. Revoke retired credentials
 at the issuing system.
 
+#### Stateful workloads
+
+Choose a workload according to how it should run.
+
+| Workload | Where to configure it | Behaviour |
+| --- | --- | --- |
+| Stateless | Add a resource → Git or Docker image | Interchangeable replicas with a shared configuration |
+| Stateful | Add a resource → Create stateful set, or Operations → Stateful | One private DNS name and retained disk per replica |
+| Global | Service placement → Global mode | One task per eligible node |
+| Job | Jobs | Run once and inspect the result |
+| Scheduled job | Jobs → schedule | Run on a recurring schedule |
+
+Owners can create an image-based set in a private environment. Choose an
+image and registry, port, storage class, mount path and per-member limits.
+Select a node or spread placement across active nodes. Remote nodes need
+administrative SSH access with a pinned host key. Install the selected
+storage driver on each eligible node before provisioning.
+
+For example, a set named `index` with three members creates `index-0`,
+`index-1` and `index-2`. Each receives `BUMBLECD_REPLICA_NAME` and
+`BUMBLECD_REPLICA_ORDINAL`. The controller waits for a fresh healthy report
+before advancing to the next member. Configure a health check that can pass
+before later members start. A check that requires the entire cluster to be
+present will block the first rollout.
+
+Use **Apply replica count** to scale down from the highest ordinal or to
+resume from the lowest. Zero stops the entire set. Stopped members retain
+their service records, quota charges and original disks. New ordinals use
+the original template. **Redeploy in order** applies the saved settings
+of each active member. Review a failed deployment or retry a failed disk
+in **Volumes**, then reapply the count. For a failed update use **Redeploy
+in order**. To manage members independently, stop the set and confirm
+**Ungroup services**. This keeps services and storage intact.
+
+Each member starts with its own data. Set up the database engine's replication
+and quorum separately before using the set for high availability. Plan
+membership changes in the database before reducing the replica count.
+
 #### Volumes
 
 Create a retained volume on a ready node. Attach it at an unused absolute
@@ -600,6 +638,70 @@ generated volume name. Configure the same profiles on all managers.
 ```dotenv
 BUMBLECD_VOLUME_PROFILES='{"team-nfs":{"driver":"local","options":{"type":"nfs","o":"addr=192.0.2.12,rw","device":":/team/{volume}"}}}'
 ```
+
+Storage classes can map a friendly name to an installed Ceph, LINSTOR or
+GlusterFS-compatible Docker volume plugin. Use the driver name and option
+keys required by the installed plugin. The example below illustrates a driver
+that accepts a unique disk name and a size in GiB. Replace the example
+driver and options with your installation's values.
+
+```dotenv
+BUMBLECD_VOLUME_PROFILES='{"fast":{"backend":"Ceph","driver":"example-rbd","options":{"name":"{volume}","size":"{size_gib}G"}}}'
+```
+
+- **Check usage hourly** opts a volume into read-only scans. The two
+  measurements are the directory's disk usage and its filesystem capacity.
+  Shared filesystems may report the size of the entire filesystem.
+- A `{size_gib}` option enables the size field and offline **Expand volume**.
+  Provisioning creates the requested disk through Docker. Expansion copies
+  a verified snapshot to a larger disk and retains the original. Budget
+  space for both disks and the archive.
+- **Create snapshot** optionally copies the local archive to a configured
+  S3 connection. Keep the control-plane database and its keys backed up.
+  They contain the snapshot metadata, checksum and destination.
+- **Restore to new volume** creates a detached copy. **Recover attached
+  volume** switches a stopped service to the restored copy, retaining the
+  previous disk. If the local archive is missing, BumbleCD downloads the
+  recorded S3 object. A checksum mismatch aborts the operation. Restart
+  the set or redeploy the service and verify the data before resuming writes.
+
+#### Database high availability
+
+**Operations → Database HA** lets Owners inspect existing clusters from a
+trusted administration container. Provision replication, clients, credentials
+and network access with the engine's own tools. BumbleCD does not bootstrap
+a database cluster or initiate automatic elections. Existing databases remain
+unchanged when the dashboard is upgraded.
+
+1. Run an administration client on a registered node. Add the Docker label
+   `bumblecd.cluster-client=orders` for a profile named `orders`. Use a dedicated
+   container with the required CLI and its credential store or mounted client
+   configuration. Keep credentials out of the profile and command line.
+2. Set `BUMBLECD_DATABASE_CLUSTERS` on the web and worker processes. Supply
+   the Swarm node ID and the local client container name. Use lowercase
+   profile names with digits and hyphens. For example, a Patroni client
+   configured for the `orders` cluster can be registered with
+
+   ```dotenv
+   BUMBLECD_DATABASE_CLUSTERS='{"orders":{"engine":"postgres","node":"SWARM_NODE_ID","container":"orders-admin","cluster":"orders"}}'
+   ```
+
+3. Click **Inspect cluster** to check roles, replication status and lag where
+   available. Profiles start read-only. After testing, add `"allow_changes":true`
+   to an individual profile to enable supported operations. Confirm the member
+   and cluster before proceeding. The worker checks client identity, report
+   age (90 seconds), topology and action eligibility again before execution.
+   Inspect again to verify the eventual result. A failed or timed-out command
+   may have reached the engine. Check its status before retrying.
+
+| Engine and client | Additional profile fields | Operations |
+| --- | --- | --- |
+| `postgres` · [Patroni](https://patroni.readthedocs.io/en/latest/patronictl.html) | `cluster` | Inspect streaming replicas and switch to a streaming candidate reporting zero lag with a running leader |
+| `mysql` · [MySQL Shell](https://dev.mysql.com/doc/mysql-shell/8.4/en/mysql-innodb-cluster-working-with-cluster.html) | `uri`, optional `rejoin` list of member addresses | Inspect InnoDB Cluster, promote an online secondary or rejoin an explicitly listed offline member |
+| `mariadb` · [Galera](https://mariadb.com/docs/galera-cluster/high-availability/monitoring-mariadb-galera-cluster) | `hosts` array | Inspect primary-component membership, readiness, synchronization and queue depth |
+| `redis` · [Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/) | `host`, optional `port` (26379), `cluster` monitored name | Inspect replicas and request a Sentinel-selected failover after a quorum check |
+| `mongodb` · [mongosh](https://www.mongodb.com/docs/manual/reference/command/replSetStepDown/) | Credential-free seed `uri` | Inspect members and request a non-forced primary step-down |
+| `clickhouse` · [ClickHouse client](https://clickhouse.com/docs/sql-reference/statements/system) | `hosts` array | Inspect replicated tables, Keeper sessions and queues, or request replica synchronization |
 
 #### Stack plans and Git sync
 
@@ -929,6 +1031,8 @@ The suite checks lab labels, node count, Docker image and loopback binding. It e
 | `npm run test:lab -- --workloads-only` | Dependency readiness, init, hooks, companion DNS, logs, restart and cleanup |
 | `npm run test:lab -- --scaling-only` | Metrics, scale-up, routing and stabilization |
 | `npm run test:lab -- --ops-only` | Retained volumes, multi-service plans, shared files, staged traffic and global workloads |
+| `npm run test:lab -- --stateful-only` | Two ordered members pinned to the lab manager, disk usage, snapshot, isolated data and restart |
+| `npm run test:lab -- --sentinel-only` | Disposable Redis primary, replica and Sentinel, with failover and a health check after the election |
 
 ### Engine and Kubernetes integration tests
 

@@ -1,13 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 
 import { errorDescription, request, useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
 import {
   ConfirmDialog, ErrorState, FormFieldGrid, LoadingState, PageHeader, Section, StatusBadge,
-  BumbleCDAlert, BumbleCDButton, BumbleCDCard, BumbleCDCheckbox, BumbleCDGroup, BumbleCDNativeSelect,
+  BumbleCDAlert, BumbleCDButton, BumbleCDCard, BumbleCDCheckbox, BumbleCDGroup, BumbleCDNativeSelect, BumbleCDNumberInput,
   BumbleCDDivider, BumbleCDPasswordInput, BumbleCDSimpleGrid, BumbleCDStack, BumbleCDText, BumbleCDTextarea, BumbleCDTextInput,
 } from '@/ui';
 
@@ -19,7 +19,19 @@ const setting = named.extend({
 });
 const volume = named.extend({
   state: z.string(), driver: z.string(), node: z.string(), service: z.number().nullable(), target: z.string(),
-  provisioning: z.boolean(), generation: z.number(), usage: z.number().nullable(), archives: dated.extend({ size: z.number() }).array(),
+  provisioning: z.boolean(), generation: z.number(), usage: z.number().nullable(), managed: z.boolean().optional(),
+  size_gib: z.number().nullish(), capacity: z.number().nullish(),
+  monitor: z.boolean().optional(), measured_at: z.string().nullish(),
+  archives: dated.extend({ size: z.number(), storage_connection__name: z.string().nullish() }).array(),
+});
+const stateful = named.extend({
+  scope: z.number(), revision: z.number(), desired: z.number(), state: z.string(), image: z.string(), message: z.string(),
+  members: named.extend({ ordinal: z.number(), volume: z.string(), node: z.string(), state: z.string(), storage: z.string() }).array(),
+});
+const cluster = z.object({
+  name: z.string(), engine: z.string(), state: z.string(), checked: z.string().nullable(), fresh: z.boolean(),
+  message: z.string(), revision: z.number(),
+  members: z.object({ name: z.string(), role: z.string(), healthy: z.boolean(), status: z.string(), lag: z.string(), action: z.string() }).array(),
 });
 const stack = named.extend({
   scope: z.number(), target: z.string(), plan: z.number().nullable(), applied: z.boolean(), message: z.string(),
@@ -37,19 +49,21 @@ const listing = z.object({
   nodes: z.object({ id: z.string(), name: z.string() }).array(), drivers: z.string().array(),
   ha: z.boolean(), kubernetes: z.boolean(), settings: setting.array(), volumes: volume.array(),
   stacks: stack.array(), rollouts: rollout.array(),
+  classes: z.object({ name: z.string(), backend: z.string(), sized: z.boolean() }).array().default([]),
+  destinations: named.array().default([]), stateful: stateful.array().default([]), clusters: cluster.array().default([]),
 });
 const result = z.object({ message: z.string() });
-const tabs = { settings: 'Shared values', volumes: 'Volumes', stacks: 'Stack plans', rollouts: 'Staged deployments' };
+const tabs = { settings: 'Shared values', volumes: 'Volumes', stateful: 'Stateful', clusters: 'Database HA', stacks: 'Stack plans', rollouts: 'Staged deployments' };
 type Tab = keyof typeof tabs;
 type Data = z.infer<typeof listing>;
 type Change = Record<string, unknown>;
 type Props = { data: Data; busy: boolean; send: (change: Change, confirm?: string) => void };
 type Choice = { id: number | string; name: string };
 
-function Select({ name, label, description, options }: {
-  name: string; label: string; description: string; options: Choice[];
+function Select({ name, label, description, options, initial }: {
+  name: string; label: string; description: string; options: Choice[]; initial?: string;
 }) {
-  return <BumbleCDNativeSelect required name={name} label={label} description={description}
+  return <BumbleCDNativeSelect required name={name} label={label} description={description} defaultValue={initial}
     data={[{ value: '', label: options.length ? 'Select…' : 'None available' },
       ...options.map(row => ({ value: String(row.id), label: row.name }))]} />;
 }
@@ -62,7 +76,8 @@ function Action({ send, busy, change, label, children, confirm }: Pick<Props, 's
     const values: Change = { ...change };
     for (const [key, value] of new FormData(event.currentTarget)) {
       if (typeof value !== 'string') continue;
-      values[key] = ['service', 'weight', 'connection', 'threshold', 'restore', 'archive'].includes(key)
+      if (!value && ['size_gib', 'destination'].includes(key)) continue;
+      values[key] = ['service', 'weight', 'connection', 'threshold', 'restore', 'archive', 'replicas', 'port', 'registry', 'size_gib', 'destination'].includes(key)
         ? Number(value) : ['secret', 'deploy', 'automatic'].includes(key) ? true : value;
     }
     send(values, confirm);
@@ -136,6 +151,115 @@ function Settings({ data, ...actions }: Props) {
   </>;
 }
 
+function Stateful({ data, ...actions }: Props) {
+  const [params] = useSearchParams();
+  const scope = params.get('scope') ?? '';
+  return <>
+    {data.stateful.filter(group => !scope || String(group.scope) === scope).map(group => {
+      const base = { id: group.id, revision: group.revision };
+      const running = group.members.filter(m => m.state === 'healthy').length;
+      return <Section key={group.id} title={group.name} hint={[data.environments.find(e => e.id === group.scope)?.name, group.image].join(' · ')}>
+        <BumbleCDCard><BumbleCDStack gap="md">
+          <BumbleCDGroup><StatusBadge state={group.state} /><BumbleCDText fw={600}>{running} / {group.desired} healthy</BumbleCDText>
+            <BumbleCDText size="sm">{group.message}</BumbleCDText></BumbleCDGroup>
+          {group.members.map(member => <BumbleCDStack key={member.id} gap="xs">
+            <BumbleCDDivider />
+            <BumbleCDSimpleGrid cols={{ base: 1, md: 3 }} verticalSpacing="xs">
+            <BumbleCDGroup>
+              <BumbleCDButton variant="default" component={Link} to={'/apps/' + member.id + '/'}>{member.name}</BumbleCDButton>
+              <StatusBadge state={member.state} />
+            </BumbleCDGroup>
+            <BumbleCDGroup><BumbleCDText size="sm">{data.nodes.find(n => n.id === member.node)?.name ?? member.node}</BumbleCDText></BumbleCDGroup>
+            <BumbleCDGroup><BumbleCDText size="sm">{member.volume}</BumbleCDText><StatusBadge state={member.storage} /></BumbleCDGroup>
+            </BumbleCDSimpleGrid>
+          </BumbleCDStack>)}
+          {group.state !== 'applying' && <>
+            <BumbleCDDivider />
+            <Action {...actions} label="Apply replica count" change={{ ...base, action: 'scale' }}
+              confirm="Start or stop members in order? Stopped members keep their volumes.">
+              <FormFieldGrid><BumbleCDNumberInput required name="replicas" defaultValue={group.desired} allowDecimal={false}
+                label="Desired replicas" description="Use zero to stop every member. Set the count again to retry." min={0} max={20} /></FormFieldGrid>
+            </Action>
+            {!!group.desired && <Action {...actions} label="Redeploy in order" change={{ ...base, action: 'redeploy' }}
+              confirm="Redeploy each active member with its saved service settings, waiting for health between deployments?" />}
+            {group.state === 'stopped' && <Action {...actions} label="Ungroup services" change={{ ...base, action: 'ungroup', confirm: group.name }}
+              confirm={'Remove the set ' + group.name + '? Services and volumes will remain. Future deployments will run independently.'} />}
+          </>}
+        </BumbleCDStack></BumbleCDCard>
+      </Section>;
+    })}
+    <Section title="Create a stateful set" hint="Each replica gets its own private name and retained disk. Database replication requires a separate cluster setup.">
+      <BumbleCDCard><Action {...actions} change={{ action: 'create' }} label="Create and deploy" confirm="Provision one disk per replica and deploy in order?">
+        <FormFieldGrid>
+          <Select name="scope" label="Environment" description="Choose a private environment network." options={data.environments} initial={scope} />
+          <BumbleCDTextInput name="name" required label="Set name" placeholder="index" description="Names start at index-0, then index-1." maxLength={32} />
+          <BumbleCDNumberInput name="replicas" required label="Replicas" description="Start one to 20 independent members." min={1} max={20} allowDecimal={false} defaultValue={1} />
+          <Select name="registry" label="Registry" description="Must match the image host." options={data.connections.filter(c => c.kind === 'registry')} />
+          <BumbleCDTextInput name="image" required label="Image" placeholder="redis:8-alpine" description="Use a versioned Docker image." />
+          <BumbleCDNumberInput name="port" required label="Container port" description="The port used on the private network." min={1} max={65535} allowDecimal={false} defaultValue={8080} />
+          <BumbleCDTextInput name="target" label="Mount path" required defaultValue="/data" description="Absolute directory for persistent files." />
+          <BumbleCDNativeSelect name="node" label="Placement" description="Each node needs the driver and administrative access."
+            data={[{ value: '', label: 'Spread across active nodes' }, ...data.nodes.map(n => ({ value: n.id, label: n.name }))]} />
+          <StorageClass data={data} />
+        </FormFieldGrid>
+        <FormFieldGrid>
+          <BumbleCDNumberInput name="cpu_millicores" required min={1} max={64000} allowDecimal={false} defaultValue={500} label="CPU (millicores)" description="Limit for each member." />
+          <BumbleCDNumberInput name="memory_mb" required min={16} max={1048576} allowDecimal={false} defaultValue={256} label="Memory (MiB)" description="Limit for each member." />
+          <BumbleCDTextInput name="healthcheck" label="Health check" placeholder="redis-cli ping" description="Run this command inside each container." />
+        </FormFieldGrid>
+        <BumbleCDTextarea name="environment" label="Environment variables" placeholder="LOG_LEVEL=info" autosize minRows={2} description="One KEY=value per line. Each member also receives BUMBLECD_REPLICA_NAME and BUMBLECD_REPLICA_ORDINAL." />
+      </Action></BumbleCDCard>
+    </Section>
+  </>;
+}
+
+function Clusters({ data, ...actions }: Props) {
+  const names: Record<string, string> = { promote: 'Promote replica', failover: 'Request failover', 'step-down': 'Step down primary', rejoin: 'Rejoin cluster', sync: 'Sync replica' };
+  return <>
+    {!data.clusters.length && <Section title="Database high availability" hint="Monitor replication and manage existing database clusters.">
+      <BumbleCDCard><BumbleCDText>Register a trusted administration client in BUMBLECD_DATABASE_CLUSTERS to inspect Patroni, InnoDB Cluster, Galera, Sentinel, MongoDB or ClickHouse Keeper.</BumbleCDText></BumbleCDCard>
+    </Section>}
+    {data.clusters.map(cluster => {
+      const base = { name: cluster.name, revision: cluster.revision };
+      const waiting = ['queued', 'running'].includes(cluster.state);
+      return <Section key={cluster.name} title={cluster.name} hint={cluster.engine}>
+        <BumbleCDCard><BumbleCDStack gap="md">
+          <BumbleCDGroup><StatusBadge state={cluster.state} />
+            <BumbleCDText size="sm">{cluster.checked ? 'Last checked ' + new Date(cluster.checked).toLocaleString() : 'No readings yet'}</BumbleCDText>
+            {!waiting && <Action {...actions} change={{ ...base, action: 'inspect' }} label="Inspect cluster" />}</BumbleCDGroup>
+          {!!cluster.message && <BumbleCDText size="sm">{cluster.message}</BumbleCDText>}
+          {cluster.members.map(m => <BumbleCDStack key={m.name} gap="xs">
+            <BumbleCDDivider />
+            <BumbleCDSimpleGrid cols={{ base: 1, md: 3 }} verticalSpacing="xs">
+              <BumbleCDGroup><BumbleCDText fw={600}>{m.name}</BumbleCDText><BumbleCDText size="sm">{m.role}</BumbleCDText></BumbleCDGroup>
+              <BumbleCDGroup><StatusBadge state={m.healthy ? 'healthy' : 'unhealthy'} />
+                <BumbleCDText size="sm">{[m.status, m.lag].filter(Boolean).join(' · ')}</BumbleCDText>
+              </BumbleCDGroup>
+              {cluster.fresh && m.action && <Action {...actions} change={{ ...base, target: m.name, action: m.action, confirm: cluster.name }}
+                label={names[m.action] ?? m.action} confirm={(names[m.action] ?? m.action) + ' on ' + m.name + ' in ' + cluster.name + '? Traffic may pause.'} />}
+            </BumbleCDSimpleGrid>
+          </BumbleCDStack>)}
+        </BumbleCDStack></BumbleCDCard>
+      </Section>;
+    })}
+  </>;
+}
+
+function StorageClass({ data }: { data: Data }) {
+  const [driver, setDriver] = useState('');
+  const current = data.classes.find(item => item.name === driver);
+  return <>
+    <BumbleCDNativeSelect name="driver" required label="Driver / storage class" description="Use an installed class on every selected node."
+      value={driver} onChange={event => setDriver(event.currentTarget.value)}
+      data={[{ value: '', label: 'Select storage' }, ...data.drivers.map(value => {
+        const backend = data.classes.find(item => item.name === value)?.backend;
+        return { value, label: backend && backend !== value ? value + ' · ' + backend : value };
+      })]} />
+    {current?.sized && <BumbleCDNumberInput required name="size_gib" label="Capacity (GiB)" min={1} max={999999} allowDecimal={false}
+      description="Requested size per volume." />}
+  </>;
+}
+
 function Volumes({ data, ...actions }: Props) {
   const node = <Select name="node" label="Node" description="Select a ready Swarm node." options={data.nodes} />;
   const name = <BumbleCDTextInput required name="name" placeholder="uploads" label="Volume name" description="Use lowercase letters, numbers and hyphens." />;
@@ -143,14 +267,15 @@ function Volumes({ data, ...actions }: Props) {
     <Section title="Create a persistent volume" hint="Volumes created here stay on their node when you remove a service. Stop the service before changing attachments.">
       <BumbleCDCard><Action {...actions} label="Create volume" change={{ action: 'create' }}>
         <FormFieldGrid>{name}{node}
-          <Select name="driver" label="Driver" description="Installed on the selected node." options={data.drivers.map(id => ({ id, name: id }))} />
+          <StorageClass data={data} />
         </FormFieldGrid>
       </Action></BumbleCDCard>
     </Section>
     {data.volumes.map(v => {
       const base = { id: v.id, generation: v.generation };
       return <Section key={v.id} title={v.name} hint={[data.nodes.find(n => n.id === v.node)?.name ?? v.node,
-        v.driver, v.usage === null ? 'Usage unknown' : v.usage.toLocaleString() + ' bytes'].join(' · ')}>
+        v.driver, v.size_gib ? v.size_gib + ' GiB requested' : '', v.usage === null ? 'Usage unknown' : v.usage.toLocaleString() + ' bytes used',
+        v.capacity ? v.capacity.toLocaleString() + ' bytes on filesystem' : ''].filter(Boolean).join(' · ')}>
         <BumbleCDCard><BumbleCDStack gap="lg">
           <BumbleCDGroup><StatusBadge state={v.state} />
             {!!v.service && <BumbleCDText size="sm">{data.services.find(s => s.id === v.service)?.name} · {v.target}</BumbleCDText>}
@@ -159,18 +284,35 @@ function Volumes({ data, ...actions }: Props) {
           {['available', 'failed'].includes(v.state) && !v.provisioning && <>
             <BumbleCDGroup>
               <Action {...actions} label="Measure usage" change={{ ...base, action: 'measure' }} />
-              <Action {...actions} label="Create snapshot" change={{ ...base, action: 'snapshot' }} />
-              {!!v.service && <Action {...actions} label="Detach" change={{ ...base, action: 'detach' }} confirm="Detach this volume and retain its data?" />}
+              <Action {...actions} label={v.monitor ? 'Stop hourly checks' : 'Check usage hourly'} change={{ ...base, action: v.monitor ? 'unmonitor' : 'monitor' }} />
+              {v.measured_at && <BumbleCDText size="sm">Measured {new Date(v.measured_at).toLocaleString()}</BumbleCDText>}
+              {!!v.service && !v.managed && <Action {...actions} label="Detach" change={{ ...base, action: 'detach' }} confirm="Detach this volume and retain its data?" />}
             </BumbleCDGroup>
+            <Action {...actions} label="Create snapshot" change={{ ...base, action: 'snapshot' }}>
+              <FormFieldGrid><BumbleCDNativeSelect name="destination" label="Snapshot destination" description="Stop the service first. A local copy is always kept."
+                data={[{ value: '', label: 'Local only' }, ...data.destinations.map(d => ({ value: String(d.id), label: 'S3 · ' + d.name }))]} /></FormFieldGrid>
+            </Action>
+            {!!v.size_gib && <Action {...actions} label="Expand volume" change={{ ...base, action: 'expand', node: v.node }}
+              confirm="Copy the offline volume to a larger disk and retain the original under the new name?">
+              <FormFieldGrid>
+                <BumbleCDTextInput name="name" label="Original volume name" required description="Keep the smaller volume as a recovery copy." />
+                <BumbleCDNumberInput name="size_gib" required min={v.size_gib + 1} max={999999} allowDecimal={false} label="New capacity (GiB)" description="Must exceed the current request." />
+              </FormFieldGrid>
+            </Action>}
             {!v.service && <Action {...actions} change={{ ...base, action: 'attach' }} label="Attach volume">
               <FormFieldGrid>{selectService(data)}
                 <BumbleCDTextInput required name="target" label="Mount path" description="Absolute directory in the container." placeholder="/data" />
               </FormFieldGrid>
             </Action>}
-            {!!v.archives.length && <Action {...actions} change={{ ...base, action: 'restore' }} label="Restore to new volume">
-              <FormFieldGrid>{name}{node}<Select name="archive" label="Snapshot" description="Verified before copying."
-                options={v.archives.map(a => ({ id: a.id, name: new Date(a.created_at).toLocaleString() + ' · ' + a.size + ' bytes' }))} /></FormFieldGrid>
-            </Action>}
+            {!!v.archives.length && ['restore', ...(v.service ? ['recover'] : [])].map(action =>
+              <Action key={action} {...actions} change={{ ...base, action }} label={action === 'restore' ? 'Restore to new volume' : 'Recover attached volume'}
+                confirm={action === 'recover' ? 'Replace the offline attachment with a verified copy and retain the original?' : undefined}>
+                <FormFieldGrid>
+                  {action === 'restore' ? name : <BumbleCDTextInput required name="name" label="Retain original as" description="Choose a new name for the previous disk." />}
+                  {node}<Select name="archive" label="Snapshot" description="Checks the checksum before copying."
+                    options={v.archives.map(a => ({ id: a.id, name: [new Date(a.created_at).toLocaleString(), a.size + ' bytes', a.storage_connection__name || 'Local'].join(' · ') }))} />
+                </FormFieldGrid>
+              </Action>)}
             <Action {...actions} change={{ ...base, action: 'migrate' }} label="Move to node" confirm="Copy the data to the new node and keep the original volume under the specified name?">
               <FormFieldGrid>
                 <BumbleCDTextInput required name="name" label="Retained copy name" description="Keep the original data under this name." />
@@ -266,7 +408,7 @@ function Rollouts({ data, ...actions }: Props) {
   </>;
 }
 
-const pages = { settings: Settings, volumes: Volumes, stacks: Stacks, rollouts: Rollouts };
+const pages = { settings: Settings, volumes: Volumes, stacks: Stacks, rollouts: Rollouts, stateful: Stateful, clusters: Clusters };
 
 export default function Operations({ bootstrap }: { bootstrap: Bootstrap }) {
   const [params, setParams] = useSearchParams();
@@ -278,6 +420,8 @@ export default function Operations({ bootstrap }: { bootstrap: Bootstrap }) {
   const [pending, setPending] = useState<{ change: Change; confirm: string }>();
   const [reset, setReset] = useState(0);
   const watching = (tab === 'volumes' && data?.volumes.some(v => !['available', 'failed'].includes(v.state)))
+    || (tab === 'stateful' && data?.stateful.some(s => s.state === 'applying'))
+    || (tab === 'clusters' && data?.clusters.some(c => ['queued', 'running'].includes(c.state)))
     || (tab === 'rollouts' && data?.rollouts.some(row => !row.finished))
     || (tab === 'stacks' && data?.stacks.some(s => s.repository
       || s.deployments.some(job => ['queued', 'running', 'converging'].includes(job.state))));
@@ -307,8 +451,8 @@ export default function Operations({ bootstrap }: { bootstrap: Bootstrap }) {
   return <BumbleCDStack gap="lg">
     <PageHeader title="Operations" eyebrow={data.ha ? 'High availability' : 'Control plane'}
       actions={<BumbleCDButton variant="default" leftSection={<RefreshCw size={15} />} loading={refreshing} onClick={reload}>Refresh</BumbleCDButton>} />
-    <BumbleCDSimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-      {(Object.keys(tabs) as Tab[]).map(key => <BumbleCDButton key={key} px="xs" variant={key === tab ? 'filled' : 'default'}
+    <BumbleCDSimpleGrid cols={{ base: 2, sm: 3, lg: 6 }} spacing="xs">
+      {(Object.keys(tabs) as Tab[]).map(key => <BumbleCDButton key={key} px="xs" variant={key === tab ? 'outline' : 'default'}
         aria-pressed={key === tab} disabled={busy} onClick={() => { setParams({ tab: key }); setNotice({ error: false, text: '' }); }}>{tabs[key]}</BumbleCDButton>)}
     </BumbleCDSimpleGrid>
     {notice.text && <BumbleCDAlert color={notice.error ? 'red' : 'green'}>{notice.text}</BumbleCDAlert>}

@@ -10,7 +10,9 @@ function setup() {
   const data = {
     ha: false, kubernetes: false, services: [{ id: 9, name: 'Test API' }], projects: [],
     environments: [{ id: 2, name: 'Testing' }], nodes: [{ id: 'n1', name: 'Worker' }], drivers: ['local'],
-    settings: [], connections: [], volumes: [], stacks: [],
+    settings: [], connections: [{ id: 12, name: 'Hub', host: 'docker.io', kind: 'registry' }], volumes: [], stacks: [],
+    clusters: [{ name: 'sales', engine: 'PostgreSQL', revision: 2, state: 'healthy', checked: null, fresh: true,
+      message: '', members: [{ name: 'pg-1', role: 'Replica', healthy: true, status: 'streaming', lag: '0 MB', action: 'promote' }] }],
     rollouts: [{ id: 1, application_id: 9, baseline_id: 7, candidate_id: 8, state: 'ready',
       message: 'Healthy', weight: 0, requested: 0, finished: false }],
   };
@@ -45,6 +47,30 @@ it('creates retained volumes on a specific storage node', async () => {
   await user.click(screen.getByRole('button', { name: 'Create volume' }));
   await screen.findByText('Saved.');
   expect(changes).toEqual([{ section: 'volumes', action: 'create', name: 'images', driver: 'local', node: 'n1' }]);
+});
+
+it('requires a confirmed target and cluster revision before promotion', async () => {
+  const { user, changes } = setup();
+  await user.click(await screen.findByRole('button', { name: 'Database HA' }));
+  await user.click(screen.getByRole('button', { name: 'Promote replica' }));
+  expect(changes).toEqual([]);
+  await user.click(await screen.findByRole('button', { name: 'Confirm' }));
+  expect(changes).toEqual([{ section: 'clusters', name: 'sales', revision: 2, target: 'pg-1', action: 'promote', confirm: 'sales' }]);
+});
+
+it('confirms creation with the selected storage class and image registry', async () => {
+  const { user, changes } = setup();
+  await user.click(await screen.findByRole('button', { name: 'Stateful' }));
+  await user.selectOptions(screen.getByRole('combobox', { name: /Environment/ }), '2');
+  await user.selectOptions(screen.getByRole('combobox', { name: /Registry/ }), '12');
+  await user.selectOptions(screen.getByRole('combobox', { name: /Driver/ }), 'local');
+  await user.type(screen.getByPlaceholderText('index'), 'sales');
+  await user.type(screen.getByPlaceholderText('redis:8-alpine'), 'redis:8');
+  await user.click(screen.getByRole('button', { name: 'Create and deploy' }));
+  expect(changes).toEqual([]);
+  await user.click(await screen.findByRole('button', { name: 'Confirm' }));
+  expect(changes[0]).toMatchObject({ section: 'stateful', action: 'create', name: 'sales', scope: '2', driver: 'local',
+    registry: 12, image: 'redis:8', target: '/data', port: 8080, replicas: 1 });
 });
 
 it('requires confirmation for promotion and sends numeric traffic weights', async () => {

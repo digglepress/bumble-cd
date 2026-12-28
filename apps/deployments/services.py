@@ -178,6 +178,12 @@ def make_spec(deployment, image, registry_auth=None):
     arguments = values.get("container_command") or None
     mounts = tuple(_service_mount(name, volume) for volume in values.get("volumes", []))
     environment = values["environment"]
+    if member := getattr(app, "stateful_member", None):
+        environment = {
+            **environment,
+            "BUMBLECD_REPLICA_NAME": app.slug,
+            "BUMBLECD_REPLICA_ORDINAL": str(member.ordinal),
+        }
     if database:
         environment = managed_environment(environment)
         if not database_storage_valid(name, database.data_path, mounts):
