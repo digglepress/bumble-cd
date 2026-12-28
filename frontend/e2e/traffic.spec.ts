@@ -45,9 +45,16 @@ test('inspect topology and policies, save a private endpoint and protect domains
   await button('Remove group').click();
   await button('Save policies').click();
   await expect(page.getByText(/Agent coverage .*Revision 2/)).toBeVisible();
-  await page.goto('/apps/1/networks/');
+  // Other specs queue work for demo-service. Traffic edits require an idle service.
+  await page.goto('/apps/environments/1/new/registry/');
+  const slug = 'traffic-' + Date.now();
+  await page.getByLabel('Service name').fill(slug);
+  await page.getByLabel('Source connection').selectOption({ label: 'Docker Hub (docker.io)' });
+  await page.getByLabel('Image reference').fill('nginx:alpine');
+  await button('Save service').click();
+  await page.locator('a[href^="/apps/"][href$="/networks/"]').click();
   await button('Private routing and API gateway').click();
-  await page.getByLabel('Private DNS alias').fill('test.internal');
+  await page.getByLabel('Private DNS alias').fill(slug + '.internal');
   await page.getByLabel('Internal TLS').check();
   await button('Save load balancer').click();
   await expect(page.getByLabel(/Public certificate/)).toHaveValue(/BEGIN CERTIFICATE/);
