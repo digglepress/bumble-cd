@@ -702,6 +702,11 @@ class SwarmOrchestrator(Orchestrator):
             reservations=(task_template.get("Resources") or {}).get("Reservations") or {},
             placement=task_template.get("Placement") or {},
             network_ids=tuple(n["Target"] for n in task_template.get("Networks") or []),
+            virtual_ips={
+                vip["NetworkID"]: vip["Addr"].split("/")[0]
+                for vip in endpoint.get("VirtualIPs") or []
+                if vip.get("NetworkID") and vip.get("Addr") and ":" not in vip["Addr"]
+            },
             previous_network_ids=tuple(n["Target"] for n in
                 ((attrs.get("PreviousSpec") or {}).get("TaskTemplate") or {}).get("Networks") or []),
             force_update=int((spec.get("TaskTemplate") or {}).get("ForceUpdate", 0)),

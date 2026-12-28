@@ -8,6 +8,11 @@ const repo = { owner: 'digglepress', repo: 'bumble-cd' };
 const tag = 'v1.0.41';
 const url = 'https://github.com/digglepress/bumble-cd/releases/tag/' + tag;
 
+test('advanced networking shows policies, private routing and the gateway', () => {
+  assert.equal(screens('Advanced networking'), 'policies,routing,gateway');
+  assert.equal(screens('Screenshots: policies,routing,gateway'), 'policies,routing,gateway');
+});
+
 test('stateful workloads show their own storage and database views', () => {
   assert.equal(screens('Stateful workloads'), 'stateful,volumes,clusters');
   assert.equal(screens('Screenshots: stateful,volumes,clusters'), 'stateful,volumes,clusters');

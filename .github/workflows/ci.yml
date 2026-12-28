@@ -93,6 +93,8 @@ jobs:
           ANNOUNCEMENT_SCREENS=networks,attachment,upgrades ANNOUNCEMENT_DIR="$ANNOUNCEMENT_DIR/features" \
             npx playwright test announcement.spec.ts --workers=1
           python ../.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR/features" "$BUMBLECD_BUILD_VERSION"
+          ANNOUNCEMENT_SCREENS=policies,routing,gateway ANNOUNCEMENT_DIR="$ANNOUNCEMENT_DIR/traffic" \
+            npx playwright test announcement.spec.ts --workers=1
 
   website:
     name: public website and container tests

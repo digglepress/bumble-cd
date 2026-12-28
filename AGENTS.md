@@ -32,6 +32,8 @@ When merging `testing` into `main`, follow [Release announcements](.github/ANNOU
 
 ## Release from main
 
+Use Semantic Versioning for release tags (`vMAJOR.MINOR.PATCH`). Compare changes since the latest stable release and choose the highest applicable bump. Increase major for incompatible changes, minor for backward-compatible features, or patch for backward-compatible fixes. Reset lower components to zero and confirm the tag is unused.
+
 Fetch `origin` again and confirm the verified merge commit is still the tip of `origin/main`. Create the requested version tag (for example, `v1.2.3`) on that exact commit and push only that tag. Monitor the Release workflow and verify the published GitHub release, image and deployment assets. Never move an existing release tag.
 
 ## Repository settings
