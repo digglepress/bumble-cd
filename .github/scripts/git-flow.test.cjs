@@ -4,7 +4,47 @@ const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { verifyFlow } = require('./git-flow.cjs');
+const { verifyFlow, verifyJobs } = require('./git-flow.cjs');
+
+test('the gate requires all parallel jobs for the selected stage', () => {
+  const integration = ['frontend', 'website', 'test', 'engines'];
+  const full = [...integration, 'security', 'image', 'swarm'];
+  for (const [stage, jobs] of Object.entries({ integration, full, promotion: [] })) {
+    const results = { flow: { outputs: { stage }, result: 'success' } };
+    for (const job of jobs) results[job] = { result: 'success' };
+    verifyJobs(results);
+    for (const job of jobs) {
+      for (const result of ['failure', 'cancelled', 'skipped', undefined]) {
+        assert.throws(() => verifyJobs({ ...results, [job]: { result } }), new RegExp(job));
+      }
+    }
+    results.flow.result = 'failure';
+    assert.throws(() => verifyJobs(results), /verification failed/);
+  }
+  assert.throws(() => verifyJobs({ flow: { result: 'success' } }), /verification failed/);
+});
+
+test('Swarm matrix covers each lab scenario once and refuses invalid selections', async () => {
+  const { suites, selectScenarios } = await import('../../frontend/lab/suites.mjs');
+  const matrix = Object.keys(suites).flatMap(name => {
+    const selected = selectScenarios(['--suite', name]);
+    assert.ok(selected.length);
+    return selected;
+  });
+  assert.deepEqual(matrix, selectScenarios([]));
+  assert.deepEqual(matrix.sort(), [
+    'jobs', 'networks', 'ops', 'routing', 'scaling', 'sentinel', 'stateful', 'storage', 'workloads',
+  ]);
+  for (const name of matrix) assert.deepEqual(selectScenarios(['--' + name + '-only']), [name]);
+  assert.deepEqual(selectScenarios(['--replica-failure']), ['replica']);
+  assert.deepEqual(selectScenarios(['--recovery-only']), ['recovery']);
+  for (const provider of ['garage', 'silo']) {
+    assert.deepEqual(selectScenarios(['--storage-only', provider]), ['storage']);
+  }
+  for (const args of [['--suite'], ['--suite', 'typo'], ['--suite', 'routing', '--recovery-only'], ['--storage-only', 'typo']]) {
+    assert.throws(() => selectScenarios(args), /Invalid Swarm/);
+  }
+});
 
 function fixture(source, target, event = 'pull_request') {
   const repo = { owner: 'example', repo: 'bumblecd' };

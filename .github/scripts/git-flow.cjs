@@ -88,4 +88,15 @@ async function verifyFlow({ github, context, git = runGit }) {
   return stage;
 }
 
-module.exports = { verifyFlow };
+function verifyJobs(results) {
+  const integration = ['frontend', 'website', 'test', 'engines'];
+  const stages = { integration, full: [...integration, 'security', 'image', 'swarm'], promotion: [] };
+  const stage = results.flow?.outputs?.stage;
+  if (results.flow?.result !== 'success' || !Object.hasOwn(stages, stage)) {
+    throw new Error('Branch or promotion verification failed.');
+  }
+  const failed = stages[stage].filter(job => results[job]?.result !== 'success');
+  if (failed.length) throw new Error('Required jobs did not pass: ' + failed.join(', '));
+}
+
+module.exports = { verifyFlow, verifyJobs };

@@ -6,7 +6,9 @@ import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
+import { selectScenarios } from './suites.mjs';
 
+const scenarios = selectScenarios(process.argv.slice(2));
 const name = process.env.BUMBLECD_LAB_NAME || 'bumblecd-qa';
 assert.match(name, /^[a-z][a-z0-9-]{0,31}$/);
 const manager = name + '-manager';
@@ -54,8 +56,10 @@ async function withManagerActive(action) {
 }
 
 const workers = [name + '-worker-1', name + '-worker-2'];
-await cacheImage('traefik/whoami:v1.11', workers);
-await cacheImage('postgres:17', [manager, workers[1]]);
+if (scenarios.some(s => ['routing', 'recovery', 'networks', 'scaling', 'ops'].includes(s))) {
+  await cacheImage('traefik/whoami:v1.11', workers);
+}
+if (scenarios.includes('storage')) await cacheImage('postgres:17', [manager, workers[1]]);
 await cacheImage('traefik:v3.6', [manager]);
 // Refresh only the disposable ingress from an older lab fixture.
 const ingress = engine('ps', '--filter', 'name=^/qa-ingress$', '-q');
@@ -745,48 +749,31 @@ async function runLab() {
   console.log('OK lab project', project.url, 'Testing', env);
   const registry = (await api('registries/')).find(item => item.host === 'docker.io') ||
     await api('registries/', { name: 'Lab Docker Hub', host: 'docker.io' });
-  if (process.argv.includes('--sentinel-only')) return sentinelTest();
-  if (process.argv.includes('--stateful-only')) {
-    await withManagerActive(() => statefulTest(env, registry));
+  const staging = workspace.environments.find(item => item.name === 'Staging').id;
+  const provider = process.argv[2] === '--storage-only' ? process.argv[3] : undefined;
+  const tests = {
+    routing: () => routingTest(env, staging, registry, true),
+    recovery: () => routingTest(env, staging, registry, false),
+    replica: () => replicaFailure(env, registry),
+    networks: () => networkTest(staging, registry),
+    scaling: () => scalingTest(env, registry),
+    jobs: () => jobsTest(env, registry),
+    ops: () => operationsTest(env, registry),
+    workloads: () => workloadTest(env, registry),
+    stateful: () => statefulTest(env, registry),
+    sentinel: sentinelTest,
+    storage: () => database(env, provider ? [provider] : undefined),
+  };
+  for (const scenario of scenarios) {
+    console.time(scenario);
+    await tests[scenario]();
     assert.deepEqual(errors, []);
-    return;
+    console.timeEnd(scenario);
   }
-  if (process.argv.includes('--workloads-only')) {
-    await workloadTest(env, registry);
-    assert.deepEqual(errors, []);
-    return;
-  }
-  if (process.argv.includes('--networks-only')) {
-    await networkTest(workspace.environments.find(e => e.name === 'Staging').id, registry);
-    assert.deepEqual(errors, []);
-    return;
-  }
-  if (process.argv.includes('--ops-only')) {
-    await operationsTest(env, registry);
-    assert.deepEqual(errors, []);
-    return;
-  }
-  if (process.argv.includes('--jobs-only')) {
-    await jobsTest(env, registry);
-    assert.deepEqual(errors, []);
-    return;
-  }
-  if (process.argv.includes('--scaling-only')) {
-    await scalingTest(env, registry);
-    assert.deepEqual(errors, []);
-    return;
-  }
-  if (process.argv.includes('--storage-only')) {
-    const provider = process.argv[process.argv.indexOf('--storage-only') + 1];
-    if (provider) assert.ok(['garage', 'silo'].includes(provider), 'Expected garage or silo');
-    await database(env, provider ? [provider] : undefined);
-    assert.deepEqual(errors, []);
-    return;
-  }
-  if (process.argv.includes('--replica-failure')) {
-    await replicaFailure(env, registry);
-    return;
-  }
+  console.log('Passed the three-node Swarm workflow.');
+}
+
+async function routingTest(env, second, registry, includeStack) {
   const servers = await api('servers/');
   for (const [index, worker] of workers.entries()) {
     const url = 'servers/' + servers.find(row => row.name === worker).id + '/labels/';
@@ -822,27 +809,14 @@ async function runLab() {
   }
   await route(hosts[0]);
   await route(hosts[1]);
-  if (!process.argv.includes('--recovery-only')) await stackDeployment(id, env);
+  if (includeStack) await stackDeployment(id, env);
   await route(hosts[0]);
   await route('unregistered-' + run + '.example.org', false);
   await page.goto('/apps/' + id + '/');
   for (const host of hosts) await expect(page.getByRole('link', { name: 'Open ' + host })).toBeVisible();
-  const second = workspace.environments.find(item => item.name === 'Staging').id;
   await replicaFailure(second, registry, policy.network);
   await recovery(id, hosts[0]);
   assert.equal((await api(service)).live.desired, 0);
-  // The backup client runs on the lab manager and joins the attachable overlay.
-  if (!process.argv.includes('--recovery-only')) {
-    await networkTest(second, registry);
-    await scalingTest(env, registry);
-    await jobsTest(env, registry);
-    await operationsTest(env, registry);
-    await statefulTest(env, registry);
-    await sentinelTest();
-    await database(env);
-  }
-  assert.deepEqual(errors, []);
-  console.log('Passed the three-node Swarm workflow.');
 }
 
 try {
