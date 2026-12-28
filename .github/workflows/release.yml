@@ -88,8 +88,9 @@ jobs:
             BUMBLECD_VERSION=${{ github.ref_name }}
           sbom: true
           provenance: mode=max
+          # Releases use immutable, single-use tags. Keep cache reads, but
+          # avoid exporting multi-arch layers scoped to an already-used tag.
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3

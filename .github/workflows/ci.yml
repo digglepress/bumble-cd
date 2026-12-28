@@ -27,6 +27,7 @@ jobs:
       pull-requests: read
     outputs:
       stage: ${{ steps.flow.outputs.result }}
+      suites: ${{ steps.suites.outputs.names }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +36,13 @@ jobs:
           fetch-depth: ${{ (github.base_ref == 'development' || github.ref == 'refs/heads/development') && '0' || '1' }}
       - run: node --test .github/scripts/git-flow.test.cjs
       - run: node --test .github/scripts/announcements.test.cjs
+      - name: Read three-node test suites
+        id: suites
+        run: |
+          node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import { suites } from './frontend/lab/suites.mjs';
+          console.log('names=' + JSON.stringify(Object.keys(suites)));
+          JS
       - uses: actions/github-script@v8
         id: flow
         with:
@@ -65,8 +73,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements.lock
       - run: python -m pip install -r ../requirements.lock
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:e2e
       - name: Verify release screenshots and LinkedIn PDF on disposable data
         env:
@@ -83,6 +93,19 @@ jobs:
           ANNOUNCEMENT_SCREENS=networks,attachment,upgrades ANNOUNCEMENT_DIR="$ANNOUNCEMENT_DIR/features" \
             npx playwright test announcement.spec.ts --workers=1
           python ../.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR/features" "$BUMBLECD_BUILD_VERSION"
+
+  website:
+    name: public website and container tests
+    needs: flow
+    if: needs.flow.outputs.stage != 'promotion'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
       - name: Build and test the public website
         working-directory: website
         run: |
@@ -90,7 +113,7 @@ jobs:
           npm run typecheck
           npm run build
           npm test
-          npx playwright install chromium
+          npx playwright install --with-deps --only-shell chromium
           bash -n deploy/publish.sh
           bash -n deploy/push-dockerhub.sh
           docker build -t bumblecd-website:check .
@@ -118,7 +141,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: requirements*.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -170,15 +193,29 @@ jobs:
       - name: Tests
         run: python manage.py test tests -v 2
 
+  engines:
+    name: managed engines and service images (py3.13)
+    needs: flow
+    if: needs.flow.outputs.stage != 'promotion'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
       - name: Test managed engines and service images in disposable containers
-        if: matrix.python-version == '3.13'
         timeout-minutes: 25
         env:
           # Only public images are used. Keep runner credentials out of these tests.
           DOCKER_CONFIG: ${{ runner.temp }}/bumblecd-public-images
           BUMBLECD_ENGINE_TESTS: '1'
           BUMBLECD_TEMPLATE_TESTS: '1'
-        run: python manage.py test tests.test_resource_engines -v 2
+        run: python manage.py test tests.test_resource_engines --parallel 2 -v 2
 
   security:
     name: dependency audit
@@ -202,6 +239,9 @@ jobs:
     needs: flow
     if: needs.flow.outputs.stage == 'full'
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+      checksum: ${{ steps.save.outputs.checksum }}
     steps:
       - uses: actions/checkout@v4
 
@@ -233,11 +273,30 @@ jobs:
             -e BUMBLECD_ALLOWED_HOSTS=bumblecd.example.org \
             bumblecd:ci manage.py check --deploy --settings=config.settings.prod
 
+      - name: Save the tested image for the Swarm labs
+        id: save
+        shell: bash
+        run: |
+          docker save bumblecd:ci | zstd -1 -T0 -o "$RUNNER_TEMP/bumblecd.tar.zst"
+          echo "checksum=$(sha256sum "$RUNNER_TEMP/bumblecd.tar.zst" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: archive
+        with:
+          name: swarm-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bumblecd.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
   swarm:
-    name: Three-node Swarm end-to-end tests
-    needs: flow
+    name: Three-node Swarm end-to-end tests (${{ matrix.suite }})
+    needs: [flow, image]
     if: needs.flow.outputs.stage == 'full'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.flow.outputs.suites) }}
     timeout-minutes: 30
     env:
       BUMBLECD_LAB_NAME: bumblecd-qa
@@ -254,33 +313,41 @@ jobs:
       - working-directory: frontend
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps --only-shell chromium
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.image.outputs.artifact }}
+          path: ${{ runner.temp }}/swarm
+          merge-multiple: true
+      - name: Load the scanned image and verify its identity
+        env:
+          CHECKSUM: ${{ needs.image.outputs.checksum }}
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/swarm"
+          echo "$CHECKSUM  bumblecd.tar.zst" | sha256sum --check --strict
+          zstd -dc bumblecd.tar.zst | docker load
+          image_id=$(docker image inspect --format '{{.Id}}' bumblecd:ci)
+          echo "BUMBLECD_LAB_IMAGE_ID=$image_id" >> "$GITHUB_ENV"
       - run: bash deploy/lab.sh
       - working-directory: frontend
-        run: npm run test:lab
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: npm run test:lab -- --suite "$SUITE"
 
   gate:
     name: Git flow gate
-    needs: [flow, frontend, test, security, image, swarm]
+    needs: [flow, frontend, website, test, engines, security, image, swarm]
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/github-script@v8
         env:
           RESULTS: ${{ toJSON(needs) }}
         with:
           script: |
-            const results = JSON.parse(process.env.RESULTS);
-            const stage = results.flow.outputs.stage;
-            const required = {
-              integration: ['frontend', 'test'],
-              full: ['frontend', 'test', 'security', 'image', 'swarm'],
-              promotion: [],
-            }[stage];
-            if (results.flow.result !== 'success' || !required) {
-              core.setFailed('Branch or promotion verification failed.');
-              return;
-            }
-            for (const job of required) {
-              if (results[job].result !== 'success') core.setFailed(job + ' did not pass.');
-            }
+            const { verifyJobs } = require('./.github/scripts/git-flow.cjs');
+            verifyJobs(JSON.parse(process.env.RESULTS));
