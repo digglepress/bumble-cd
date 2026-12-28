@@ -112,6 +112,7 @@ def enqueue(job, actor, scope, slot=None):
                 ("new-job", job.pk),
                 {
                     **deployment.spec,
+                    "workload": {},
                     "replicas": 1, "global_mode": False,
                     "volumes": [],
                 },

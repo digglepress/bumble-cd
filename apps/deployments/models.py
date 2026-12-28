@@ -204,6 +204,8 @@ class Application(TimeStampedModel):
     container_workdir = models.CharField(max_length=300, blank=True)
     container_user = models.CharField(max_length=100, blank=True)
     container_init = models.BooleanField(default=False)
+    workload = EncryptedJSONField(default=dict, blank=True, editable=False)
+    workload_revision = models.PositiveIntegerField(default=0, editable=False)
     submodule_connections = models.ManyToManyField(SourceConnection, blank=True, related_name="+")
     port = models.PositiveIntegerField(
         default=8080, validators=[MinValueValidator(1), MaxValueValidator(65535)]

@@ -7,7 +7,7 @@ from django.utils import timezone
 from apps.core import notify
 from apps.core.locks import LockBusy, operation_lock
 from apps.core.logs import deployment_log_path
-from apps.deployments import readiness, shared
+from apps.deployments import readiness, services, shared, workloads
 from apps.deployments.build_logs import deployment_line
 from apps.deployments.models import ClusterEvent, Deployment, ServiceRuntime
 from apps.deployments.service_deletion import delete_service
@@ -42,7 +42,24 @@ def _run(pk):
 
 def _execute(pk):
     state = Deployment.State
-    if not Deployment.objects.filter(pk=pk, state=state.QUEUED).update(state=state.RUNNING, updated_at=timezone.now()):
+    queued = Deployment.objects.filter(pk=pk, state=state.QUEUED).select_related("application").first()
+    if not queued:
+        return
+    config = queued.spec.get("workload", {})
+    if (queued.operation in (Deployment.Operation.DEPLOY, Deployment.Operation.NO_CACHE) or queued.rollback_target_id) and (
+            config.get("dependencies") and (timezone.now() - queued.created_at).total_seconds() < config["timeout"]):
+        try:
+            reason = workloads.blocked(queued, services.get_orchestrator())
+        except OrchestratorError:
+            reason = "Waiting for the cluster to report dependencies."
+        if reason:
+            if queued.error != reason:
+                ClusterEvent.objects.create(application=queued.application, code="workload.waiting", message=reason)
+            Deployment.objects.filter(pk=pk, state=state.QUEUED).update(error=reason, updated_at=timezone.now())
+            # Free the worker so another service in this batch can start.
+            deploy_application.schedule((pk,), delay=5)
+            return
+    if not Deployment.objects.filter(pk=pk, state=state.QUEUED).update(state=state.RUNNING, error="", updated_at=timezone.now()):
         return
     job = Deployment.objects.select_related("application").get(pk=pk)
     path = deployment_log_path(pk)
@@ -81,13 +98,29 @@ def _execute(pk):
             delete_service(job, log=write_line, on_removed=mark_removed)
             return
         if job.operation in {Deployment.Operation.STOP, Deployment.Operation.RESTART}:
+            group = applied and applied.spec.get("workload")
+            if group:
+                engine = services.get_orchestrator()
+                if job.operation == Deployment.Operation.STOP and not runtime.stopped:
+                    workloads.before_stop(engine, job, applied)
+                elif job.operation == Deployment.Operation.RESTART and not runtime.stopped:
+                    workloads.check_dependencies(applied, engine)
+                    primary = workloads.applied_spec(applied)
+                    for step in workloads.companions(applied).values():
+                        workloads.start(engine, applied, primary, step)
             change_service_state(job.application, job.operation, on_converge=mark_converging,
                                  on_progress=log_progress)
+            if group and job.operation == Deployment.Operation.STOP:
+                workloads.remove(engine, applied)
             job.state = state.SUBMITTED
         elif job.operation == Deployment.Operation.ROLLBACK and not job.image:
             applied = rollback(job.application, on_progress=log_progress)
             job.state = state.SUBMITTED
         else:
+            if config.get("dependencies"):
+                reason = workloads.blocked(job, services.get_orchestrator())
+                if reason:
+                    raise DeploymentError("Dependency timeout. " + reason)
             job.image = deploy(
                 job, resolved_image=job.image or None,
                 on_converge=mark_converging, on_progress=log_progress,

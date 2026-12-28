@@ -12,6 +12,9 @@ function destinations(config, requested, preview) {
 }
 
 const screenLabels = {
+  dependencies: 'Workload waiting for all database replicas to be healthy before deployment',
+  init: 'Init container checking PostgreSQL readiness with a timeout and an abort policy',
+  companion: 'Redis companion container with independent CPU, memory and replica settings',
   networks: 'Networks showing the inventory database on its staging network',
   attachment: 'Attach network with only the storefront API selected',
   upgrades: 'Control plane showing the installed version, update check and Upgrade button',
@@ -25,6 +28,11 @@ const screenLabels = {
 // Only publish reviewed prose or these curated descriptions. Never dump commits,
 // installation commands, issue text or credentials into a public announcement.
 const topics = [
+  {
+    title: /\bworkloads?\b/i, file: /\/(?:workloads\.py|workload_api\.py|workload\/)/,
+    views: ['dependencies', 'init', 'companion'],
+    text: 'Open Workload to wait for a healthy database, run migrations before deploying and start a companion container alongside your API.',
+  },
   {
     title: /\b(?:networks?|networking|overlays?)\b/i, file: /\/(?:networking\.py|network_api\.py|networks\/)/,
     views: ['networks', 'attachment'],

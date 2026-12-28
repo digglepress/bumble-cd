@@ -615,6 +615,39 @@ async function networkTest(env, registry) {
   }
 }
 
+async function workloadTest(env, registry) {
+  await cacheImage('alpine:3.22', [manager, ...workers]);
+  async function create(slug) {
+    const result = await api('panels/environments/' + env + '/new/registry/', {
+      slug: slug + '-' + run, connection: String(registry.id), image: 'alpine:3.22', port: '80',
+      replicas: '1', node_role: 'worker', container_command: 'sleep 1200',
+    });
+    return Number(result.url.split('/')[2]);
+  }
+  const db = await create('dependency');
+  const id = await create('primary');
+  const path = 'services/' + id + '/workload/';
+  await lifecycle(db, 'deploy');
+  const steps = [
+    { phase: 'init', name: 'prepare', command: 'echo ready' },
+    { phase: 'pre_deploy', name: 'verify', command: 'test -d /tmp' },
+    { phase: 'companion', name: 'helper', command: 'echo helper-ready; while true; do echo pong | nc -l -p 8080; done' },
+    { phase: 'post_deploy', name: 'probe', command: 'nc -w 10 bumblecd-aux-' + id + '-helper 8080 | grep pong' },
+    { phase: 'pre_stop', name: 'flush', command: 'echo stopping' },
+  ];
+  await api(path, { revision: 0, timeout: 90, dependencies: [{ service: db, condition: 'healthy' }], steps });
+  await lifecycle(id, 'deploy');
+  const [helper] = (await api(path)).live;
+  assert.equal(helper.running, 1);
+  assert.match((await api(path + 'helper/logs/')).output, /helper-ready/);
+  await lifecycle(id, 'restart');
+  await lifecycle(id, 'stop');
+  assert.equal((await api(path)).live[0].running, 0);
+  assert.ok(!engine('service', 'ls', '--format', '{{.Name}}').includes(helper.address));
+  await lifecycle(db, 'stop');
+  console.log('OK dependency, init, pre/post-deploy, companion DNS, logs, restart and pre-stop');
+}
+
 async function runLab() {
   await page.goto('/login/');
   await page.locator('[name=username]').fill('admin');
@@ -630,6 +663,11 @@ async function runLab() {
   console.log('OK lab project', project.url, 'Testing', env);
   const registry = (await api('registries/')).find(item => item.host === 'docker.io') ||
     await api('registries/', { name: 'Lab Docker Hub', host: 'docker.io' });
+  if (process.argv.includes('--workloads-only')) {
+    await workloadTest(env, registry);
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes('--networks-only')) {
     await networkTest(workspace.environments.find(e => e.name === 'Staging').id, registry);
     assert.deepEqual(errors, []);
