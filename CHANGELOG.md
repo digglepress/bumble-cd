@@ -15,6 +15,11 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ### Added
 
+- Optional Swarm network policies with a per-node Linux agent, topology view and enforcement status.
+- Private HTTP load balancers with custom DNS, weighted routing, affinity and internal TLS.
+- Per-service API gateway settings for access control, rate and size limits, CORS,
+  headers, request mirroring, circuit breaking and maintenance responses.
+
 - Stateful image workloads with ordered startup and shutdown, stable private
   names, retained per-member disks and health-gated redeployments.
 - Named storage classes, optional hourly capacity checks, S3 snapshot copies

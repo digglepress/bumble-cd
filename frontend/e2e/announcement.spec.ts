@@ -3,7 +3,10 @@ import { signIn } from './session';
 
 // Leave room for headings that wrap under the Linux runner's system fonts.
 const frame = { width: 960, height: 540 };
-const fullViews = ['networks', 'attachment', 'upgrades', 'dependencies', 'init', 'companion', 'stateful', 'volumes', 'clusters'];
+const fullViews = [
+  'networks', 'attachment', 'upgrades', 'dependencies', 'init', 'companion', 'stateful', 'volumes', 'clusters',
+  'policies', 'routing', 'gateway',
+];
 const desktop = process.env.ANNOUNCEMENT_SCREENS?.split(',').every(name => fullViews.includes(name));
 const scale = desktop ? 3 : 4;
 
@@ -89,7 +92,49 @@ test('capture release screenshots', async ({ page }) => {
     return [page.getByRole('region', { name: 'orders', exact: true })];
   }
 
+  async function networking(view: 'policies' | 'routing' | 'gateway'): Promise<[Locator]> {
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    let panel: Locator;
+    if (view === 'policies') {
+      await page.route('**/api/ui/v1/networks/policies/', route => route.fulfill({ json: {
+        revision: 3, nodes: ['manager-01', 'worker-01', 'worker-02'].map(name => ({ name, state: 'applied' })),
+        selectors: { 's:1': 'Storefront / Production / api', 's:2': 'Storefront / Production / postgres' },
+        groups: [{ name: 'PostgreSQL clients', direction: 'in', targets: ['s:2'],
+          rules: [{ peer: 's:1', action: 'allow', port: 5432 }] }],
+      } }), { times: 1 });
+      await page.goto('/networks/');
+      panel = button('Network policies');
+      await panel.click();
+      await expect(page.getByLabel('Group name')).toHaveValue('PostgreSQL clients');
+    } else {
+      await page.route('**/api/ui/v1/services/1/traffic/', route => route.fulfill({ json: {
+        revision: 4, status: 'Configured', sections: ['private', 'gateway'], enabled: ['private', 'gateway'],
+        peers: [{ id: 3, name: 'canary-api' }],
+        private: { alias: 'api.internal', sticky: true, tls: true, alternate: 3, weight: 15 },
+        gateway: { allow: ['10.0.0.0/8'], deny: ['10.0.1.0/24'], origins: ['https://app.example.org'],
+          rate: 100, limit: 2048, breaker: true, request: { 'X-Region': 'eu-west' }, response: { 'Cache-Control': 'no-store' } },
+      } }), { times: 1 });
+      await page.goto('/apps/1/networks/');
+      panel = button('Private routing and API gateway');
+      await panel.click();
+      await expect(page.getByLabel('Private DNS alias')).toHaveValue('api.internal');
+      if (view === 'gateway') {
+        panel = button('API gateway');
+        await panel.click();
+        await expect(page.getByLabel('Requests per second')).toHaveValue('100');
+      }
+    }
+    await panel.blur();
+    // Service pages have a second sticky bar for the service tabs.
+    await panel.evaluate((el, offset) => window.scrollBy(0, el.getBoundingClientRect().top - offset),
+      { policies: 74, routing: 104, gateway: 128 }[view]);
+    return [panel];
+  }
+
   const views = {
+    policies: () => networking('policies'),
+    routing: () => networking('routing'),
+    gateway: () => networking('gateway'),
     stateful: () => operations('stateful'),
     volumes: () => operations('volumes'),
     clusters: () => operations('clusters'),

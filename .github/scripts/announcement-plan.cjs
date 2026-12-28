@@ -12,6 +12,9 @@ function destinations(config, requested, preview) {
 }
 
 const screenLabels = {
+  policies: 'A PostgreSQL network rule for the storefront API with three nodes reporting the applied revision',
+  routing: 'A private HTTPS endpoint with sticky sessions and a 15 percent traffic split to a canary API',
+  gateway: 'API gateway controls for IP ranges, allowed origins, rate limits and headers',
   stateful: 'A stateful set with three healthy members, each on its own node and disk',
   volumes: 'Volume usage, an S3 snapshot destination and the option to expand the volume',
   clusters: 'PostgreSQL replication status, lag and a promotion action for a streaming replica',
@@ -31,6 +34,11 @@ const screenLabels = {
 // Only publish reviewed prose or these curated descriptions. Never dump commits,
 // installation commands, issue text or credentials into a public announcement.
 const topics = [
+  {
+    title: /\badvanced networking\b/i, file: /\/(?:firewall|traffic|traffic_api)\.py$/,
+    views: ['policies', 'routing', 'gateway'],
+    text: 'Set network policies, split private traffic between service versions and add rate limits to public routes.',
+  },
   {
     title: /\bstateful\b/i, file: /\/(?:stateful|database_ha)\.py$/,
     views: ['stateful', 'volumes', 'clusters'],

@@ -83,6 +83,36 @@ class ServiceNetwork(TimeStampedModel):
         constraints = [models.UniqueConstraint(fields=["application", "network"], name="unique_service_network")]
 
 
+class NetworkPolicy(TimeStampedModel):
+    revision = models.PositiveIntegerField(default=0)
+    groups = models.JSONField(default=list)
+
+
+class PolicyAgent(models.Model):
+    node = models.CharField(max_length=64, primary_key=True)
+    token_hash = models.CharField(max_length=64)
+    seen = models.DateTimeField(null=True)
+    applied = models.CharField(max_length=64, blank=True)
+    desired = models.CharField(max_length=64, blank=True)
+    revision = models.PositiveIntegerField(default=0)
+    failed = models.BooleanField(default=False)
+
+    def __str__(self):
+        return self.node
+
+
+class TrafficSettings(TimeStampedModel):
+    application = models.OneToOneField("Application", on_delete=models.CASCADE, related_name="traffic")
+    revision = models.PositiveIntegerField(default=0)
+    private = models.JSONField(default=dict)
+    gateway = EncryptedJSONField(default=dict)
+    certificate = models.TextField(blank=True)
+    private_key = EncryptedTextField(blank=True)
+    status = models.CharField(max_length=200, blank=True)
+    # Retain pending cleanups across controller restarts and Swarm updates.
+    secrets = models.JSONField(default=list)
+
+
 class GitOAuthClient(TimeStampedModel):
     provider = models.CharField(max_length=16, unique=True)
     client_id = models.CharField(max_length=255)

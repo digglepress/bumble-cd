@@ -105,6 +105,11 @@ def delete_service(job, *, log, on_removed=None):
         if service:
             orchestrator.remove_service(service.id)
             log("Swarm service removed.")
+        if row := getattr(app, "traffic", None):
+            from .traffic import withdraw
+            withdraw(orchestrator, row)
+            if row.secrets:
+                raise DeploymentError("Wait for private proxy secrets to detach, then retry deletion.")
         if on_removed:
             on_removed()
         if names:

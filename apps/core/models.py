@@ -27,6 +27,9 @@ RESOURCE_ACTIONS = {
     "credentials": "Read or change managed credentials",
 }
 NETWORK_ACTIONS = {
+    "policy": "Manage cluster network policies",
+    "balance": "Manage private HTTP endpoints",
+    "gateway": "Manage the public API gateway",
     "view": "View networks",
     "create": "Create custom networks",
     "change": "Edit custom networks",

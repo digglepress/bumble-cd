@@ -14,7 +14,7 @@ export const network = target.extend({
 });
 export const catalog = z.object({
   networks: network.array(), environments: target.array().default([]), services: service.array(),
-  environment: z.number().optional(), private: z.boolean().optional(),
+  environment: z.number().optional(), private: z.boolean().optional(), traffic: z.boolean().optional(),
 });
 export type Overlay = z.infer<typeof network>;
 export type Selection = { ids: string[]; confirmed: boolean };
@@ -24,7 +24,7 @@ export function networkOption(n: Overlay) {
   return { value: String(n.id), label: n.name + ' (' + n.services.length + (n.services.length === 1 ? ' service)' : ' services)') };
 }
 
-export const accessNotice = 'Services on the same network can reach one another on all listening ports. Credentials are not shared.';
+export const accessNotice = 'Services on the same network can reach all listening ports unless an active policy restricts them. Credentials are not shared.';
 
 export function NetworkPicker({ environment, value, onChange }: {
   environment: number; value: Selection; onChange: (value: Selection) => void;
