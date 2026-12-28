@@ -396,6 +396,8 @@ class StorageVolume(TimeStampedModel):
 
 
 class VolumeArchive(TimeStampedModel):
+    storage_connection = models.ForeignKey(BackupStorageConnection, null=True, on_delete=models.PROTECT)
+    storage_key = models.CharField(max_length=1024, blank=True)
     volume = models.ForeignKey(StorageVolume, on_delete=models.PROTECT, related_name="archives")
     token = models.UUIDField(default=uuid.uuid4, unique=True)
     size = models.BigIntegerField(default=0)
@@ -403,6 +405,51 @@ class VolumeArchive(TimeStampedModel):
 
     def __str__(self):
         return f"{self.volume_id} archive {self.pk}"
+
+
+class ClusterReport(TimeStampedModel):
+    name = models.SlugField(unique=True, max_length=64)
+    revision = models.PositiveIntegerField(default=0)
+    state = models.CharField(max_length=24, default="idle")
+    message = models.CharField(max_length=240, blank=True)
+    members = models.JSONField(default=list)
+    checked = models.DateTimeField(null=True)
+
+
+class StatefulSet(TimeStampedModel):
+    scope = models.ForeignKey(Environment, on_delete=models.PROTECT)
+    name = models.SlugField(max_length=32)
+    registry = models.ForeignKey(SourceConnection, on_delete=models.PROTECT)
+    template = EncryptedJSONField()
+    desired = models.PositiveSmallIntegerField()
+    revision = models.PositiveIntegerField(default=1)
+    state = models.CharField(max_length=24, default="applying")
+    message = models.CharField(max_length=256, blank=True)
+    pending = models.ForeignKey(Deployment, null=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["scope", "name"], name="stateful_per_scope")]
+
+
+class StatefulReplica(models.Model):
+    group = models.ForeignKey(StatefulSet, related_name="members", on_delete=models.PROTECT)
+    ordinal = models.PositiveSmallIntegerField()
+    service = models.OneToOneField(
+        Application, on_delete=models.PROTECT, related_name="stateful_member"
+    )
+    volume = models.OneToOneField(
+        StorageVolume, on_delete=models.PROTECT, related_name="stateful_member"
+    )
+    applied_revision = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["ordinal"]
+        constraints = [
+            models.UniqueConstraint(fields=["group", "ordinal"], name="unique_stateful_slot")
+        ]
+
+    def __str__(self):
+        return f"{self.group.name}-{self.ordinal}"
 
 
 class Fleet(TimeStampedModel):

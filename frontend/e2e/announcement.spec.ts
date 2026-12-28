@@ -3,7 +3,7 @@ import { signIn } from './session';
 
 // Leave room for headings that wrap under the Linux runner's system fonts.
 const frame = { width: 960, height: 540 };
-const fullViews = ['networks', 'attachment', 'upgrades', 'dependencies', 'init', 'companion'];
+const fullViews = ['networks', 'attachment', 'upgrades', 'dependencies', 'init', 'companion', 'stateful', 'volumes', 'clusters'];
 const desktop = process.env.ANNOUNCEMENT_SCREENS?.split(',').every(name => fullViews.includes(name));
 const scale = desktop ? 3 : 4;
 
@@ -49,7 +49,50 @@ test('capture release screenshots', async ({ page }) => {
     return [editor];
   }
 
+  // Synthetic observations only. Never contact a storage backend or a database client.
+  async function operations(tab: 'stateful' | 'volumes' | 'clusters'): Promise<[Locator]> {
+    await page.route('**/api/ui/v1/operations/', async route => {
+      const data = await (await route.fetch()).json();
+      const members = [0, 1, 2].map(i => ({
+        id: i + 1, ordinal: i, name: 'orders-' + i, volume: 'set-1-orders-' + i,
+        state: 'healthy', node: 'worker-10' + (i + 1), storage: 'available',
+      }));
+      data.environments = [{ id: 1, name: 'Storefront / Production' }];
+      data.services = [{ id: 1, name: 'Storefront / Production / orders-0' }];
+      data.stateful = [{ id: 1, name: 'orders', scope: 1, revision: 1, desired: 3, state: 'ready',
+        message: 'Ordered rollout complete.', image: 'postgres:17', members }];
+      data.destinations = [{ id: 1, name: 'Production backups' }];
+      data.volumes = [{ id: 1, name: members[0].volume, node: members[0].node, service: 1,
+        state: 'available', driver: 'team-ceph', size_gib: 32, target: '/var/lib/postgresql/data',
+        capacity: 32 * 2 ** 30, usage: 7 * 2 ** 30, monitor: true, managed: true,
+        provisioning: false, generation: 1, archives: [] }];
+      data.clusters = [{ name: 'orders', engine: 'PostgreSQL · Patroni', state: 'healthy',
+        revision: 1, checked: new Date().toISOString(), fresh: true, message: 'Topology refreshed.',
+        members: members.map(({ name }, i) => ({ name, role: i ? 'Replica' : 'Leader', healthy: true,
+          status: i ? 'streaming' : 'running', lag: ['', '0 MB', '1 MB'][i], action: i === 1 ? 'promote' : '' })) }];
+      await route.fulfill({ json: data });
+    }, { times: 1 });
+    await page.goto('/operations/?tab=' + tab);
+    if (tab === 'volumes') {
+      await page.getByLabel('Snapshot destination').selectOption('1');
+      const volume = page.getByRole('region', { name: 'set-1-orders-0' });
+      await volume.getByLabel('Original volume name').fill('orders-0-before-expansion');
+      await volume.getByLabel('New capacity').fill('64');
+      await volume.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 68));
+      return [volume];
+    }
+    await expect(page.getByRole('button', { name: tab === 'stateful' ? 'Apply replica count' : 'Promote replica' })).toBeVisible();
+    if (tab === 'stateful') {
+      await page.getByRole('button', { name: 'Stateful', exact: true })
+        .evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 74));
+    }
+    return [page.getByRole('region', { name: 'orders', exact: true })];
+  }
+
   const views = {
+    stateful: () => operations('stateful'),
+    volumes: () => operations('volumes'),
+    clusters: () => operations('clusters'),
     dependencies: () => workload(),
     init: () => workload('init'),
     companion: () => workload('companion'),

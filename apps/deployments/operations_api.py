@@ -12,10 +12,11 @@ from apps.core.access import is_owner
 from orchestrator.errors import OrchestratorError
 from orchestrator.kubernetes import KubernetesError
 
-from . import fleets, rollouts, shared, storage
+from . import database_ha, fleets, rollouts, shared, stateful, storage
 from .git_oauth import GitProviderError
 from .models import (
     Application,
+    BackupStorageConnection,
     Deployment,
     Environment,
     Fleet,
@@ -68,6 +69,10 @@ class Operations(SessionView):
                 ha=settings.HA,
                 kubernetes=bool(settings.KUBE_API),
                 drivers=settings.VOLUME_DRIVERS,
+                classes=list(storage.storage_classes()),
+                destinations=list(BackupStorageConnection.objects.values("id", "name")),
+                stateful=list(stateful.listing()),
+                clusters=list(database_ha.listing()),
                 projects=list(Project.objects.values("id", "name")),
                 environments=[
                     dict(id=e.pk, name=f"{e.project.name} / {e.name}")
@@ -92,13 +97,22 @@ class Operations(SessionView):
                         state=v.state,
                         target=v.target,
                         usage=v.usage_bytes,
+                        capacity=v.options.get("capacity_bytes"),
+                        monitor=bool(v.options.get("monitor")),
+                        measured_at=v.options.get("measured_at"),
+                        size_gib=v.options.get("size_gib"),
+                        managed=hasattr(v, "stateful_member"),
                         provisioning=v.source.startswith("pending-"),
                         generation=v.generation,
                         archives=list(
-                            v.archives.order_by("-pk").values("id", "created_at", "size")
+                            v.archives.order_by("-pk").values(
+                                "id", "created_at", "size", "storage_connection__name"
+                            )
                         ),
                     )
-                    for v in StorageVolume.objects.order_by("name")
+                    for v in StorageVolume.objects.select_related("stateful_member")
+                    .prefetch_related("archives")
+                    .order_by("name")
                 ],
                 stacks=list(stacks()),
                 rollouts=list(
@@ -131,6 +145,10 @@ class Operations(SessionView):
                 message = shared.change(data)
             elif section == "volumes":
                 message = storage.change(data)
+            elif section == "stateful":
+                message = stateful.change(data)
+            elif section == "clusters":
+                message = database_ha.change(data)
             else:
                 raise PolicyError("Unknown operation.")
         except (PolicyError, KubernetesError, DeploymentConflict, GitProviderError) as exc:
@@ -155,7 +173,14 @@ class Operations(SessionView):
         audit.record(
             request,
             "operations." + section + "." + data["action"],
-            detail={"id": data.get("id") if type(data.get("id")) is int else None},
+            detail=(
+                {
+                    "cluster": data["name"],
+                    "member": data.get("target", "") if data["action"] != "inspect" else "",
+                }
+                if section == "clusters"
+                else {"id": data.get("id") if type(data.get("id")) is int else None}
+            ),
         )
         return Response({"message": message})
 

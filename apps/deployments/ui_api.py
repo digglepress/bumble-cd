@@ -166,6 +166,8 @@ class EnvironmentPolicy(SessionView):
         if type(private) is not bool or not isinstance(limits, dict) or set(limits) != set(QUOTAS):
             return Response({"error": "Include the network mode and all four quotas."}, status=400)
         if private != scope.private_network:
+            if not private and scope.services.filter(stateful_member__isnull=False).exists():
+                return Response({"error": "Stateful sets require private DNS. Ungroup them before changing network mode."}, status=409)
             home = SwarmNetwork.objects.select_for_update().filter(owner=scope).first()
             if (scope.network_links.exists() or scope.services.filter(network_links__isnull=False).exists()
                     or (home and (home.environment_links.exists() or home.service_links.exists()))):
@@ -283,6 +285,9 @@ class ServiceDetail(SessionView):
             self.permission_denied(request)
         app = get_object_or_404(Application.objects.select_related("scope__project"), pk=pk)
         detail = api._service(app)
+        member = getattr(app, "stateful_member", None)
+        if member:
+            detail["stateful_set"] = {"name": member.group.name, "scope": app.scope_id}
         cluster = cluster_status(include_services=True)
         live = next((item for item in cluster.services
                      if item.name == service_name(app) and item.labels.get("bumblecd.app-id") == str(app.pk)), None)

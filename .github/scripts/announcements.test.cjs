@@ -8,6 +8,11 @@ const repo = { owner: 'digglepress', repo: 'bumble-cd' };
 const tag = 'v1.0.41';
 const url = 'https://github.com/digglepress/bumble-cd/releases/tag/' + tag;
 
+test('stateful workloads show their own storage and database views', () => {
+  assert.equal(screens('Stateful workloads'), 'stateful,volumes,clusters');
+  assert.equal(screens('Screenshots: stateful,volumes,clusters'), 'stateful,volumes,clusters');
+});
+
 test('workload releases show the three service configuration views', () => {
   assert.equal(screens('Advanced workload orchestration'), 'dependencies,init,companion');
   assert.match(copy(tag, '', '', [{ filename: 'apps/deployments/workloads.py' }]), /healthy database/);

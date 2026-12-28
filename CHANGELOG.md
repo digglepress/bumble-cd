@@ -15,6 +15,12 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ### Added
 
+- Stateful image workloads with ordered startup and shutdown, stable private
+  names, retained per-member disks and health-gated redeployments.
+- Named storage classes, optional hourly capacity checks, S3 snapshot copies
+  and offline expansion and recovery that retain the original disk.
+- Owner controls for inspecting existing Patroni, InnoDB Cluster, Galera,
+  Sentinel, MongoDB and ClickHouse clusters with engine-specific actions.
 - Git and Docker image services can now deploy companion containers, run
   ordered init steps and lifecycle hooks, and wait for services in the same
   environment. The **Workload** tab shows companion status, DNS names and logs.

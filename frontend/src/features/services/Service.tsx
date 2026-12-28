@@ -14,6 +14,7 @@ import {
 } from '@/ui';
 
 const detailSchema = serviceSchema.extend({
+  stateful_set: z.object({ name: z.string(), scope: z.number() }).optional(),
   runtime: runtimeSchema.optional(), events: eventsSchema.optional(),
   database_engine: z.string(),
   database_host: z.string(),
@@ -77,7 +78,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
             {bootstrap.stackPermissions?.includes('create') && bootstrap.stackPermissions.includes('view') &&
               <BumbleCDButton component={Link} to={'/stacks/save/' + data.id + '/'} variant="default">Save as Stack</BumbleCDButton>}
             {data.domains[0] && <BumbleCDButton component="a" href={scheme + '://' + data.domains[0]} target="_blank" rel="noreferrer">Open service</BumbleCDButton>}
-            {!!data.live?.desired && (
+            {!data.stateful_set && !!data.live?.desired && (
               <>
                 <BumbleCDButton
                   variant="default"
@@ -97,13 +98,13 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
                 </BumbleCDButton>
               </>
             )}
-            <BumbleCDButton
+            {!data.stateful_set && <BumbleCDButton
               disabled={!!pending}
               loading={pending === 'deploy'}
               onClick={() => void run('deploy')}
             >
               {data.live ? 'Redeploy' : 'Deploy'}
-            </BumbleCDButton>
+            </BumbleCDButton>}
           </>
         )}
         meta={status && (
@@ -202,10 +203,14 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
             </BumbleCDCard>
           </Section>
 
-          <Section title="Operations" hint="Changes queue a deployment and stream output in real time.">
+          <Section title="Operations" hint={data.stateful_set
+            ? 'Replica of ' + data.stateful_set.name + '. Owners control rollout and shutdown order across the set.'
+            : 'Changes queue a deployment and stream output in real time.'}>
             <BumbleCDCard>
               <BumbleCDStack gap="sm">
-                {bootstrap.staff && (
+                {data.stateful_set && bootstrap.owner && <BumbleCDButton component={Link}
+                  to={'/operations/?tab=stateful&scope=' + data.stateful_set.scope}>Manage stateful set</BumbleCDButton>}
+                {bootstrap.staff && !data.stateful_set && (
                   <>
                     <BumbleCDButton
                       disabled={!!pending}
@@ -224,6 +229,10 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
                         Rebuild without cache
                       </BumbleCDButton>
                     )}
+                  </>
+                )}
+                {bootstrap.staff && (
+                  <>
                     <BumbleCDGroup grow>
                       <BumbleCDButton
                         component={Link}
@@ -258,7 +267,7 @@ export function Service({ bootstrap }: { bootstrap: Bootstrap }) {
               </BumbleCDStack>
             </BumbleCDCard>
 
-            {bootstrap.staff && (
+            {bootstrap.staff && !data.stateful_set && (
               <section className="wg-card wg-card--danger">
                 <h2 className="wg-card-title">Danger zone</h2>
                 <BumbleCDText size="sm">

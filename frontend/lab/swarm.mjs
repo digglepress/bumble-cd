@@ -615,6 +615,88 @@ async function networkTest(env, registry) {
   }
 }
 
+async function sentinelTest() {
+  const image = 'redis:7.4-alpine';
+  await cacheImage(image, [manager]);
+  const name = 'sentinel-' + run;
+  const network = engine('network', 'create', name);
+  const ids = [];
+  function launch(...args) {
+    const id = engine('run', '-d', '--network', network, '--label', 'bumblecd.cluster-client=' + name, image, ...args);
+    ids.push(id);
+    return engine('inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}', id);
+  }
+  try {
+    const primary = launch('redis-server', '--protected-mode', 'no');
+    const replica = launch('redis-server', '--replicaof', primary, '6379');
+    launch('sh', '-c', 'echo "sentinel monitor sample ' + primary + ' 6379 1" > /tmp/qa.conf && exec redis-sentinel /tmp/qa.conf');
+    const profile = { engine: 'redis', node: engine('info', '--format', '{{.Swarm.NodeID}}'), container: ids[2],
+      host: '127.0.0.1', cluster: 'sample', allow_changes: true };
+    const probe = (action, revision) => JSON.parse(engine('exec', 'bumblecd-web-1', 'python', 'manage.py', 'shell', '-c',
+      'from apps.deployments import database_ha as h; import json; ' +
+      'h.settings.DATABASE_CLUSTERS=json.loads(' + JSON.stringify(JSON.stringify({ [name]: profile })) + '); ' +
+      'r,_=h.ClusterReport.objects.get_or_create(name="' + name + '"); r.state="queued"; r.revision=' + revision + '; r.save(); ' +
+      'h.inspect_cluster.call_local(r.name,r.revision,"' + action + '","' + primary + ':6379"); ' +
+      'print(json.dumps(list(h.listing())[0],default=str))').split('\n').at(-1));
+    await until('Sentinel ready for switchover', () => probe('inspect', 1).members[0]?.action === 'failover', 90000);
+    const result = probe('failover', 2);
+    assert.notEqual(result.state, 'failed', result.message);
+    await until('Sentinel elected the replica', () => {
+      const report = probe('inspect', 3);
+      return report.state === 'healthy' && report.members[0].name === replica + ':6379';
+    }, 90000);
+  } finally {
+    for (const id of ids.reverse()) engine('rm', '-fv', id);
+    engine('network', 'rm', network);
+  }
+}
+
+async function statefulTest(env, registry) {
+  await cacheImage('alpine:3.22', [manager]);
+  await cacheImage('traefik/whoami:v1.11', [manager]);
+  const name = 'state-' + run;
+  const node = engine('info', '--format', '{{.Swarm.NodeID}}');
+  const ops = data => api('operations/', data);
+  const group = async () => (await ops()).stateful.find(s => s.name === name);
+  const wait = state => until('stateful set ' + state, async () => {
+    const set = await group();
+    if (set.state === 'failed') throw new Error(set.message);
+    return set.state === state && set;
+  }, 300000);
+  const sources = set => set.members.map(m => engine('service', 'inspect',
+    'bumblecd-service-' + m.id + '-' + m.name, '--format', '{{(index .Spec.TaskTemplate.ContainerSpec.Mounts 0).Source}}'));
+  await ops({ section: 'stateful', action: 'create', scope: env, registry: registry.id, name, replicas: 2,
+    port: 80, image: 'traefik/whoami:v1.11', target: '/data', driver: 'local', node });
+  const set = await wait('ready');
+  const disks = sources(set);
+  assert.equal(new Set(disks).size, 2);
+  const scale = async replicas => ops({ section: 'stateful', action: 'scale', id: set.id, revision: (await group()).revision, replicas });
+  await scale(0);
+  await wait('stopped');
+  engine('run', '--rm', '-v', disks[0] + ':/data', 'alpine:3.22', 'sh', '-c', 'echo proof > /data/proof');
+  const volume = async () => (await ops()).volumes.find(v => v.name === set.members[0].volume);
+  async function checkDisk(action) {
+    const disk = await volume();
+    await ops({ section: 'volumes', action, id: disk.id, generation: disk.generation });
+    return until('disk ' + action, async () => {
+      const current = await volume();
+      assert.notEqual(current.state, 'failed');
+      return current.state === 'available' && current;
+    }, 90000);
+  }
+  const measured = await checkDisk('measure');
+  assert.ok(measured.usage > 0 && measured.capacity >= measured.usage);
+  const archived = await checkDisk('snapshot');
+  assert.ok(archived.archives[0].size > 0);
+  await scale(2);
+  assert.deepEqual(sources(await wait('ready')), disks);
+  assert.equal(engine('run', '--rm', '-v', disks[0] + ':/data:ro', 'alpine:3.22', 'cat', '/data/proof'), 'proof');
+  assert.equal(engine('run', '--rm', '-v', disks[1] + ':/data:ro', 'alpine:3.22', 'test', '!', '-f', '/data/proof'), '');
+  await scale(0);
+  await wait('stopped');
+  console.log('OK isolated disks, ordered stop and restart with retained data');
+}
+
 async function workloadTest(env, registry) {
   await cacheImage('alpine:3.22', [manager, ...workers]);
   async function create(slug) {
@@ -663,6 +745,12 @@ async function runLab() {
   console.log('OK lab project', project.url, 'Testing', env);
   const registry = (await api('registries/')).find(item => item.host === 'docker.io') ||
     await api('registries/', { name: 'Lab Docker Hub', host: 'docker.io' });
+  if (process.argv.includes('--sentinel-only')) return sentinelTest();
+  if (process.argv.includes('--stateful-only')) {
+    await withManagerActive(() => statefulTest(env, registry));
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (process.argv.includes('--workloads-only')) {
     await workloadTest(env, registry);
     assert.deepEqual(errors, []);
@@ -749,6 +837,8 @@ async function runLab() {
     await scalingTest(env, registry);
     await jobsTest(env, registry);
     await operationsTest(env, registry);
+    await statefulTest(env, registry);
+    await sentinelTest();
     await database(env);
   }
   assert.deepEqual(errors, []);
