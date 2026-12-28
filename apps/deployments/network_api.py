@@ -365,6 +365,9 @@ class Membership(SessionView):
                 networks=catalog(request.user),
                 environment=scope.pk,
                 private=scope.private_network,
+                traffic=kind=="service" and not apps.first().engine and (
+                    is_owner(request.user) or apps.filter(assigned_members=request.user).exists()
+                ) and has_permission(request.user, "services.change_configuration"),
                 services=resources(request.user, apps),
             )
         )

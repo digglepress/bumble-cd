@@ -18,7 +18,7 @@ from apps.core.orchestration import get_orchestrator
 from orchestrator.convert import placement_spec, resources_spec
 from orchestrator.errors import OrchestratorError
 
-from . import fleets, jobs, monitoring, readiness, rollouts, workloads
+from . import fleets, jobs, monitoring, readiness, rollouts, traffic, workloads
 from .domains import DomainError, requested_domains, validate_routing
 from .health import check_tasks, edge_available
 from .models import (
@@ -105,16 +105,20 @@ def repair_labels(live, desired):
     route = rf"{re.escape(desired.name)}(?:-\d+)?"
     namespace = re.compile(
         rf"traefik\.http\.(?:services\.{route}\.loadbalancer\.server\.port|"
-        rf"routers\.{route}\.(?:rule|entrypoints|service|tls(?:\.certresolver|\.domains\[\d+\]\.main)?))"
+        rf"routers\.{route}\.(?:rule|entrypoints|service|middlewares|tls(?:\.certresolver|\.domains\[\d+\]\.main)?))"
     )
 
     def managed(key):
+        if key.endswith(".middlewares") and not (
+            live.labels.get(key, "").startswith("gateway-") or key in desired.labels
+        ):
+            return False
         return key in (
             "traefik.enable",
             "traefik.swarm.network",
             "bumblecd.domains",
             "bumblecd.domain-options",
-        ) or namespace.fullmatch(key)
+        ) or key.startswith("bumblecd.backend.") or namespace.fullmatch(key)
 
     return {
         **{k: v for k, v in live.labels.items() if not managed(k)},
@@ -392,7 +396,7 @@ def inspect_service(app_id, engine, maintenance):
             if active:
                 return recover_job(active, engine)
             runtime = (
-                ServiceRuntime.objects.select_related("application__scope", "applied")
+                ServiceRuntime.objects.select_related("application__scope", "application__traffic", "applied")
                 .filter(application_id=app_id)
                 .first()
             )
@@ -413,6 +417,15 @@ def inspect_service(app_id, engine, maintenance):
                 )
                 if reconcile_networks(runtime, engine, live, maintenance):
                     return
+                if hasattr(runtime.application, "traffic") and runtime.policy != Policy.PAUSED:
+                    try:
+                        if traffic.reconcile(engine, runtime, live):
+                            live = engine.get_service(live.id)
+                    except (OrchestratorError, OSError, ValueError, KeyError):
+                        traffic.TrafficSettings.objects.filter(application_id=app_id).update(
+                            status="Update failed. Check the edge, proxy and Swarm access."
+                        )
+                        log.warning("Traffic update failed for service %s", app_id)
                 reconcile(runtime, engine, live, maintenance)
                 if (
                     live

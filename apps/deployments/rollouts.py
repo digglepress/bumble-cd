@@ -23,6 +23,8 @@ from .scheduling import PolicyError, check_quota, check_revision, lock_scope
 
 
 def validate(app, values):
+    if getattr(app, "traffic", None) and app.traffic.gateway:
+        raise PolicyError("Staged routing is unavailable while the API gateway is active.")
     runtime = getattr(app, "runtime", None)
     if (
         app.engine

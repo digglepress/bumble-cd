@@ -136,6 +136,8 @@ jobs:
             deploy/install.sh \
             deploy/manager-swap.sh \
             deploy/host-firewall.sh \
+            deploy/network_agent.py \
+            deploy/bumblecd-network-agent.service \
             deploy/upgrade.sh \
             deploy/upgrade-agent.sh \
             deploy/control-plane-settings.sh \

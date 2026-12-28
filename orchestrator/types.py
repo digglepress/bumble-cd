@@ -70,6 +70,7 @@ class ServiceInfo:
     placement: dict = field(default_factory=dict)
     network_ids: tuple[str, ...] = ()
     previous_network_ids: tuple[str, ...] = ()
+    virtual_ips: dict[str, str] = field(default_factory=dict)
 
     @property
     def is_converged(self) -> bool:

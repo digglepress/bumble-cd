@@ -1,0 +1,21 @@
+[Unit]
+Description=BumbleCD workload firewall agent
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/bumblecd/network-agent.env
+Environment=BUMBLECD_TOKEN_FILE=/etc/bumblecd/network-agent.token
+ExecStart=/usr/bin/python3 -I /usr/local/lib/bumblecd/network_agent.py
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

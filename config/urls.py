@@ -47,6 +47,7 @@ urlpatterns = [
     path("api/ui/v1/account/password/", core_ui_api.PasswordChange.as_view()),
     path("api/ui/v1/", include("apps.core.access_urls")),
     path("api/ui/v1/", include("apps.deployments.network_api")),
+    path("api/ui/v1/", include("apps.deployments.traffic_api")),
     path("api/ui/v1/", include("apps.deployments.stacks.api")),
     path("api/ui/v1/", include("apps.deployments.resources.api")),
     path("api/ui/v1/", include("apps.deployments.ui_api")),
