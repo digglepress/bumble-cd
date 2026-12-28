@@ -511,6 +511,19 @@ def reconnect_networks(engine):
         close_old_connections()
 
 
+def advance_sets():
+    from .stateful import StatefulSet, tick
+
+    try:
+        for pk in StatefulSet.objects.filter(state="applying").values_list("pk", flat=True):
+            try:
+                tick(pk)
+            except Exception:
+                log.exception("Stateful rollout interrupted for set %s", pk)
+    finally:
+        close_old_connections()
+
+
 def _restore_memberships(engine):
     # Compose replaces containers during upgrades. Restore their memberships
     # without redeploying any application or reattaching stopped environments.
@@ -539,7 +552,7 @@ def run_controller(stop):
         sampling = dispatch = syncing = None
         next_git = next_preview = 0
         staging = {}
-        maintenance = network_task = None
+        maintenance = network_task = sets_task = None
         while not stop.is_set():
             if heartbeat:
                 heartbeat()
@@ -590,6 +603,8 @@ def run_controller(stop):
                     syncing = git.submit(fleets.poll)
                     next_git = now + 60
                 if now >= next_preview:
+                    if sets_task is None or sets_task.done():
+                        sets_task = pool.submit(advance_sets)
                     for pk, future in list(staging.items()):
                         if future.done():
                             del staging[pk]
