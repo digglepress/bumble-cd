@@ -12,6 +12,9 @@ function destinations(config, requested, preview) {
 }
 
 const screenLabels = {
+  stateful: 'A stateful set with three healthy members, each on its own node and disk',
+  volumes: 'Volume usage, an S3 snapshot destination and the option to expand the volume',
+  clusters: 'PostgreSQL replication status, lag and a promotion action for a streaming replica',
   dependencies: 'Workload waiting for all database replicas to be healthy before deployment',
   init: 'Init container checking PostgreSQL readiness with a timeout and an abort policy',
   companion: 'Redis companion container with independent CPU, memory and replica settings',
@@ -28,6 +31,11 @@ const screenLabels = {
 // Only publish reviewed prose or these curated descriptions. Never dump commits,
 // installation commands, issue text or credentials into a public announcement.
 const topics = [
+  {
+    title: /\bstateful\b/i, file: /\/(?:stateful|database_ha)\.py$/,
+    views: ['stateful', 'volumes', 'clusters'],
+    text: 'Give each replica a stable name and its own disk. Open Operations to take snapshots and inspect replication on connected database clusters.',
+  },
   {
     title: /\bworkloads?\b/i, file: /\/(?:workloads\.py|workload_api\.py|workload\/)/,
     views: ['dependencies', 'init', 'companion'],

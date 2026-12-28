@@ -22,6 +22,7 @@ from django.conf import settings  # noqa: E402
 
 import apps.core.backup_tasks  # noqa: E402,F401
 import apps.deployments.database_backups  # noqa: E402,F401
+import apps.deployments.database_ha  # noqa: E402,F401
 import apps.deployments.storage  # noqa: E402,F401
 import apps.deployments.tasks  # noqa: E402,F401  (registers tasks)
 import apps.servers.tasks  # noqa: E402,F401

@@ -27,6 +27,8 @@ done
 
 def deletion_volumes(app):
     """Include named mounts from configurations that may previously have been deployed."""
+    if hasattr(app, "stateful_member"):
+        raise DeploymentError("Scale the stateful set down to retain the replica and its storage.")
     mounts = list(app.volumes)
     for spec in app.deployments.exclude(operation=Deployment.Operation.DELETE).values_list("spec", flat=True).iterator():
         mounts.extend(spec.get("volumes", []))
@@ -56,6 +58,8 @@ def _node_command(executor, script, node_id, names=()):
 
 def delete_service(job, *, log, on_removed=None):
     app = job.application
+    if hasattr(app, "stateful_member"):
+        raise DeploymentError("Stateful replicas are protected from individual deletion.")
     if app.job_runs.filter(finished_at=None).exists():
         raise DeploymentError("Wait for active jobs to finish or cancel them first.")
     if app.bucket_connections.exists() or app.consumers.exists():

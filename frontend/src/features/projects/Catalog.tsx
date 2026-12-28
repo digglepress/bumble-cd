@@ -51,7 +51,10 @@ export function Catalog({ bootstrap }: { bootstrap: Bootstrap }) {
     && [item.name, item.key, item.description, item.category, item.version].join(' ').toLowerCase().includes(search.toLowerCase().trim()));
   return (
     <BumbleCDStack gap="xl">
-      <PageHeader eyebrow={data ? data.project + ' / ' + data.name : 'Environment'} title="Add a resource" />
+      <PageHeader eyebrow={data ? data.project + ' / ' + data.name : 'Environment'} title="Add a resource"
+        actions={bootstrap.owner && <BumbleCDButton component={Link} to={'/operations/?tab=stateful&scope=' + bootstrap.id}>
+          Create stateful set
+        </BumbleCDButton>} />
       {error && <ErrorState title="Resource catalog unavailable" description={errorDescription(error)} onRetry={reload} />}
       {loading && <LoadingState label="Loading resource choices" rows={2} />}
       {data && <>
