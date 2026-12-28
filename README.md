@@ -1023,6 +1023,15 @@ npm run test:lab
 
 The suite checks lab labels, node count, Docker image and loopback binding. It exercises deployment, routing, recovery, terminal and file access, database restore from Garage and SILO, and cluster operations. It tests hostnames with local HTTP Host headers. No public DNS is needed. It temporarily activates the manager for overlay access and restores its availability afterwards. Records, volumes and lab containers remain for inspection and consume disk space.
 
+Full CI runs four independent three-node labs in parallel. Each lab verifies the checksum of the same scanned image before loading it. To reproduce one job locally, run `npm run test:lab -- --suite networking` from `frontend/`. Use a separate lab per concurrent run. Without a suite argument the scenarios run sequentially in one lab.
+
+| Suite | Scenarios |
+| --- | --- |
+| `routing` | Placement, private DNS, domains, Stack deployment and partial failure, replica recovery |
+| `networking` | Network isolation, attachment and revocation, scheduled and manual jobs |
+| `scaling` | Autoscaling, stateful workloads and Sentinel failover |
+| `operations` | Volume and rollout operations, multi-container workloads and database backup and restore |
+
 | Focused command from `frontend/` | Coverage |
 | --- | --- |
 | `npm run test:lab -- --storage-only` | PostgreSQL backups and restores. Append `garage` or `silo` for one provider. |

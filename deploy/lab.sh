@@ -8,7 +8,8 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 case "${1:-}" in
     -h|--help)
         printf '%s\n' "Usage: bash deploy/lab.sh" \
-            "Optional: BUMBLECD_LAB_NAME=bumblecd-lab, BUMBLECD_LAB_PORT=8088, BUMBLECD_LAB_DIND_IMAGE=docker:28.5.2-dind"
+            "Optional: BUMBLECD_LAB_NAME=bumblecd-lab, BUMBLECD_LAB_PORT=8088, BUMBLECD_LAB_DIND_IMAGE=docker:28.5.2-dind" \
+            "Set BUMBLECD_LAB_IMAGE_ID to a full local image ID to reuse a previously built image."
         exit 0
         ;;
     "") ;;
@@ -38,6 +39,10 @@ worker1="${project}-worker-1"
 worker2="${project}-worker-2"
 network="${project}-net"
 image="bumblecd:${project}-local"
+image_id="${BUMBLECD_LAB_IMAGE_ID:-}"
+if [[ -n "$image_id" && ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    die "BUMBLECD_LAB_IMAGE_ID must be a full local image ID."
+fi
 label='io.bumblecd.lab'
 state='/var/lib/bumblecd-lab'
 
@@ -219,8 +224,14 @@ if ! engine "$manager" network inspect paas_proxy >/dev/null 2>&1; then
     engine "$manager" network create --driver overlay --attachable paas_proxy >/dev/null
 fi
 
-log "Building BumbleCD on the outer Docker host, then loading it into the capped manager"
-docker build -f "$(native_path "$root/deploy/Dockerfile")" -t "$image" "$(native_path "$root")"
+if [[ -n "$image_id" ]]; then
+    log "Using the tested local BumbleCD image $image_id"
+    docker image tag "$image_id" "$image"
+else
+    log "Building BumbleCD on the outer Docker host"
+    docker build -f "$(native_path "$root/deploy/Dockerfile")" -t "$image" "$(native_path "$root")"
+fi
+log "Loading BumbleCD into the capped manager"
 docker image save "$image" | docker exec -i "$manager" docker image load
 docker cp "$(native_path "$root/deploy/docker-compose.yml")" "${manager}:${state}/docker-compose.yml"
 docker exec "$manager" sh -eu -c '
