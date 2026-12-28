@@ -116,10 +116,21 @@ def lock_scope(pk):
 
 def _allocation(spec):
     count = 0 if spec.get("global_mode") else spec.get("replicas", 1)
+    # Companions have independent replica counts. Only one lifecycle step runs at once.
+    steps = spec.get("workload", {}).get("steps", [])
+    companions = [s for s in steps if s["phase"] == "companion"]
+    temporary = [s for s in steps if s["phase"] != "companion"]
+
+    def total(key):
+        if not count or not spec.get(key):
+            return None
+        return (count * spec[key] + sum(s[key] * s["replicas"] for s in companions)
+                + max((s[key] for s in temporary), default=0))
+
     return {
-        "services": 1,
-        "cpu_millicores": count * spec["cpu_millicores"] if count and spec.get("cpu_millicores") else None,
-        "memory_mb": count * spec["memory_mb"] if count and spec.get("memory_mb") else None,
+        "services": 1 + len(companions) + bool(temporary),
+        "cpu_millicores": total("cpu_millicores"),
+        "memory_mb": total("memory_mb"),
         "volumes": sum(m.get("type", "volume") == "volume" for m in spec.get("volumes", [])),
     }
 
@@ -128,7 +139,7 @@ def usage(scope, candidates=(), extra=None):
     # Never release a live reservation just because an operator saved a smaller draft.
     # Charge the maximum of draft, applied and queued configurations per service.
     rows = defaultdict(list)
-    for draft in scope.services.values("pk", "global_mode", "replicas", "cpu_millicores", "memory_mb", "volumes"):
+    for draft in scope.services.values("pk", "global_mode", "replicas", "cpu_millicores", "memory_mb", "volumes", "workload"):
         rows[draft["pk"]].append(_allocation(draft))
     for app in candidates:
         rows[app.pk or id(app)] = [_allocation(vars(app))]
@@ -153,7 +164,7 @@ def usage(scope, candidates=(), extra=None):
     # A job runs separately from the web replicas. Keep its reservation until cleanup.
     active = ServiceJobRun.objects.filter(application__scope=scope, finished_at=None)
     for pk, spec in active.values_list("pk", "deployment__spec"):
-        rows[("job", pk)].append(_allocation({**(spec or {}), "replicas": 1, "global_mode": False, "volumes": []}))
+        rows[("job", pk)].append(_allocation({**(spec or {}), "replicas": 1, "global_mode": False, "volumes": [], "workload": {}}))
     from .models import Rollout
     for pk, spec in Rollout.objects.filter(application__scope=scope, finished=False).values_list("pk", "candidate__spec"):
         rows[("rollout", pk)].append(_allocation(spec))
@@ -192,6 +203,9 @@ def admit(app):
 
 
 def check_revision(app, spec):
+    from .workloads import validate
+
+    validate(spec)
     scope = Environment.objects.get(pk=app.scope_id)
     if spec.get("network", settings.PROXY_NETWORK) != network_name(scope):
         raise PolicyError(

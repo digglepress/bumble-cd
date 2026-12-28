@@ -52,6 +52,7 @@ urlpatterns = [
     path("api/ui/v1/", include("apps.deployments.ui_api")),
     path("api/ui/v1/", include("apps.deployments.operations_api")),
     path("api/ui/v1/", include("apps.deployments.jobs_api")),
+    path("api/ui/v1/", include("apps.deployments.workload_api")),
     path("api/ui/v1/", include("apps.deployments.monitoring_api")),
     path("api/ui/v1/", include("apps.deployments.management_api")),
     path("api/ui/v1/", include("apps.deployments.panel_api")),

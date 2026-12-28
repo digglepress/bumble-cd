@@ -15,6 +15,7 @@ urlpatterns = [
     path("<int:pk>/monitoring/", views.detail, name="monitoring"),
     path("<int:pk>/networks/", views.detail, name="networks"),
     path("<int:pk>/jobs/", views.detail, name="jobs"),
+    path("<int:pk>/workload/", views.detail, name="workload"),
     path("<int:pk>/scaling/", views.detail, name="scaling"),
     path("<int:pk>/manage/", views.detail, name="resource_manager"),
     path("environments/<int:env_id>/new/databases/", database_views.catalog, name="database_catalog"),

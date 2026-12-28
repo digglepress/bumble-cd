@@ -7,7 +7,7 @@ import logging
 from django.db import IntegrityError, transaction
 
 from apps.deployments.git_oauth import resolve_branch
-from apps.deployments.models import Deployment
+from apps.deployments.models import Deployment, ServiceRuntime
 from apps.deployments.networking import extras
 from apps.deployments.scheduling import PolicyError, check_revision, lock_scope, network_name
 from apps.deployments.services import snapshot
@@ -39,6 +39,19 @@ def create_deployment(app, operation, *, target=None, resolved_revision=None) ->
         with transaction.atomic():
             scope = lock_scope(app.scope_id)
             app.scope = scope
+            if operation == Deployment.Operation.ROLLBACK and target is None:
+                runtime = ServiceRuntime.objects.select_related("applied").filter(application=app).first()
+                applied = runtime.applied if runtime else None
+                if applied:
+                    # A Swarm rollback only restores one service. Replay the previous
+                    # successful group snapshot, including its pinned commands.
+                    prior = app.deployments.filter(
+                        state=Deployment.State.SUBMITTED, pk__lt=applied.pk,
+                    ).exclude(image="").first()
+                    if applied.spec.get("workload") or (prior and prior.spec.get("workload")):
+                        if not prior:
+                            raise DeploymentConflict("No previous workload deployment is available.")
+                        target = prior
             spec = {**target.spec, "network": network_name(scope),
                       "additional_networks": [n.docker_name for n in extras(app)]} if target else snapshot(app)
             if revision:
