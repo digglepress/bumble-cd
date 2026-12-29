@@ -34,7 +34,7 @@ from .models import (
 from .networking import reconcile_networks
 from .probes import needs_restart, ready
 from .scaling import autoscale
-from .scheduling import network_name
+from .scheduling import capacity_explanation, network_name
 from .services import DeploymentError, deploy, make_spec, service_name
 from .terminal import TerminalError, run_terminal
 
@@ -50,6 +50,9 @@ def report(runtime, state, message, level="info"):
         return
     runtime.state, runtime.message, runtime.checked_at = state, message, now
     runtime.save(update_fields=["state", "message", "checked_at"])
+    if changed and (level == "error" or state == "healthy"):
+        from .insights import track
+        track(runtime, now)
     if changed:
         ClusterEvent.objects.create(
             application_id=runtime.application_id,
@@ -143,7 +146,7 @@ def reconcile(runtime, engine, live, maintenance):
         )
     staging = app.rollouts.filter(finished=False).exists()
     desired = make_spec(job, job.image)
-    if runtime.target_replicas and not app.engine and not desired.mounts:
+    if runtime.target_replicas is not None and not app.engine and not desired.mounts:
         desired = replace(desired, replicas=runtime.target_replicas)
     checks = job.spec.get("probes") or {}
     if not live:
@@ -175,11 +178,14 @@ def reconcile(runtime, engine, live, maintenance):
         return report(
             runtime, "blocked", "Service ownership or mode changed. Review manually.", "error"
         )
+    if desired.hardened and live.hardened_user != desired.user:
+        readiness.publish(app.pk, {}, [], {})
+        return report(runtime, "blocked", "Container user, capabilities or root filesystem changed. Review manually.", "error")
     if desired.global_mode:
         desired = replace(desired, replicas=live.replicas_desired)
         if not desired.replicas:
             return report(runtime, "waiting", "No eligible nodes for this global workload.", "warning")
-    if not live.replicas_desired:
+    if not live.replicas_desired and desired.replicas and runtime.previous_replicas != 0:
         readiness.publish(app.pk, {}, [], {})
         return report(runtime, "stopped", "Swarm is scaled to zero. Redeploy to resume.")
     if live.update_state in {"updating", "paused", "rollback_started", "rollback_paused"}:
@@ -236,7 +242,7 @@ def reconcile(runtime, engine, live, maintenance):
         return report(
             runtime,
             "capacity",
-            "No suitable node. Check available memory, CPU and placement constraints.",
+            capacity_explanation(engine, live.id, desired),
             "error",
         )
 
@@ -318,18 +324,20 @@ def reconcile(runtime, engine, live, maintenance):
     ):
         runtime.attempts, runtime.retry_at = 0, None
         runtime.save(update_fields=["attempts", "retry_at"])
-    if runtime.previous_replicas:
+    if runtime.previous_replicas is not None:
         ServiceRuntime.objects.filter(pk=runtime.pk, scaling_revision=runtime.scaling_revision).update(
             previous_replicas=None,
         )
         runtime.previous_replicas = None
     if workloads.reconcile_companions(runtime, engine, maintenance):
         return
-    if target := autoscale(runtime, set(running)):
+    if (target := autoscale(runtime, set(running))) is not None:
         engine.repair_service(
             live, replicas=target, labels=live.labels, limits=live.limits, reservations=live.reservations,
         )
         return report(runtime, "converging", f"Scaling to {target} replicas.")
+    if desired.replicas == 0:
+        return report(runtime, "sleeping", "Waiting for scheduled or external demand.")
     report(
         runtime,
         "healthy",
@@ -345,6 +353,12 @@ def recover_job(job, engine=None):
         return
     rows = Deployment.objects.filter(pk=job.pk, state=job.state, updated_at=job.updated_at)
     if job.state == Deployment.State.QUEUED:
+        if job.approval == "pending":
+            if timezone.now() - job.created_at >= timedelta(hours=24):
+                rows.filter(approval="pending").update(
+                    approval="expired", state="failed", error="Deployment review expired.", updated_at=timezone.now()
+                )
+            return
         if rows.update(updated_at=timezone.now()):
             ClusterEvent.objects.create(
                 application_id=job.application_id,
@@ -569,6 +583,8 @@ def run_controller(stop):
         while not stop.is_set():
             if heartbeat:
                 heartbeat()
+                from apps.core.ha import record
+                record("leader")
             try:
                 now = time.monotonic()
                 # Check the whole cluster on the regular sweep. Between sweeps,

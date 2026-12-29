@@ -674,6 +674,7 @@ class SwarmOrchestrator(Orchestrator):
         spec = attrs.get("Spec") or {}
         task_template = spec.get("TaskTemplate") or {}
         container = task_template.get("ContainerSpec") or {}
+        update = spec.get("UpdateConfig") or {}
         status = attrs.get("ServiceStatus") or {}
         mode = spec.get("Mode") or {}
         endpoint = attrs.get("Endpoint") or {}
@@ -689,6 +690,10 @@ class SwarmOrchestrator(Orchestrator):
             id=attrs.get("ID", ""),
             name=spec.get("Name", ""),
             image=container.get("Image", ""),
+            rolling_stateless=(update.get("Order") == "start-first" and update.get("Parallelism") == 1
+                               and not container.get("Mounts") and not (task_template.get("Placement") or {}).get("Constraints")),
+            hardened_user=container.get("User", "") if (container.get("ReadOnly") and not container.get("CapabilityAdd")
+                and "ALL" in (container.get("CapabilityDrop") or [])) else "",
             mode="global" if "Global" in mode else "replicated",
             replicas_desired=int(
                 (mode.get("Replicated") or {}).get("Replicas", status.get("DesiredTasks", 0))

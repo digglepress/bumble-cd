@@ -19,6 +19,22 @@ class APITests(TestCase):
     def auth(self, raw):
         return {"Authorization": f"Bearer {raw}"}
 
+    def test_scoped_token_excludes_other_services_across_routes(self):
+        other = Application.objects.create(scope=self.app.scope, slug="other", image="alpine:3")
+        job = Deployment.objects.create(application=other, operation="deploy", spec={})
+        _, token = APIToken.issue("limited", ["deploy", "read", "logs", f"service:{self.app.pk}"])
+        auth = self.auth(token)
+        url = reverse("api:services")
+        page = self.client.get(url, headers=auth).json()
+        self.assertEqual([s["id"] for s in page["services"]], [self.app.pk])
+        self.assertFalse(self.client.get(url, {"after": self.app.pk}, headers=auth).json()["services"])
+        self.assertEqual(self.client.get(url, {"after": -2}, headers=auth).status_code, 400)
+        for route in ("service", "logs", "deployment"):
+            pk = job.pk if route == "deployment" else other.pk
+            self.assertEqual(self.client.get(reverse("api:" + route, args=[pk]), headers=auth).status_code, 404)
+        for route in ("deploy", "rollback"):
+            self.assertEqual(self.client.post(reverse("api:" + route, args=[other.pk]), headers=auth).status_code, 404)
+
     def test_missing_and_invalid_tokens_are_rejected(self):
         url = reverse("api:services")
         self.assertEqual(self.client.get(url).status_code, 401)

@@ -7,16 +7,23 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import ACTIVE_DEPLOYMENT_STATES, ClusterEvent, ServiceRuntime
+from .models import ACTIVE_DEPLOYMENT_STATES, ClusterEvent, DemandSignal, ServiceRuntime
 from .monitoring import MAX_AGE
 from .scheduling import PolicyError, check_quota, lock_scope
+
+PUSH_METRICS = ("redis", "rabbitmq", "connections", "custom")
 
 
 class ScalingInput(serializers.Serializer):
     revision = serializers.IntegerField(min_value=0)
     automatic = serializers.BooleanField()
     replicas = serializers.IntegerField(min_value=1, max_value=100, required=False)
-    minimum = serializers.IntegerField(min_value=1, max_value=100, default=1)
+    minimum = serializers.IntegerField(min_value=0, max_value=100, default=1)
+    metric = serializers.ChoiceField(choices=("", "requests", "latency", *PUSH_METRICS), default="")
+    target = serializers.IntegerField(min_value=1, max_value=1000000000, default=100)
+    schedule = serializers.RegexField(r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$",
+                                     default="", allow_blank=True)
+    scheduled = serializers.IntegerField(min_value=1, max_value=100, default=1)
     maximum = serializers.IntegerField(min_value=1, max_value=100, default=5)
     cpu = serializers.IntegerField(min_value=1, max_value=100, allow_null=True, default=None)
     memory = serializers.IntegerField(min_value=1, max_value=100, allow_null=True, default=None)
@@ -30,8 +37,14 @@ class ScalingInput(serializers.Serializer):
                 raise serializers.ValidationError("Enter a manual replica count.")
         elif data["minimum"] > data["maximum"]:
             raise serializers.ValidationError("Minimum replicas cannot exceed maximum replicas.")
-        elif not (data["cpu"] or data["memory"]):
-            raise serializers.ValidationError("Set a CPU or memory target.")
+        elif data["schedule"] and (
+            data["scheduled"] > data["maximum"] or data["schedule"][:5] == data["schedule"][6:]
+        ):
+            raise serializers.ValidationError("Use distinct times and keep scheduled replicas within the maximum.")
+        elif not (data["cpu"] or data["memory"] or data["metric"] or data["schedule"]):
+            raise serializers.ValidationError("Set a resource target, event metric or schedule.")
+        elif data["minimum"] == 0 and (data["cpu"] or data["memory"] or data["metric"] in ("requests", "latency")):
+            raise serializers.ValidationError("Zero replicas requires an external signal or schedule without local metrics.")
         return data
 
 
@@ -53,7 +66,7 @@ def eligibility(app, job, policy):
 
 
 def desired_count(runtime):
-    return runtime.target_replicas or (
+    return runtime.target_replicas if runtime.target_replicas is not None else (
         runtime.applied.spec.get("replicas") if runtime.applied else None
     )
 
@@ -74,7 +87,59 @@ def _demand(data, tasks, job, policy):
                 return None
             mean = sum(row[key] for row in readings.values()) / len(tasks)
             ratios.append(100 * mean / job.spec[field] / policy[key])
-    return max(ratios)
+    metric = policy.get("metric")
+    if metric in ("requests", "latency"):
+        value = data.get(metric)
+        if value is None:
+            if metric != "latency" or data.get("requests") != 0:
+                return None
+            value = 0
+        denominator = policy["target"] * (len(tasks) if metric == "requests" else 1)
+        ratios.append(value / denominator)
+    return max(ratios, default=0)
+
+
+@transaction.atomic
+def observe(app, metric, value):
+    """Accept a current gauge from a trusted collector. Silence is never a zero."""
+    runtime = ServiceRuntime.objects.select_for_update().filter(application=app).first()
+    if (not runtime or not runtime.applied_id or metric not in PUSH_METRICS
+            or runtime.scaling.get("metric") != metric or not runtime.scaling.get("automatic")
+            or not math.isfinite(value) or not 0 <= value <= 1e15):
+        raise PolicyError("Select a matching external metric and send a nonnegative, finite reading.")
+    now = timezone.now()
+    previous = DemandSignal.objects.filter(application=app, deployment=runtime.applied, metric=metric).first()
+    idle = None
+    if value == 0:
+        idle = now
+        if previous and previous.idle_since and (now - previous.observed).total_seconds() <= MAX_AGE:
+            idle = previous.idle_since
+    DemandSignal.objects.update_or_create(application=app, defaults={
+        "metric": metric, "deployment": runtime.applied, "observed": now,
+        "value": value, "idle_since": idle,
+    })
+
+
+def floor(policy, now):
+    schedule = policy.get("schedule")
+    if schedule:
+        start, end = schedule.split("-")
+        clock = now.strftime("%H:%M")
+        active = start <= clock < end if start < end else clock >= start or clock < end
+        if active:
+            return max(policy["minimum"], policy["scheduled"])
+    return policy["minimum"]
+
+
+def event_demand(runtime, now):
+    policy = runtime.scaling
+    signal = DemandSignal.objects.filter(
+        application=runtime.application, deployment=runtime.applied, metric=policy["metric"],
+        observed__gte=now - timedelta(seconds=MAX_AGE),
+    ).first()
+    if not signal:
+        return None
+    return math.ceil(signal.value / policy["target"]), signal.idle_since
 
 
 def recommendation(runtime, tasks, now):
@@ -82,6 +147,30 @@ def recommendation(runtime, tasks, now):
     policy, job, current = runtime.scaling, runtime.applied, len(tasks)
     if reason := eligibility(runtime.application, job, policy):
         return current, reason
+    metric = policy.get("metric")
+    minimum = floor(policy, now)
+    if policy.get("schedule") and current < minimum:
+        return min(current + policy["step"], minimum), "Scheduled minimum."
+    if metric in PUSH_METRICS:
+        demand = event_demand(runtime, now)
+        if demand is None:
+            return current, "Waiting for a fresh external metric."
+        requested, idle = demand
+        minimum = max(minimum, min(requested, policy["maximum"]))
+        if current < minimum:
+            return min(current + policy["step"], minimum), "External demand."
+        if current == 1 and not minimum and (
+            not idle or (now - idle).total_seconds() < policy["stabilization"]
+        ):
+            return current, "Waiting for continuous idle readings."
+    if (metric in PUSH_METRICS or policy.get("schedule")) and not (
+        policy["cpu"] or policy["memory"] or metric in ("requests", "latency")
+    ):
+        if current <= minimum:
+            return current, "At the scheduled or external target."
+        if runtime.scaled_at and (now - runtime.scaled_at).total_seconds() < policy["stabilization"]:
+            return current, "Waiting for the scale-down window."
+        return current - 1, "Scheduled or external demand decreased."
     since = now - timedelta(seconds=policy["stabilization"] + MAX_AGE)
     samples = runtime.application.samples.filter(collected_at__gte=since).order_by("-collected_at")
     newest, last = None, now
@@ -95,8 +184,8 @@ def recommendation(runtime, tasks, now):
             break
         if newest is None:
             newest = sample.collected_at
-            if current < policy["minimum"]:
-                return min(current + policy["step"], policy["minimum"]), "Below minimum replicas."
+            if current < minimum:
+                return min(current + policy["step"], minimum), "Below minimum replicas."
             if current > policy["maximum"]:
                 return current - 1, "Above maximum replicas."
             if ratio > 1.1:
@@ -104,7 +193,7 @@ def recommendation(runtime, tasks, now):
                     policy["maximum"], current + policy["step"], math.ceil(current * ratio)
                 )
                 return target, "Usage above target." if target > current else "At maximum replicas."
-            if current == policy["minimum"] and ratio < 0.9:
+            if current == minimum and ratio < 0.9:
                 return current, "At minimum replicas."
         if ratio >= 0.9 or math.ceil(current * ratio) >= current:
             return current, "Holding the current replica count."
@@ -118,7 +207,7 @@ def recommendation(runtime, tasks, now):
 
 def admit_target(runtime, target):
     scope = lock_scope(runtime.application.scope_id)
-    check_quota(scope, extra=(runtime.application_id, {**runtime.applied.spec, "replicas": target}))
+    check_quota(scope, extra=(runtime.application_id, {**runtime.applied.spec, "replicas": max(1, target)}))
 
 
 def _status(runtime, message, *, warning=False):

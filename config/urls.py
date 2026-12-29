@@ -7,6 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect
 from django.urls import include, path
 
+from apps.core import devices, directory, identity
 from apps.core import ui_api as core_ui_api
 from apps.core.setup import initial_setup, setup_available
 
@@ -33,6 +34,11 @@ def account_route(request):
 urlpatterns = [
     path("setup/", initial_setup, name="initial_setup"),
     path("login/", login_view, name="login"),
+    path("login/device/", devices.device),
+    path("login/ldap/", directory.directory_login),
+    path("login/saml/consume/", directory.consume),
+    path("login/<slug:provider>/start/", identity.start, name="identity_start"),
+    path("login/<slug:provider>/callback/", identity.callback, name="identity_callback"),
     path("logout/", auth_views.LogoutView.as_view(), name="logout"),
     path("password/change/", account_route, name="password_change"),
     path("networks/", stack_route, name="networks"),

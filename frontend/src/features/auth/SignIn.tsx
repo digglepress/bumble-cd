@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { Bootstrap } from '@/lib/api/contracts';
 import { BumbleCDMark, BumbleCDWordmark } from '@/ui/brand';
 import { AuthProductPanel } from './AuthProductPanel';
+import { PasskeyLogin } from './Devices';
 import {
   BumbleCDAlert, BumbleCDButton, BumbleCDPasswordInput, BumbleCDText,
   BumbleCDTextInput,
@@ -28,6 +29,7 @@ export function SignIn({
   onToggleScheme: () => void;
 }) {
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [code, setCode] = useState('');
   const [showLoginError, setShowLoginError] = useState(bootstrap.loginError);
 
   function validateBeforeSubmit(event: FormEvent<HTMLFormElement>) {
@@ -96,6 +98,11 @@ export function SignIn({
                 error={errors.password}
                 onChange={() => clearError('password')}
               />
+              <details open={!!code}>
+                <summary>Two-factor authentication</summary>
+                <BumbleCDTextInput label="Authenticator code" name="code" autoComplete="one-time-code"
+                  value={code} onChange={event => setCode(event.currentTarget.value)} />
+              </details>
               <BumbleCDButton
                 type="submit"
                 fullWidth
@@ -104,7 +111,16 @@ export function SignIn({
               >
                 Sign in
               </BumbleCDButton>
+              {bootstrap.directoryLogin && <BumbleCDButton variant="default" type="submit" formAction="/login/ldap/">Sign in with LDAP</BumbleCDButton>}
             </form>
+            <PasskeyLogin csrf={bootstrap.csrf} code={code} />
+            {bootstrap.identityDenied && <BumbleCDAlert color="red">Sign-in failed. Check your account link or contact the owner.</BumbleCDAlert>}
+            {bootstrap.identityProviders?.map(provider => (
+              <form key={provider.url} method="post" action={provider.url}>
+                <input type="hidden" name="csrfmiddlewaretoken" value={bootstrap.csrf} />
+                <BumbleCDButton mt="sm" fullWidth variant="default" type="submit">Continue with {provider.label}</BumbleCDButton>
+              </form>
+            ))}
           </div>
 
           <BumbleCDText className="wg-auth-foot">Self-hosted control plane · Apache-2.0</BumbleCDText>

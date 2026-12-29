@@ -1,0 +1,22 @@
+# Include from the BumbleCD project at a reviewed Git revision and extend this job.
+.bumblecd-deploy:
+  image: python:3.13-slim
+  script:
+    - |
+      python3 - <<'PY'
+      import os
+      from pathlib import Path
+      import re
+      import urllib.request
+
+      revision = os.environ["BUMBLECD_CLIENT_COMMIT"]
+      if not re.fullmatch("[a-f0-9]{40}", revision):
+          raise SystemExit("Set BUMBLECD_CLIENT_COMMIT to the complete reviewed commit ID.")
+      url = "https://raw.githubusercontent.com/digglepress/bumble-cd/" + revision + "/cli/bumblecd.py"
+      with urllib.request.urlopen(url, timeout=20) as response:
+          Path("/tmp/bumblecd.py").write_bytes(response.read())
+      PY
+    - python3 /tmp/bumblecd.py deploy "$BUMBLECD_SERVICE" --wait 300
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true"'
+      when: manual

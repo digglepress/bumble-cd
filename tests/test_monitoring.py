@@ -118,6 +118,103 @@ class MonitoringTests(TestCase):
         self.assertEqual(usage(self.scope)["memory_mb"], 300)
         self.assertEqual(self.runtime.applied.spec["replicas"], 2)
 
+    def test_queue_signal_sleeps_wakes_and_does_not_guess_on_stale_data(self):
+        from apps.core.models import APIToken
+        from apps.deployments.models import DemandSignal
+
+        self.policy(minimum=0, cpu=None, memory=None, metric="redis", target=100, stabilization=60)
+        _, raw = APIToken.issue("gauge", ["signal", f"service:{self.app.pk}"])
+        url = f"/api/v1/services/{self.app.pk}/signal"
+
+        def send(value):
+            response = self.client.post(
+                url, {"metric": "redis", "value": value}, content_type="application/json",
+                HTTP_AUTHORIZATION="Bearer " + raw,
+            )
+            self.assertEqual(response.status_code, 202, response.content)
+
+        self.elapsed()
+        self.assertEqual(self.inspect(), 2)
+        send(0)
+        self.assertEqual(self.inspect(), 1)
+        self.elapsed()
+        self.assertEqual(self.inspect(), 1)
+        DemandSignal.objects.update(idle_since=timezone.now() - timedelta(minutes=3))
+        self.assertEqual(self.inspect(), 0)
+        self.assertEqual(self.client.get(self.url + "scaling/").json()["replicas"], 0)
+        self.elapsed()
+        self.assertEqual(self.inspect(), 0)
+        send(350)
+        self.assertEqual(self.inspect(), 2)
+        self.elapsed()
+        DemandSignal.objects.update(observed=timezone.now() - timedelta(minutes=4))
+        self.assertEqual(self.inspect(), 2)
+
+    def test_requests_and_schedule(self):
+        from apps.deployments.scaling import floor
+
+        self.policy(cpu=None, memory=None, metric="requests", target=50)
+        self.elapsed()
+        self.readings()
+        row = self.app.samples.latest("pk")
+        row.data["requests"] = 180
+        row.save()
+        self.assertEqual(self.inspect(), 4)
+        schedule = dict(minimum=0, scheduled=5, schedule="22:00-06:00")
+        for hour, expected in ((22, 5), (0, 5), (6, 0), (20, 0)):
+            self.assertEqual(floor(schedule, timezone.now().replace(hour=hour, minute=0)), expected)
+
+    def test_manual_token_scale_cannot_override_automatic_or_target_a_different_service(self):
+        from apps.core.models import APIToken
+
+        _, token = APIToken.issue("cli", ["scale", "read", f"service:{self.app.pk}"])
+        auth = {"HTTP_AUTHORIZATION": "Bearer " + token}
+        other = Application.objects.create(scope=self.scope, slug="other", image="nginx")
+        rows = self.client.get("/api/v1/services/", **auth).json()["services"]
+        self.assertEqual([r["id"] for r in rows], [self.app.pk])
+        for pk, status in ((other.pk, 404), (self.app.pk, 200)):
+            result = self.client.post(f"/api/v1/services/{pk}/scale", {"replicas": 3},
+                                      content_type="application/json", **auth)
+            self.assertEqual(result.status_code, status)
+        self.assertEqual(self.inspect(), 3)
+        self.policy(revision=2)
+        self.assertEqual(self.client.post(f"/api/v1/services/{self.app.pk}/scale", {"replicas": 3},
+                                         content_type="application/json", **auth).status_code, 409)
+
+    def test_maintenance_budget(self):
+        from apps.deployments.guardrails import require_budget
+        from orchestrator.errors import OrchestratorError
+
+        node = self.engine.service_tasks(self.live.id)[0].node_id
+        self.app.minimum_available = 2
+        self.app.save()
+        with self.assertRaises(OrchestratorError):
+            require_budget(self.engine, node)
+        self.app.minimum_available = 0
+        self.app.save()
+        require_budget(self.engine, node)
+
+    def test_draining_nodes_and_failed_probes_cannot_count_toward_budget(self):
+        from apps.deployments.guardrails import capacity, maintenance
+
+        second = self.engine.add_node("second")
+        first, other = self.engine.service_tasks(self.live.id)
+        self.assertEqual(second.id, other.node_id)
+        self.app.minimum_available = 1
+        self.app.save()
+        self.assertFalse(maintenance(self.engine, first.node_id)[0]["blocked"])
+        impact = capacity(self.engine, first.node_id)
+        self.assertEqual(impact["affected"][0]["count"], 1)
+        self.assertEqual(impact["nodes"], 1)
+        self.engine.update_node(second.id, availability="drain")
+        self.assertTrue(maintenance(self.engine, first.node_id)[0]["blocked"])
+        self.engine.update_node(second.id, availability="active")
+        self.job.spec = {**self.job.spec, "probes": {"readiness": {"type": "tcp"}}}
+        self.job.save(update_fields=["spec"])
+        self.runtime.replicas = {other.id: {"readiness": {"state": "failed"}}}
+        self.runtime.save(update_fields=["replicas"])
+        self.assertTrue(maintenance(self.engine, first.node_id)[0]["blocked"])
+
     def test_quota_accounts_for_old_count_until_scale_down_converges(self):
         self.policy(automatic=False, replicas=4)
         self.assertEqual(self.inspect(), 4)

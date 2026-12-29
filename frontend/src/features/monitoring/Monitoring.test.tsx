@@ -47,6 +47,20 @@ it('rejects inconsistent replica bounds before submitting', async () => {
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it('allows zero with a queue and a scheduled minimum, with no local targets', async () => {
+  const user = userEvent.setup();
+  const fetcher = loadScaling({ cpu_limit: null, memory_limit: null });
+  await user.selectOptions(await screen.findByRole('combobox', { name: /Mode/ }), 'automatic');
+  await user.click(screen.getByRole('button', { name: 'Decrease Minimum replicas' }));
+  await user.selectOptions(screen.getByLabelText(/Event metric/), 'redis');
+  await user.type(screen.getByLabelText(/Daily window/), '22:00-07:00');
+  await user.click(screen.getByRole('button', { name: 'Increase Scheduled minimum' }));
+  await user.click(screen.getByRole('button', { name: 'Save scaling policy' }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init.method === 'POST')).toBe(true));
+  const body = fetcher.mock.calls.find(([, init]) => init.method === 'POST')?.[1].body;
+  expect(JSON.parse(String(body))).toMatchObject({ minimum: 0, metric: 'redis', scheduled: 2, schedule: '22:00-07:00' });
+});
+
 it('withholds scaling controls from read-only members', async () => {
   loadScaling({ can_manage: false });
   expect(await screen.findByText(/Ask an owner/)).toBeVisible();

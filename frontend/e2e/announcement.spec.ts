@@ -4,6 +4,7 @@ import { signIn } from './session';
 // Leave room for headings that wrap under the Linux runner's system fonts.
 const frame = { width: 960, height: 540 };
 const fullViews = [
+  'autoscaling', 'admission', 'recovery',
   'networks', 'attachment', 'upgrades', 'dependencies', 'init', 'companion', 'stateful', 'volumes', 'clusters',
   'policies', 'routing', 'gateway',
 ];
@@ -131,7 +132,42 @@ test('capture release screenshots', async ({ page }) => {
     return [panel];
   }
 
+  async function platform(view: 'autoscaling' | 'admission' | 'recovery'): Promise<[Locator]> {
+    if (view === 'autoscaling') {
+      await page.goto('/apps/3/scaling/');
+      await page.getByLabel('Mode').selectOption('automatic');
+      await page.getByLabel('Event metric').selectOption('redis');
+      await page.getByLabel('Daily window').fill('08:00-18:00');
+      await page.getByLabel('Daily window').blur();
+    } else {
+      await page.route('**/api/ui/v1/operations/inspect/', async route => {
+        const data = await (await route.fetch()).json();
+        data.policies.forEach((p: { admission: object }) => {
+          p.admission = { memory: true, health: true, backup: true, registries: ['docker.io', 'ghcr.io'] };
+        });
+        data.budgets.forEach((b: { minimum_available: number }) => { b.minimum_available = 2; });
+        const at = '2026-10-05T03:00:00Z';
+        data.recovery = {
+          schedule: { last_success_at: at, next_run: '2026-10-06T03:00:00Z' },
+          archives: ['database', 'volume'].map((kind, i) => ({
+            id: 12 - i, name: ['orders', 'storefront-assets'][i], kind, created: at, checked: '2026-10-05T03:15:00Z',
+            status: 'verified', message: 'Size and SHA-256 match.', remote: true, size: (i + 2) * 1024000,
+          })),
+        };
+        await route.fulfill({ json: data });
+      }, { times: 1 });
+      await page.goto('/operations/?tab=' + (view === 'admission' ? 'policies' : 'recovery'));
+    }
+    const name = { autoscaling: 'Resource targets', admission: 'Deployment requirements', recovery: 'Recovery archives' }[view];
+    const panel = page.getByRole('region', { name, exact: true });
+    await panel.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 110));
+    return [panel];
+  }
+
   const views = {
+    autoscaling: () => platform('autoscaling'),
+    admission: () => platform('admission'),
+    recovery: () => platform('recovery'),
     policies: () => networking('policies'),
     routing: () => networking('routing'),
     gateway: () => networking('gateway'),

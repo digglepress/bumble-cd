@@ -1,0 +1,254 @@
+openapi: 3.1.0
+info:
+  title: BumbleCD automation
+  version: 1.0.0
+servers:
+  - url: /api/v1
+security:
+  - token: []
+paths:
+  /cluster:
+    get:
+      summary: Read aggregate Swarm status with the cluster scope
+      operationId: clusterStatus
+      responses:
+        '200':
+          description: Swarm totals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodes: {type: integer}
+                  ready: {type: integer}
+                  managers: {type: integer}
+                  services: {type: integer}
+                  converged: {type: integer}
+        default: {$ref: '#/components/responses/Error'}
+  /stack-plans/{id}/apply:
+    post:
+      summary: Apply one reviewed Stack plan with its dedicated token
+      operationId: applyPlan
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Applied configuration, including previously queued deployments on retry
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  applied_at: {type: string, format: date-time}
+                  deployments: {type: array, items: {type: integer}}
+        default: {$ref: '#/components/responses/Error'}
+  /me:
+    get:
+      summary: Inspect the authenticated read token
+      operationId: identity
+      responses:
+        '200':
+          description: Token identity and granted scopes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: {type: string}
+                  scopes: {type: array, items: {type: string}}
+                  prefix: {type: string}
+                  last_used_at: {type: [string, 'null'], format: date-time}
+        default: {$ref: '#/components/responses/Error'}
+  /services/:
+    get:
+      operationId: listServices
+      summary: List permitted services with read scope
+      parameters:
+        - {in: query, name: project, schema: {type: string}}
+        - {in: query, name: environment, schema: {type: string}}
+        - {in: query, name: after, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Up to 200 services in ID order. Continue with after when present.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  services: {type: array, items: {$ref: '#/components/schemas/Service'}}
+                  after: {type: integer}
+        default: {$ref: '#/components/responses/Error'}
+  /services/{id}/:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    get:
+      operationId: getService
+      summary: Read the current configuration and recent deployments
+      responses:
+        '200':
+          description: Service and recent deployments
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service: {$ref: '#/components/schemas/Service'}
+                  deployments: {type: array, items: {$ref: '#/components/schemas/Deployment'}}
+        default: {$ref: '#/components/responses/Error'}
+  /deployments/{id}/:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    get:
+      operationId: getDeployment
+      summary: Check deployment status with read scope
+      responses:
+        '200': {$ref: '#/components/responses/Job'}
+        default: {$ref: '#/components/responses/Error'}
+  /services/{id}/deploy:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      operationId: deploy
+      summary: Queue a deployment with deploy scope
+      responses:
+        '202': {$ref: '#/components/responses/Job'}
+        default: {$ref: '#/components/responses/Error'}
+  /services/{id}/rollback:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      operationId: rollback
+      summary: Queue a rollback with deploy scope
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                deployment_id: {type: integer, minimum: 1}
+      responses:
+        '202': {$ref: '#/components/responses/Job'}
+        default: {$ref: '#/components/responses/Error'}
+  /services/{id}/signal:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      operationId: signal
+      summary: Report the current external gauge with signal scope
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [metric, value]
+              properties:
+                metric: {type: string, enum: [redis, rabbitmq, custom, connections]}
+                value: {type: number, minimum: 0, maximum: 1000000000000000}
+      responses:
+        '202':
+          description: Observation accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: {type: boolean}
+        default: {$ref: '#/components/responses/Error'}
+  /services/{id}/scale:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    post:
+      operationId: scale
+      summary: Change a manual replica target with scale scope
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [replicas]
+              properties:
+                replicas: {type: integer, minimum: 1, maximum: 100}
+      responses:
+        '200':
+          description: Target saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /services/{id}/logs:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+    get:
+      operationId: logs
+      summary: Read recent runtime output with logs scope
+      responses:
+        '200':
+          description: Runtime tail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logs: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+  parameters:
+    Id: {in: path, name: id, required: true, schema: {type: integer, minimum: 1}}
+  responses:
+    Job:
+      description: Deployment status
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              deployment: {$ref: '#/components/schemas/Deployment'}
+              service: {$ref: '#/components/schemas/Service'}
+    Error:
+      description: Request refused. Check permissions, input and deployment state.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: {type: string}
+              detail: {type: string}
+  schemas:
+    Deployment:
+      type: object
+      properties:
+        id: {type: integer}
+        operation: {type: string}
+        state: {type: string, enum: [queued, running, converging, preview, submitted, failed]}
+        state_label: {type: string}
+        image: {type: string}
+        error: {type: string}
+        rollback_target: {type: [integer, 'null']}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    Service:
+      type: object
+      properties:
+        id: {type: integer}
+        project: {type: string}
+        environment: {type: string}
+        slug: {type: string}
+        image: {type: string}
+        repository: {type: string}
+        revision: {type: string}
+        port: {type: integer}
+        replicas: {type: integer}
+        domains: {type: array, items: {type: string}}
+        tags: {type: array, items: {type: string}}
+        latest_deployment:
+          oneOf:
+            - {$ref: '#/components/schemas/Deployment'}
+            - {type: 'null'}

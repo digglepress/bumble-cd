@@ -89,7 +89,7 @@ export const routes: RouteObject[] = [{
       Component: Workspace,
       children: [
         { index: true, element: <Page component={Dashboard} /> },
-        { path: 'cluster', Component: Cluster },
+        { path: 'cluster', element: <Page component={Cluster} /> },
         { path: 'operations', element: <Page component={Operations} /> },
         { path: 'monitoring', element: <Page component={Monitoring} /> },
         { path: 'networks', handle: '/networks/', element: <Page component={Networks} /> },

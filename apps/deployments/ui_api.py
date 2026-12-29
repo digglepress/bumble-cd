@@ -354,8 +354,12 @@ class DeploymentDetail(SessionView):
 
 class Cluster(SessionView):
     def get(self, request):
+        from . import cluster_tools, remote
+
         cluster = cluster_status(include_services=True)
         return Response({
+            "peers": [name for name in remote.targets() if remote.allowed(request.user, name)],
+            "kubernetes": cluster_tools.catalog(request.user),
             "ready": cluster.ok,
             "events": recent_events(request.user),
             "nodes": [{"id": node.id, "hostname": node.hostname, "role": node.role,
