@@ -309,7 +309,11 @@ read -r -p "BumbleCD release tag: " version
 sudo bash /opt/bumblecd/deploy/upgrade.sh --version "$version"
 ```
 
-The upgrader pulls the image, backs up the database and environment, then recreates `web` and `worker`. If readiness fails it attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`.
+The **Safe Upgrade Engine** runs on the manager for both dashboard and command-line upgrades. It checks CPU headroom, memory, disk, Swarm nodes, replicas and local application routes before pulling the image, backing up, replacing the control plane and reporting success. Smaller hosts probe one route at a time. The upgrader gives startup and backup work lower priority.
+
+Two consecutive healthy checks allow the next stage to start. If checks keep failing for two minutes before replacement, BumbleCD defers the upgrade and keeps the current installation. Check `sudo journalctl -u bumblecd-upgrade.service -n 80` and retry once the problem clears. The dashboard can still disconnect while `web` and `worker` restart. Only the control plane is replaced.
+
+If control-plane readiness fails the engine attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`. If only the final safety checks fail, the new control plane stays running and the status requests operator attention.
 
 **Refreshing host files.** An image upgrade uses the installed Compose files. If the release requires new Compose definitions, Caddy integration or the host agent, rerun the [release installer](#install-the-latest-release) during a maintenance window. Use the same installation directory, accept the saved hostname and review any custom Caddy rules. The installer keeps the configured database. Moving from SQLite to PostgreSQL requires a separate data migration.
 

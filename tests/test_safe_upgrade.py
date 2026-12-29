@@ -1,0 +1,182 @@
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import MagicMock, patch
+
+from deploy import safe_upgrade as safe
+
+SERVICE = "abcdef123456"
+LABELS = SERVICE + '789 {"waggle.managed":"true","traefik.http.routers.foo.rule":"Host(`api.example.com`)"}'
+
+
+class UpgradeTests(TestCase):
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        deploy = root / "deploy"
+        deploy.mkdir()
+        self.state = root / ".upgrade/status/state"
+        self.state.parent.mkdir(parents=True)
+        self.env = deploy / ".env"
+        self.original = b"BUMBLECD_IMAGE=old\nBUMBLECD_CADDY_EDGE=1\nKEY=x=y\n"
+        self.env.write_bytes(self.original)
+        (deploy / ".env.example").write_bytes(b"KEY=other\nMISSING=default\n")
+        for mock in (
+            patch.object(safe, "DEPLOY", deploy),
+            patch.object(safe, "ticks", return_value=(120, 40)),
+            patch.object(safe, "memory", return_value=(952, 320)),
+            patch.dict(safe.os.environ, BUMBLECD_UPGRADE_MANAGED="1"),
+        ):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.engine = safe.Upgrade(self.env, "old", "new", "v2.0.0")
+        self.guard = self.engine.guard
+
+    def test_resource_and_concurrency_adaptation(self):
+        self.assertTrue(self.guard.small)
+        with patch.object(safe.os, "cpu_count", return_value=4):
+            self.guard.adapt(4096, 1500)
+            self.assertFalse(self.guard.small)
+            self.guard.adapt(4096, 310)
+            self.assertTrue(self.guard.small)
+        self.assertIn("CPU", safe.pressure((0, 0), (200, 12), 952, 400))
+        self.assertIn("memory", safe.pressure((0, 0), (200, 100), 952, 80))
+        with patch.object(Path, "exists", return_value=True), patch.object(
+            Path, "read_text", return_value="some avg10=0.0\nfull avg10=7.25 avg60=1.2"
+        ):
+            self.assertIn("memory pressure", safe.pressure((0, 0), (200, 100), 952, 400))
+
+    def test_swarm_and_disk_fail_closed(self):
+        with patch.object(safe, "output", side_effect=subprocess.TimeoutExpired("docker", 10)):
+            self.assertIn("failed", self.guard.sample())
+        with patch.object(safe.shutil, "disk_usage", return_value=MagicMock(free=0)), patch.object(
+            safe, "output", side_effect=["manager Ready Active", ""]
+        ):
+            self.assertIn("disk", self.guard.sample())
+
+    def test_swarm_node_health_ignores_drained_nodes_but_detects_loss(self):
+        with patch.object(safe, "output", side_effect=[
+            "a Ready Active\nb Ready Active\nc Down Drain", "a Ready Active\nb Down Active",
+            "a Ready Active", "a Ready Active\nb Ready Active",
+        ]):
+            self.assertFalse(self.guard.membership())
+            self.assertIn("not ready", self.guard.membership())
+            self.assertIn("membership", self.guard.membership())
+            self.assertFalse(self.guard.membership())
+
+    def test_monitor_newly_active_legacy_service_and_detect_replica_loss(self):
+        with patch.object(safe, "output", side_effect=[
+            SERVICE + " 0/0", SERVICE + " 1/1", LABELS,
+            SERVICE + " 0/1", SERVICE + " 1/0", "", SERVICE + " 1/1",
+        ]), patch.object(safe, "probe", return_value=(404, 0.1)) as probe:
+            self.assertFalse(self.guard.workloads())
+            probe.assert_not_called()
+            self.assertFalse(self.guard.workloads())
+            probe.assert_called_once_with(("api.example.com", "/", True))
+            self.assertIn("replica", self.guard.workloads())
+            self.assertIn("replica", self.guard.workloads())
+            self.assertIn("replica", self.guard.workloads())
+            self.assertFalse(self.guard.workloads())
+
+    def test_initial_unhealthy_replica_blocks_and_unrelated_service_is_ignored(self):
+        with patch.object(safe, "output", side_effect=[
+            SERVICE + " 0/1", LABELS, SERVICE + " 0/1", SERVICE + "789 {}",
+        ]):
+            self.assertIn("replica", self.guard.workloads())
+            self.assertFalse(self.guard.workloads())
+
+    def test_probes_pin_to_loopback_and_never_follow_redirects(self):
+        labels = {
+            "traefik.http.routers.r.rule": "(Host(`a.example.org`) || Host(`b.example.org`)) && Path(`/api`)",
+            "traefik.http.routers.r.tls": "true",
+        }
+        self.assertEqual(safe.routes(labels, False), {
+            ("a.example.org", "/api", True), ("b.example.org", "/api", True),
+        })
+        with patch.object(safe, "output", return_value="303 0.23") as run:
+            self.assertEqual(safe.probe(("a.example.org", "/api", True)), (303, 0.23))
+            args = run.call_args.args
+            self.assertIn("a.example.org:443:127.0.0.1", args)
+            self.assertIn("--noproxy", args)
+            self.assertNotIn("--location", args)
+            self.assertEqual(args[-1], "https://a.example.org/api")
+
+    def test_latency_and_http_regressions_with_a_normal_404(self):
+        route = ("api.example.com", "/", True)
+        self.assertFalse(self.guard.evaluate(route, 404, 0.1))
+        for code, duration in [(404, 1.2), (503, 0.1), (200, 0.05), (408, 0.1), (429, 0.1)]:
+            self.assertTrue(self.guard.evaluate(route, code, duration))
+        self.assertFalse(self.guard.evaluate(route, 404, 0.2))
+
+    def test_pause_recovers_after_two_consecutive_healthy_samples(self):
+        with patch.object(self.guard, "sample", side_effect=["slow", "", "slow", "", ""]) as sample, patch.object(
+            safe.time, "sleep"
+        ) as sleep:
+            statuses = []
+            sleep.side_effect = lambda _: statuses.append(self.state.read_text()) if self.state.exists() else None
+            self.assertTrue(self.engine.checkpoint("backup"))
+            self.assertEqual(sample.call_count, 5)
+            self.assertEqual(set(statuses), {"paused v2.0.0\n"})
+            self.assertEqual(self.state.read_text(), "running v2.0.0\n")
+
+    def test_sustained_degradation_defers_without_any_work(self):
+        with patch.object(self.guard, "sample", return_value="overloaded"), patch.object(
+            safe.time, "monotonic", side_effect=[0, 1, 121]
+        ), patch.object(safe.time, "sleep"), patch.object(self.engine, "monitored") as work:
+            self.assertEqual(self.engine.run(), safe.DEFERRED)
+            work.assert_not_called()
+            self.assertEqual(self.env.read_bytes(), self.original)
+
+    def test_cancel_only_pull_and_never_interrupt_migrations(self):
+        for pull in (True, False):
+            with patch.object(self.guard, "sample", return_value="slow"), patch.object(
+                subprocess, "Popen"
+            ) as popen:
+                command = popen.return_value.__enter__.return_value
+                command.wait.side_effect = [subprocess.TimeoutExpired("docker", 4)] * 2 + [0]
+                self.assertEqual(self.engine.monitored(["docker"], pull=pull), not pull)
+                self.assertEqual(command.terminate.called, pull)
+
+    def test_never_replace_before_backup_and_final_gate(self):
+        with patch.object(self.engine, "checkpoint", side_effect=[True, True, False]), patch.object(
+            self.engine, "monitored", return_value=True
+        ) as work, patch.object(safe, "output"), patch.object(self.engine, "start") as start:
+            self.assertEqual(self.engine.run(), safe.DEFERRED)
+            self.assertIn("backup_data", work.call_args.args[0][-1])
+            self.assertEqual(self.env.read_bytes(), self.original)
+            start.assert_not_called()
+
+    def test_backup_failure_blocks_replacement(self):
+        with patch.object(self.engine, "checkpoint", return_value=True), patch.object(
+            self.engine, "monitored", side_effect=[True, False]
+        ), patch.object(safe, "output"), self.assertRaisesRegex(RuntimeError, "backup failed"):
+            self.engine.run()
+        self.assertEqual(self.env.read_bytes(), self.original)
+
+    def test_failed_control_plane_restores_original_configuration(self):
+        with patch.object(self.engine, "checkpoint", return_value=True), patch.object(
+            self.engine, "monitored", return_value=True
+        ), patch.object(safe, "output"), patch.object(self.engine, "start", side_effect=[False, True]) as start:
+            with self.assertRaisesRegex(RuntimeError, "rolled back"):
+                self.engine.run()
+            self.assertEqual([c.args[0] for c in start.call_args_list], ["new", "old"])
+            self.assertEqual(self.env.read_bytes(), self.original)
+
+    def test_redirect_and_stopped_worker_fail_readiness(self):
+        with patch.object(safe, "output", side_effect=["302", "200", "", "200", "worker-id"]):
+            self.assertFalse(self.engine.ready())
+            self.assertFalse(self.engine.ready())
+            self.assertTrue(self.engine.ready())
+
+    def test_post_check_failure_keeps_healthy_control_plane_and_backup(self):
+        with patch.object(self.engine, "checkpoint", side_effect=[True, True, True, False]), patch.object(
+            self.engine, "monitored", return_value=True
+        ), patch.object(safe, "output", return_value="200"), patch.object(self.engine, "start", return_value=True) as start:
+            self.assertEqual(self.engine.run(), safe.ATTENTION)
+            start.assert_called_once_with("new")
+            self.assertEqual(next(self.env.parent.glob(".env.bak-*")).read_bytes(), self.original)
+            self.assertIn("BUMBLECD_IMAGE=new", self.env.read_text())
+            self.assertIn("MISSING=default", self.env.read_text())
+            self.assertIn("KEY=x=y", self.env.read_text())

@@ -54,7 +54,9 @@ def seed_workspace():
         (upgrades.BRIDGE / "requests").mkdir(parents=True)
         status = upgrades.BRIDGE / "status"
         status.mkdir()
-        (status / "state").write_text("idle")
+        # Show the safety pause with a fixed, synthetic upgrade pair.
+        upgrades.BUILD_TAG = "v1.2.0"
+        (status / "state").write_text("paused v1.3.0")
         (status / "settings").write_text("deploy.example.org 0 384m")
         upgrades.latest_release = lambda **kwargs: upgrades.BUILD_TAG
 
