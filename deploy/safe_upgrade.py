@@ -10,9 +10,17 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 
 DEPLOY = Path(__file__).resolve().parent
+if __package__:
+    from .image_extraction import SLOW_QUOTA, Extraction
+else:
+    # The installer invokes this trusted host script with python3 -I.
+    sys.path.insert(0, str(DEPLOY))
+    from image_extraction import SLOW_QUOTA, Extraction
+
 DOCKER = ["docker"] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo", "docker"]
 MIB = 1024 * 1024
 DEFERRED, ATTENTION = 75, 76
@@ -111,8 +119,10 @@ class Guard:
         self.services = {}
         self.targets = set()
         self.baseline = {}
+        self.resource_pressure = False
 
     def adapt(self, total, available):
+        self.total = total
         self.small = total < 2048 or available < 512 or (os.cpu_count() or 1) < 3
         self.interval = 6 if self.small else 4
 
@@ -191,16 +201,20 @@ class Guard:
         return ""
 
     def sample(self):
+        self.resource_pressure = False
         try:
             current = ticks()
             previous, self.previous = self.previous, current
             total, available = memory()
             self.adapt(total, available)
-            reason = pressure(previous, current, total, available)
+            resource = pressure(previous, current, total, available)
+            reason = ""
             for path in (DEPLOY, Path("/var/lib/docker")):
                 if path.exists() and shutil.disk_usage(path).free < 512 * MIB:
                     reason = f"less than 512 MiB free disk space on {path}"
-            return self.membership() or self.workloads() or reason
+            failure = self.membership() or self.workloads() or reason
+            self.resource_pressure = bool(resource and not failure)
+            return failure or resource
         except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
             return f"availability check failed ({type(exc).__name__})"
 
@@ -215,6 +229,7 @@ class Upgrade:
         self.guard = Guard(config.get("BUMBLECD_CADDY_EDGE") == "1")
         self.compose = [*DOCKER, "compose", "--env-file", str(env), "-f", str(DEPLOY / "docker-compose.yml")]
         self.paused = False
+        self.pull_deadline = None
 
     def status(self, paused):
         if self.paused == paused:
@@ -243,29 +258,71 @@ class Upgrade:
                     return True
         return False
 
+    def watch_pull(self, child, limiter):
+        bad = good = 0
+        slowed = None
+        deadline = 0
+        while True:
+            try:
+                return child.wait(timeout=self.guard.interval) == 0
+            except subprocess.TimeoutExpired:
+                pass
+            if self.pull_deadline and time.monotonic() >= self.pull_deadline:
+                print("Image pull exceeded its time budget.")
+                break
+            reason = self.guard.sample()
+            if reason:
+                print(f"During upgrade: {reason}.")
+            bad = bad + 1 if reason else 0
+            good = 0 if reason else good + 1
+            scope = limiter.scope if limiter else None
+            if slowed and good >= 2:
+                limiter.adjust(slowed, False)
+                slowed = None
+                self.status(False)
+                print("Extraction checks recovered.")
+            # Only CPU, memory and I/O pressure qualify for the longer recovery
+            # window. Losing a route, disk space, a replica or a node never does.
+            if reason and self.guard.resource_pressure and scope:
+                if slowed != scope and limiter.adjust(scope, True):
+                    print("Reducing extraction speed while resource pressure clears.")
+                    self.status(True)
+                    if not slowed:
+                        deadline = time.monotonic() + 120
+                    slowed = scope
+                if slowed == scope and limiter.limited(scope, SLOW_QUOTA) and time.monotonic() < deadline:
+                    continue
+            if bad >= 2:
+                print("Stopping image pull until workloads recover.")
+                break
+        child.terminate()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+        self.status(True)
+        return False
+
     def monitored(self, args, *, pull=False, image=None):
         # Only a pull may be interrupted. Never freeze a database writer or
         # block recovery of the dashboard partway through Compose replacement.
         env = dict(os.environ, BUMBLECD_IMAGE=image or self.old)
+        limiter = None
+        if pull and self.guard.small:
+            limiter = Extraction.prepare(self.image, self.guard.total)
+            if not limiter:
+                print("Extraction limits unavailable. Using monitored pull with cancellation.")
         with subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL) as child:
-            bad = 0
+            if pull:
+                with limiter or nullcontext():
+                    return self.watch_pull(child, limiter)
             while True:
                 try:
                     return child.wait(timeout=self.guard.interval) == 0
                 except subprocess.TimeoutExpired:
                     reason = self.guard.sample()
-                    bad = bad + 1 if reason else 0
                     if reason:
                         print(f"During upgrade: {reason}.")
-                    if pull and bad >= 2:
-                        print("Stopping image pull until workloads recover.")
-                        child.terminate()
-                        try:
-                            child.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            child.kill()
-                        self.status(True)
-                        return False
 
     def ready(self):
         try:
@@ -291,11 +348,18 @@ class Upgrade:
         return False
 
     def run(self):
+        # Keep time for backup, replacement and recovery within the agent's
+        # 40-minute limit. All pull attempts share this budget.
+        self.pull_deadline = time.monotonic() + 1200
         for attempt in range(5):
             if not self.checkpoint("image pull"):
                 return DEFERRED
+            if time.monotonic() >= self.pull_deadline:
+                return DEFERRED
             if self.monitored([*DOCKER, "pull", "--quiet", self.image], pull=True):
                 break
+            if time.monotonic() >= self.pull_deadline:
+                return DEFERRED
             if attempt < 4:
                 time.sleep(5 * 2**attempt)
         else:

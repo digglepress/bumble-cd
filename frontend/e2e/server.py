@@ -54,9 +54,12 @@ def seed_workspace():
         (upgrades.BRIDGE / "requests").mkdir(parents=True)
         status = upgrades.BRIDGE / "status"
         status.mkdir()
-        # Show the safety pause with a fixed, synthetic upgrade pair.
-        upgrades.BUILD_TAG = "v1.2.0"
-        (status / "state").write_text("paused v1.3.0")
+        # Show the safety pause on the way to the release being announced.
+        target = os.environ.get("BUMBLECD_BUILD_VERSION", "")
+        if not upgrades.release_order(target):
+            target = "v1.3.1"
+        upgrades.BUILD_TAG = "v1.3.0" if upgrades.release_order(target) > (1, 3, 0) else "v1.2.0"
+        (status / "state").write_text(f"paused {target}")
         (status / "settings").write_text("deploy.example.org 0 384m")
         upgrades.latest_release = lambda **kwargs: upgrades.BUILD_TAG
 
