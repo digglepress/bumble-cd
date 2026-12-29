@@ -12,6 +12,9 @@ function destinations(config, requested, preview) {
 }
 
 const screenLabels = {
+  autoscaling: 'A Redis queue scaling policy with a daily window for higher demand',
+  admission: 'Deployment requirements and a minimum available replica count during maintenance',
+  recovery: 'Last control-plane backup and verified database and volume archives',
   policies: 'A PostgreSQL network rule for the storefront API with three nodes reporting the applied revision',
   routing: 'A private HTTPS endpoint with sticky sessions and a 15 percent traffic split to a canary API',
   gateway: 'API gateway controls for IP ranges, allowed origins, rate limits and headers',
@@ -34,6 +37,11 @@ const screenLabels = {
 // Only publish reviewed prose or these curated descriptions. Never dump commits,
 // installation commands, issue text or credentials into a public announcement.
 const topics = [
+  {
+    title: /\bevent-driven scaling\b/i, file: /\/(?:guardrails|recovery)\.py$/,
+    views: ['autoscaling', 'admission', 'recovery'],
+    text: 'Scale workers from queue readings, protect replicas during maintenance and verify stored backups.',
+  },
   {
     title: /\badvanced networking\b/i, file: /\/(?:firewall|traffic|traffic_api)\.py$/,
     views: ['policies', 'routing', 'gateway'],

@@ -7,6 +7,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from .fields import EncryptedTextField
+
 RESOURCE_ACTIONS = {
     "install": "Install a service template",
     "inspect": "Inspect databases and storage",
@@ -43,6 +45,8 @@ NETWORK_ACTIONS = {
 }
 
 TEAM_PERMISSIONS = (
+    *((f"kubernetes.{key}", f"Kubernetes {key}", f"Allow {key} on explicitly assigned Kubernetes targets.")
+      for key in ("view", "logs", "terminal", "rollback", "helm")),
     *((f"networks.{key}", label, f"{label} in the Swarm cluster.") for key, label in NETWORK_ACTIONS.items()),
     ("stacks.view", "View stacks", "Browse assigned stacks, versions and instances."),
     ("stacks.create", "Create stacks", "Capture service configurations and duplicate stacks."),
@@ -192,6 +196,7 @@ class ControlPlaneBackupSchedule(models.Model):
     last_success_at = models.DateTimeField(null=True, blank=True)
     last_error = models.CharField(max_length=240, blank=True)
     last_storage_key = models.CharField(max_length=500, blank=True)
+    last_drill = models.JSONField(default=dict, blank=True)
 
     def __str__(self):
         return "BumbleCD database backup schedule"
@@ -207,6 +212,11 @@ class APIToken(models.Model):
     class Scope(models.TextChoices):
         READ = "read", "Read services and deployments"
         DEPLOY = "deploy", "Queue deployments and rollbacks"
+        SIGNAL = "signal", "Report external scaling metrics"
+        SCALE = "scale", "Change manual replica targets"
+        LOGS = "logs", "Read recent service logs"
+        CLUSTER = "cluster", "Read aggregate Swarm status"
+        APPLY_PLAN = "apply-plan", "Apply one reviewed Stack plan"
 
     name = models.CharField(max_length=100)
     prefix = models.CharField(max_length=16, db_index=True)
@@ -249,6 +259,10 @@ class APIToken(models.Model):
     def allows(self, scope: str) -> bool:
         return scope in (self.scopes or [])
 
+    def services(self, queryset, field="pk"):
+        ids = [s[8:] for s in self.scopes if s.startswith("service:")]
+        return queryset.filter(**{field + "__in": ids}) if ids else queryset
+
 
 class TeamRole(TimeStampedModel):
     """Named permission bundle used by BumbleCD members."""
@@ -287,3 +301,25 @@ class TeamMemberAccess(TimeStampedModel):
     def __str__(self) -> str:
         return f"{self.user} access"
 
+
+
+class LoginDevice(models.Model):
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    totp = EncryptedTextField(blank=True)
+    last_step = models.BigIntegerField(default=-1)
+    credential = models.BinaryField(default=bytes)
+    credential_id = models.CharField(max_length=1500, unique=True, null=True, blank=True)
+    counter = models.PositiveBigIntegerField(default=0)
+
+    def __str__(self):
+        return f"Login methods for member {self.user_id}"
+
+
+class FederationRequest(models.Model):
+    key = models.CharField(max_length=128, primary_key=True)
+    expires = models.DateTimeField()
+    binding = models.CharField(max_length=64)
+
+    def __str__(self):
+        return f"Sign-in request expiring {self.expires}"

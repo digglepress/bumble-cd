@@ -16,6 +16,7 @@ from .models import (
     ACTIVE_DEPLOYMENT_STATES,
     Application,
     ClusterEvent,
+    DemandSignal,
     ResourceSample,
     ServiceRuntime,
 )
@@ -143,7 +144,7 @@ class Scaling(SessionView):
                 "blocked": blocked,
                 "policy": runtime.scaling,
                 "revision": runtime.scaling_revision,
-                "replicas": desired_count(runtime) or app.replicas,
+                "replicas": desired_count(runtime) if runtime.applied else app.replicas,
                 "status": runtime.scaling_status,
                 "cpu_limit": spec.get("cpu_millicores"),
                 "memory_limit": spec.get("memory_mb"),
@@ -166,73 +167,80 @@ class Scaling(SessionView):
         app = self.application(request, pk)
         if not has_permission(request.user, "services.scale"):
             self.permission_denied(request)
-        serializer = ScalingInput(data=request.data)
-        if not serializer.is_valid():
-            field = next(iter(serializer.errors))
-            return Response({"detail": str(serializer.errors[field][0])}, status=400)
-        values = dict(serializer.validated_data)
-        revision = values.pop("revision")
-        manual = values.pop("replicas", None)
-        policy = values if values["automatic"] else {}
-        try:
-            with operation_lock(f"runtime-{pk}"), transaction.atomic():
-                runtime = ServiceRuntime.objects.filter(application=app).first()
-                if not runtime or runtime.stopped or runtime.policy != ServiceRuntime.Policy.AUTO:
-                    return Response(
-                        {"detail": "Scaling requires a running service and automatic recovery."},
-                        status=409,
-                    )
-                if (
-                    revision != runtime.scaling_revision
-                    or app.deployments.filter(state__in=ACTIVE_DEPLOYMENT_STATES).exists()
-                ):
-                    return Response(
-                        {"detail": "The service changed. Refresh and review the current settings."},
-                        status=409,
-                    )
-                if reason := eligibility(app, runtime.applied, policy):
-                    return Response({"detail": reason}, status=400)
-                current = desired_count(runtime)
-                target = current if policy else manual
-                admit_target(runtime, policy.get("minimum", target))
-                runtime.scaling = policy
-                runtime.scaling_revision += 1
-                runtime.previous_replicas = max(runtime.previous_replicas or 0, current)
-                runtime.attempts, runtime.retry_at = 0, None
-                runtime.target_replicas = target
-                runtime.scaled_at = timezone.now()
-                runtime.scaling_status = "Waiting for the next readings." if policy else ""
-                runtime.save(
-                    update_fields=[
-                        "scaling",
-                        "scaling_revision",
-                        "target_replicas",
-                        "previous_replicas",
-                        "attempts",
-                        "retry_at",
-                        "scaled_at",
-                        "scaling_status",
-                    ]
+        return save_policy(request, app, request.data)
+
+
+def save_policy(request, app, data):
+    pk = app.pk
+    serializer = ScalingInput(data=data)
+    if not serializer.is_valid():
+        field = next(iter(serializer.errors))
+        return Response({"detail": str(serializer.errors[field][0])}, status=400)
+    values = dict(serializer.validated_data)
+    revision = values.pop("revision")
+    manual = values.pop("replicas", None)
+    policy = values if values["automatic"] else {}
+    try:
+        with operation_lock(f"runtime-{pk}"), transaction.atomic():
+            runtime = ServiceRuntime.objects.filter(application=app).first()
+            if not runtime or runtime.stopped or runtime.policy != ServiceRuntime.Policy.AUTO:
+                return Response(
+                    {"detail": "Scaling requires a running service and automatic recovery."},
+                    status=409,
                 )
-                message = (
-                    f"Automatic scaling enabled for {policy['minimum']}–{policy['maximum']} replicas."
-                    if policy
-                    else f"Manual replica count set to {target}."
+            if (
+                revision != runtime.scaling_revision
+                or app.deployments.filter(state__in=ACTIVE_DEPLOYMENT_STATES).exists()
+            ):
+                return Response(
+                    {"detail": "The service changed. Refresh and review the current settings."},
+                    status=409,
                 )
-                ClusterEvent.objects.create(application=app, code="scaling.policy", message=message)
-                audit.record(
-                    request,
-                    "service.scaling",
-                    target=app,
-                    detail={"policy": policy, "target": target},
-                )
-        except LockBusy:
-            return Response(
-                {"detail": "BumbleCD is checking this service. Try again shortly."}, status=409
+            if reason := eligibility(app, runtime.applied, policy):
+                return Response({"detail": reason}, status=400)
+            current = desired_count(runtime)
+            target = max(current, int(policy["minimum"] > 0)) if policy else manual
+            admit_target(runtime, policy.get("minimum", target))
+            DemandSignal.objects.filter(application=app).delete()
+            runtime.scaling = policy
+            runtime.scaling_revision += 1
+            runtime.previous_replicas = max(runtime.previous_replicas or 0, current)
+            runtime.attempts, runtime.retry_at = 0, None
+            runtime.target_replicas = target
+            runtime.scaled_at = timezone.now()
+            runtime.scaling_status = "Waiting for the next readings." if policy else ""
+            runtime.save(
+                update_fields=[
+                    "scaling",
+                    "scaling_revision",
+                    "target_replicas",
+                    "previous_replicas",
+                    "attempts",
+                    "retry_at",
+                    "scaled_at",
+                    "scaling_status",
+                ]
             )
-        except PolicyError as exc:
-            return Response({"detail": str(exc)}, status=400)
-        return Response({"message": message})
+            message = (
+                f"Automatic scaling enabled for {policy['minimum']}–{policy['maximum']} replicas."
+                if policy
+                else f"Manual replica count set to {target}."
+            )
+            ClusterEvent.objects.create(application=app, code="scaling.policy", message=message)
+            audit.record(
+                request,
+                "service.scaling",
+                target=app,
+                detail={"policy": policy, "target": target,
+                        **({"token": request.api_token.name} if hasattr(request, "api_token") else {})},
+            )
+    except LockBusy:
+        return Response(
+            {"detail": "BumbleCD is checking this service. Try again shortly."}, status=409
+        )
+    except PolicyError as exc:
+        return Response({"detail": str(exc)}, status=400)
+    return Response({"message": message})
 
 
 urlpatterns = [

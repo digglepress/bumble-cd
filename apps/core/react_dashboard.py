@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils.cache import add_never_cache_headers, patch_vary_headers
 
 from apps.core.access import has_permission, is_owner
+from apps.core.identity import LoginForm
 from apps.core.models import NETWORK_ACTIONS
 from apps.deployments import git_oauth, git_views
 from apps.deployments.models import Application, Deployment, Environment, Project
@@ -142,12 +143,19 @@ class ReactLoginView(auth_views.LoginView):
     """Django's session login flow rendered through the React auth surface."""
 
     template_name = "react/login.html"
+    authentication_form = LoginForm
 
     def get_context_data(self, **kwargs):
+        from django.conf import settings
+
+        from .identity import providers
+
         context = super().get_context_data(**kwargs)
         form = context.get("form")
         context.update(auth_context(
             self.request, "login", next=context.get("next", ""), loginError=bool(form and form.errors),
+            identityProviders=providers(), identityDenied=self.request.GET.get("identity") == "denied",
+            directoryLogin="ldap" in settings.IDENTITY_PROVIDERS,
         ))
         return context
 

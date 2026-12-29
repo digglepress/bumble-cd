@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 
@@ -19,6 +20,8 @@ class Project(TimeStampedModel):
 
 
 class Environment(TimeStampedModel):
+    admission = models.JSONField(default=dict, blank=True)
+    admission_revision = models.PositiveIntegerField(default=0)
     private_network = models.BooleanField(default=True)
     max_services = models.PositiveIntegerField(null=True, blank=True)
     max_cpu_millicores = models.PositiveIntegerField(null=True, blank=True)
@@ -191,6 +194,7 @@ class TerminalAccess(models.Model):
 
 
 class Application(TimeStampedModel):
+    minimum_available = models.PositiveSmallIntegerField(default=0)
     scope = models.ForeignKey(Environment, on_delete=models.PROTECT, related_name="services")
     connection = models.ForeignKey(SourceConnection, null=True, blank=True, on_delete=models.PROTECT)
     backup_storage = models.ForeignKey(
@@ -310,6 +314,7 @@ class Deployment(TimeStampedModel):
 
     application = models.ForeignKey(Application, on_delete=models.CASCADE, related_name="deployments")
     operation = models.CharField(max_length=12, choices=Operation.choices, default=Operation.DEPLOY)
+    approval = models.CharField(max_length=10, blank=True, default="")
     state = models.CharField(max_length=16, choices=State.choices, default=State.QUEUED)
     spec = EncryptedJSONField()
     image = models.CharField(max_length=400, blank=True)
@@ -328,6 +333,8 @@ class Deployment(TimeStampedModel):
 
     @property
     def status_label(self):
+        if self.approval == "pending" and self.state == self.State.QUEUED:
+            return "Awaiting approval"
         if self.state == self.State.SUBMITTED and self.operation == self.Operation.STOP:
             return "Stopped"
         if self.state == self.State.SUBMITTED and self.operation == self.Operation.RESTART:
@@ -375,6 +382,42 @@ class ServiceRuntime(models.Model):
         return f"{self.application} ({self.state})"
 
 
+class DemandSignal(models.Model):
+    application = models.OneToOneField(Application, on_delete=models.CASCADE)
+    deployment = models.ForeignKey(Deployment, on_delete=models.CASCADE)
+    metric = models.CharField(max_length=32)
+    value = models.FloatField()
+    observed = models.DateTimeField()
+    idle_since = models.DateTimeField(null=True)
+
+    def __str__(self):
+        return f"{self.application_id} / {self.metric}"
+
+
+class SavedLogSearch(TimeStampedModel):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    name = models.CharField(max_length=60)
+    scope = models.ForeignKey(Environment, null=True, on_delete=models.CASCADE)
+    filters = EncryptedJSONField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["owner", "name"], name="unique_owner_log_search")]
+
+
+class Incident(TimeStampedModel):
+    application = models.ForeignKey(Application, on_delete=models.CASCADE, related_name="incidents")
+    code = models.CharField(max_length=80)
+    message = models.CharField(max_length=500)
+    occurrences = models.PositiveIntegerField(default=1)
+    acknowledged_at = models.DateTimeField(null=True)
+    resolved_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["application", "code"], condition=models.Q(resolved_at=None), name="one_open_incident",
+        )]
+
+
 class SharedSetting(TimeStampedModel):
     name = models.CharField(max_length=100)
     scope = models.CharField(max_length=64)
@@ -389,6 +432,7 @@ class SharedSetting(TimeStampedModel):
 
 class SettingVersion(models.Model):
     setting = models.ForeignKey(SharedSetting, on_delete=models.CASCADE, related_name="versions")
+    expires_at = models.DateTimeField(null=True, blank=True)
     value = EncryptedJSONField()
     created_at = models.DateTimeField(auto_now_add=True)
     token = models.UUIDField(default=uuid.uuid4, unique=True)
@@ -435,6 +479,24 @@ class VolumeArchive(TimeStampedModel):
 
     def __str__(self):
         return f"{self.volume_id} archive {self.pk}"
+
+
+class ArchiveCheck(TimeStampedModel):
+    database = models.OneToOneField("DatabaseBackupRun", null=True, on_delete=models.CASCADE)
+    volume = models.OneToOneField(VolumeArchive, null=True, on_delete=models.CASCADE)
+    state = models.CharField(max_length=20, default="queued")
+    message = models.CharField(max_length=240, blank=True)
+    generation = models.PositiveIntegerField(default=0)
+
+
+class IdleWorker(models.Model):
+    node = models.CharField(primary_key=True, max_length=128)
+    instance = models.CharField(max_length=128)
+    since = models.DateTimeField()
+    sampled = models.DateTimeField()
+
+    def __str__(self):
+        return self.node
 
 
 class ClusterReport(TimeStampedModel):

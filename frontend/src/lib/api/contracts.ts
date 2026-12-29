@@ -40,6 +40,9 @@ export const bootstrapSchema = z.object({
     errors: z.record(z.string(), z.array(z.string())),
   }).optional(),
   loginError: z.boolean().default(false),
+  directoryLogin: z.boolean().optional(),
+  identityProviders: z.object({ label: z.string(), url: z.string() }).array().optional(),
+  identityDenied: z.boolean().optional(),
 });
 
 export type Bootstrap = z.infer<typeof bootstrapSchema>;

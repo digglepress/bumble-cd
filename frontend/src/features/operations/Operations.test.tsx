@@ -5,12 +5,12 @@ import { expect, it, vi } from 'vitest';
 
 import { renderPage } from '@/test/render';
 
-function setup() {
+function setup(stacks: object[] = []) {
   const changes: object[] = [];
   const data = {
     ha: false, kubernetes: false, services: [{ id: 9, name: 'Test API' }], projects: [],
     environments: [{ id: 2, name: 'Testing' }], nodes: [{ id: 'n1', name: 'Worker' }], drivers: ['local'],
-    settings: [], connections: [{ id: 12, name: 'Hub', host: 'docker.io', kind: 'registry' }], volumes: [], stacks: [],
+    settings: [], connections: [{ id: 12, name: 'Hub', host: 'docker.io', kind: 'registry' }], volumes: [], stacks,
     clusters: [{ name: 'sales', engine: 'PostgreSQL', revision: 2, state: 'healthy', checked: null, fresh: true,
       message: '', members: [{ name: 'pg-1', role: 'Replica', healthy: true, status: 'streaming', lag: '0 MB', action: 'promote' }] }],
     rollouts: [{ id: 1, application_id: 9, baseline_id: 7, candidate_id: 8, state: 'ready',
@@ -19,6 +19,11 @@ function setup() {
   vi.stubGlobal('fetch', vi.fn(async (_url: string, options: RequestInit) => {
     if (options.method === 'POST') {
       changes.push(JSON.parse(String(options.body)));
+      const body = JSON.parse(String(options.body));
+      if (body.report === 'kubernetes') return Response.json(body.pod ? { log: 'startup completed' } : {
+        metrics: { readyReplicas: 1 }, pods: [{ name: 'api-3', phase: 'Running', restarts: 2 }], more: false,
+        events: [{ reason: 'Scheduled', level: 'Normal', time: '2026-01-01T12:00:00Z' }],
+      });
       return Response.json({ message: 'Saved.' });
     }
     return Response.json(data);
@@ -26,6 +31,20 @@ function setup() {
   renderPage('/operations/', { screen: 'operations', owner: true });
   return { user: userEvent.setup(), changes };
 }
+
+it('inspects an applied Kubernetes workload and clears pod logs on close', async () => {
+  const { user, changes } = setup([{ id: 11, name: 'backend', scope: 2, target: 'kubernetes:east',
+    plan: 3, applied: true, message: '', repository: '', revision: '', automatic: false, checked: null,
+    preview: [{ name: 'api', image: 'test', action: 'Apply', replicas: 1, domains: [] }], deployments: [] }]);
+  await user.click(await screen.findByRole('button', { name: 'Stack plans' }, { timeout: 3000 }));
+  await user.click(await screen.findByRole('button', { name: 'Inspect api' }));
+  await screen.findByText(/Normal · Scheduled/);
+  await user.click(screen.getByRole('button', { name: 'Logs for api-3' }));
+  await screen.findByDisplayValue('startup completed');
+  expect(changes.at(-1)).toEqual({ report: 'kubernetes', fleet: 11, service: 'api', pod: 'api-3' });
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByDisplayValue('startup completed')).toBeNull();
+});
 
 it('hides the secret immediately after saving and sends an explicit scope', async () => {
   const { user, changes } = setup();

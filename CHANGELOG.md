@@ -6,6 +6,35 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ## [Unreleased]
 
+## [1.2.0](https://github.com/digglepress/bumble-cd/releases/tag/v1.2.0) - 2026-12-29
+
+See the [orchestration guide](ORCHESTRATION.md) for configuration, permissions and rollout checks.
+
+### Added
+
+- Hold Swarm deployments for Owner review. Optionally require digest-pinned images, verify signatures, block critical vulnerabilities and retain CycloneDX reports.
+- Restrict Swarm containers to non-root users, read-only root filesystems and dropped capabilities. Detect drift from this profile.
+- Reconstruct project and SQLite installation bundles in a separate directory. Test standby election locks and opt selected stateless services into rebalancing.
+- Enroll a passkey and authenticator app. Sign in through configured GitHub, Google, OpenID Connect, LDAP and SAML accounts. Delegate remote Swarm access per member.
+- Transfer recovery bundles over SSH, remap node placements and exercise takeover with a disposable PostgreSQL leader.
+- Collect OTLP logs and traces with optional local Loki and Tempo storage. Alert on unexpected process names.
+- Inspect service dependencies, investigate traces in Tempo and search retained Loki logs. Configure log rotation, incident thresholds, secret expiration alerts, muted hours and escalations.
+- Check HA worker heartbeats and shared files, test scheduled SQLite and PostgreSQL restores and collect recovery bundles. Automate drained worker maintenance and review AWS, DigitalOcean and Hetzner capacity proposals.
+- Add an optional NGINX wake gate, isolated pull-request preview tooling, opt-in Git repair and reviewed plan execution from Terraform and Pulumi.
+- Configure Kubernetes placement, GPUs, Ingress, Jobs and CronJobs. Inspect applied workloads, events and pod logs from the dashboard. Grant terminal, Helm and rollback access per named target.
+- Specify per-environment overrides in a single Stack manifest and review each destination independently.
+- Scale stateless services using HTTP readings, external gauges and UTC schedules. Queues and schedules support zero replicas.
+- Review node capacity and replica budgets before maintenance. Verify database and volume archives in the background.
+- Search recent logs by text, time and JSON severity, save private searches and acknowledge grouped reconciliation incidents.
+- Review Stack configuration drift, rebuild earlier plans and stage image Stack promotions.
+- Enforce environment deployment requirements, issue service-scoped automation tokens and use the Python and TypeScript clients from CI.
+- Synchronize existing shared secrets from Vault, Infisical or AWS Secrets Manager on demand or every 15 minutes.
+- Inspect Swarm totals, follow service logs and apply a previously reviewed Stack plan from the CLI. Each plan requires its own token.
+- Inspect remote Swarms and optionally queue deployments after reviewing the target service.
+- Plan image Stacks against named Kubernetes namespaces with optional StatefulSets, volume claims, ConfigMaps, CPU autoscaling, ingress policies and a restricted container profile.
+
+## [1.0.40 through 1.1.0](https://github.com/digglepress/bumble-cd/compare/v1.0.39...v1.1.0)
+
 ### Changed
 
 - Waggle is now **BumbleCD**. The repository has moved to

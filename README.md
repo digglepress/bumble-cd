@@ -315,7 +315,9 @@ The upgrader pulls the image, backs up the database and environment, then recrea
 
 ## Automation API
 
-Use `/api/v1/` for scripts and CI. The dashboard uses Django sessions and CSRF protection on `/api/ui/v1/`. Automation tokens carry installation-wide scopes. Issue only the scopes the caller needs and store tokens in a secret store.
+See the [OpenAPI definition](cli/openapi.yaml) for request and response schemas.
+
+Use `/api/v1/` for scripts and CI. The dashboard uses Django sessions and CSRF protection on `/api/ui/v1/`. Add `--service ID` to restrict a token to one service. Repeat it for multiple services. Omitting this option grants installation-wide access for the chosen scopes. The `signal`, `logs` and `scale` scopes require explicit service IDs. Store tokens in a secret store.
 
 ```bash
 cd /opt/bumblecd/deploy
@@ -332,13 +334,60 @@ curl -fsS -H "Authorization: Bearer $BUMBLECD_TOKEN" \
 | Method and path under `/api/v1/` | Scope | Result |
 | --- | --- | --- |
 | `GET me` | `read` | Token identity and scopes |
-| `GET services/` | `read` | Up to 200 services, filterable by project and environment slug |
+| `GET cluster` | `cluster` | Swarm node readiness, manager count and service convergence totals |
+| `POST stack-plans/{id}/apply` | `apply-plan` | Apply one previously reviewed Stack plan, with no overrides. Returns deployment IDs for Swarm. |
+| `GET services/` | `read` | Up to 200 services, filterable by project and environment slug. Pass the returned `after` cursor to fetch the next page. |
+| `GET services/{id}/logs` | `logs` | Recent runtime output, up to 64 KiB. Applications can log sensitive information. |
+| `POST services/{id}/signal` | `signal` | Report an external gauge such as `{"metric":"redis","value":240}` |
+| `POST services/{id}/scale` | `scale` | Set a manual target such as `{"replicas":3}`. Automatic policies reject manual changes. |
 | `GET services/{id}/` | `read` | Service details and up to 20 recent deployments |
 | `POST services/{id}/deploy` | `deploy` | Queue a deployment |
 | `POST services/{id}/rollback` | `deploy` | Queue a rollback, optionally with a JSON body such as `{"deployment_id": 42}` |
 | `GET deployments/{id}/` | `read` | Inspect a deployment's state and errors |
 
 HTTP 202 means the request was queued. Poll with the returned `deployment.id` to check the result. HTTP 409 means a conflicting operation is active. Use `--scope read --scope deploy` when a pipeline needs both permissions. Use `create_api_token --list` to find a prefix and `create_api_token --revoke PREFIX` to disable it.
+
+### Python client and CLI
+
+Run the [client](cli/bumblecd.py) from the repository with Python 3.12 or newer. Set `BUMBLECD_URL` to the dashboard origin and inject `BUMBLECD_TOKEN` through your secret store. The client requires HTTPS except on loopback and refuses redirects.
+
+```bash
+python cli/bumblecd.py login
+python cli/bumblecd.py services list --project storefront --environment staging
+python cli/bumblecd.py deploy 4 --wait 300
+python cli/bumblecd.py deployment 82
+python cli/bumblecd.py scale 4 --replicas 3
+python cli/bumblecd.py logs 4 --follow
+python cli/bumblecd.py rollback 4 --deployment 81
+```
+
+The `--follow` option polls the latest log tail every five seconds and skips overlapping lines. High-volume output can exceed the tail between polls. Use Ctrl+C to stop.
+
+For aggregate Swarm status, issue an installation-wide token with `--scope cluster` and run `python cli/bumblecd.py cluster status`. To apply a Stack, review the plan in **Operations → Stack plans** and note the plan number. For example, issue `python manage.py create_api_token --name preview-42 --scope apply-plan --plan 42` and use that dedicated token with `python cli/bumblecd.py stack apply 42`. The token is limited to this plan. It cannot change the manifest, list services or approve a replacement plan. Repeating a successful apply returns the original result. Keep a separate read token for monitoring.
+
+`login` validates a read token. For CI, `deploy --wait` requires read and deploy access and returns a nonzero exit status on failure or timeout. A timeout leaves the deployment running. To target independent installations, set `BUMBLECD_EAST_URL` and `BUMBLECD_EAST_TOKEN` and run `python cli/bumblecd.py --context east services`. A missing context fails without trying the default credentials.
+
+```python
+from cli.bumblecd import Client
+
+client = Client.from_environment("east")
+for service in client.services(project="storefront"):
+    print(service["slug"], service["latest_deployment"])
+```
+
+For server-side TypeScript, import `BumbleCD` from the [TypeScript client](cli/bumblecd.ts) and pass the origin and token to its constructor. Use `for await (const service of client.services())` to iterate over all accessible pages. Keep automation tokens out of browser bundles.
+
+**GitHub Actions.** Use the [composite action](action.yml) on a runner with Bash and Python. Replace `REVIEWED_COMMIT` with the full BumbleCD commit ID containing the action. Configure the origin and service ID as repository variables and the read/deploy token as a secret.
+
+```yaml
+- uses: digglepress/bumble-cd@REVIEWED_COMMIT
+  with:
+    url: ${{ vars.BUMBLECD_URL }}
+    token: ${{ secrets.BUMBLECD_TOKEN }}
+    service: ${{ vars.BUMBLECD_SERVICE }}
+```
+
+**GitLab CI.** Copy the [job template](cli/gitlab-ci.yml) into your CI configuration and extend `.bumblecd-deploy`. Configure `BUMBLECD_CLIENT_COMMIT` with a reviewed 40-character BumbleCD commit ID and set `BUMBLECD_URL`, `BUMBLECD_SERVICE` and a masked, protected `BUMBLECD_TOKEN`. The manual job runs on protected refs.
 
 ## Cluster operations
 
@@ -574,13 +623,31 @@ Use **Monitoring** in the sidebar for node availability, CPU, memory, root disk 
 
 **Enable automatic scaling** on a stateless, replicated Git or Docker image service without mounts. Existing services default to manual scaling. Members need **Manage scaling**.
 
-1. Enable automatic recovery, set CPU or memory limits and deploy.
-2. Under **Scaling → Automatic**, set minimum and maximum replicas and a target percentage for at least one deployed limit. A 70% CPU target on a 500 millicore limit means 350 millicores per replica.
+1. Enable automatic recovery and deploy. Set resource limits before using CPU or memory targets.
+2. Under **Scaling → Automatic**, set minimum and maximum replicas and choose resource targets, an event metric or a daily schedule. A 70% CPU target on a 500 millicore limit means 350 millicores per replica.
 3. Save and inspect the target, readings and scaling history. To disable autoscaling, select **Manual** and save a replica count. That changes the live target. The next deployment starts from the saved configuration.
 
 BumbleCD uses the higher demand from average CPU and memory usage. By default it ignores fluctuations within 10%, adds up to two replicas per change at least 30 seconds apart, and removes one after five minutes of sustained lower demand. Explicit bounds take priority. Quotas apply before increases and release capacity after convergence.
 
 Scaling waits for a healthy deployment and fresh readings from every running replica. Paused recovery, stopped services, incompatible deployments or missing metrics suspend adjustments. Scaling leaves Stack versions and deployment snapshots unchanged.
+
+**Scheduled and event-driven scaling.** Use a UTC window such as `22:00-06:00` to raise the replica floor overnight. HTTP targets use edge requests per second per replica or mean response time in milliseconds. External targets use a total gauge divided by units per replica, rounded up. With a target of 100 and 240 jobs, the controller aims for three workers within the configured bounds and step size.
+
+To sleep at zero, clear CPU, memory and HTTP targets and use a schedule or external gauge. For queues, the collector must continue reporting zero throughout the stabilization window. A missing or stale signal holds the current count. New work wakes the service on the next eligible reconciliation. Keep at least one replica for standard HTTP routes. For cold starts, configure the [optional HTTP wake gate](ORCHESTRATION.md#scaling-and-maintenance). Scaling to zero preserves the service definition and its quota reservation.
+
+Issue a dedicated token on the control plane with `python manage.py create_api_token --name queue --scope signal --service 4`. On a separate collector host, inject that token and URL. Run **one** matching command every 30 seconds. Samples expire after 75 seconds. The [collector](cli/collect.py) reads the configured source once and exits with an error if collection or delivery fails.
+
+```bash
+# Redis list length. Install the redis Python package and set REDIS_URL.
+python cli/collect.py 4 redis pending-orders
+# RabbitMQ management API. Set RABBITMQ_URL, RABBITMQ_USER, RABBITMQ_PASSWORD and optionally RABBITMQ_VHOST.
+python cli/collect.py 4 rabbitmq orders
+# Set PROMETHEUS_URL and optionally PROMETHEUS_TOKEN. Return one sample.
+python cli/collect.py 4 connections 'sum(pg_stat_activity_count)'
+python cli/collect.py 4 custom 'sum(pending_jobs)'
+# An existing exporter can send the current total directly.
+python cli/bumblecd.py signal 4 custom 240
+```
 
 <details>
 <summary>How to interpret metrics and missing data</summary>
@@ -603,7 +670,21 @@ Expect downtime when using this option.
 
 ### Operations for Owners
 
+See the [orchestration guide](ORCHESTRATION.md) for HTTP wake-up, AWS, DigitalOcean and Hetzner worker pools, maintenance, cross-host recovery, HA drills, GitOps, infrastructure providers and image checks. It also covers [local telemetry](ORCHESTRATION.md#telemetry-and-incidents), [passkeys, authenticator apps and federated sign-in](ORCHESTRATION.md#sign-in) and [delegated Kubernetes tools](ORCHESTRATION.md#delegated-cluster-tools).
+
 Open **Operations** in the sidebar. Only Owners can use these tools in the dashboard or through `/api/ui/v1/operations/`.
+
+| View | What to do |
+| --- | --- |
+| Policies | Set environment requirements for future deployments. Require a health check, memory limits, an active database backup schedule, approved registry hosts or a numeric non-root UID. Auxiliary steps lack individual UID controls and are blocked under the UID rule. |
+| Policies → Disruption budget | Choose the minimum available replicas for a service. Zero disables the budget. BumbleCD blocks managed drains and removals below this count. Direct Docker commands and unexpected failures bypass this control. |
+| Recovery | Preview affected tasks, other nodes' unreserved resources, Swarm manager status, named volumes and replica budgets. Review placement and storage before using Servers to drain. |
+| Recovery → Recovery archives | Review the control-plane schedule and the latest 50 database and 50 volume archives. Verify the size and SHA-256 in the worker. S3 checks need temporary disk space for a download. Test restores separately. |
+| Incidents | Review grouped reconciliation failures and alert thresholds. Acknowledge the incident to stop escalation. Each type closes when its own condition clears. |
+| Topology | Select an environment and follow declared service and database dependencies. Inspect replica counts, traffic, CPU, memory and open incidents with sample timestamps. |
+| Cluster logs | Search recent runtime tails in batches of five services. Filter timestamped output by age and JSON records by level or severity. Follow refreshes every ten seconds. Each owner can save up to 30 private searches. BumbleCD encrypts the filters and does not store the returned logs. |
+
+If Swarm reports insufficient capacity, check the service event for a breakdown of unavailable nodes, placement mismatches, per-node replica caps and CPU or memory reservations. These estimates help explain a pending task. Swarm makes the final placement decision.
 
 #### Shared values
 
@@ -619,6 +700,25 @@ Choose whether to deploy affected services immediately. Removing a reference
 takes effect on the next deployment. Earlier deployment snapshots and Swarm
 secret versions can still be needed for rollback. Revoke retired credentials
 at the issuing system.
+
+#### External secret rotation
+
+Create a secret under **Shared values** and bind only the intended services. Set `BUMBLECD_SECRET_SOURCES` on the worker to a JSON object keyed by shared setting ID. Match the name and scope exactly. For example, to pull an existing environment secret from [Vault KV v2](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2), mount the token file read-only and configure the worker with the following value.
+
+```json
+{
+  "42": {
+    "name": "PAYMENTS_KEY", "scope": "environment:7", "automatic": true,
+    "provider": "vault", "url": "https://vault.example.org",
+    "token_file": "/run/secrets/vault-token",
+    "mount": "secret", "path": "payments/production", "field": "api_key"
+  }
+}
+```
+
+For [Infisical](https://infisical.com/docs/api-reference/endpoints/secrets/read), use `provider: infisical`, the HTTPS origin, a bearer token file, `project_id`, `environment`, `key` and optional folder `path`. Both HTTP providers accept a `ca_file` for private certificate authorities. For [AWS Secrets Manager](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/secretsmanager/client/get_secret_value.html), use `provider: aws`, `region`, `secret_id` and optionally a JSON `field` from SecretString. Grant the worker SDK access to the specific secret.
+
+Run `python manage.py sync_secret 42` in the configured container for a manual refresh. Only sources with `"automatic":true` are polled every 15 minutes. A changed, nonempty string up to 64 KiB creates an encrypted version. Failed reads leave the saved value intact and record a failure in the audit log. By default, workloads pick up changes on their next deployment. Setting `"deploy":true` queues deployments of bound, previously deployed services unless stopped. This deploys their current configuration, including pending edits.
 
 #### Stateful workloads
 
@@ -751,6 +851,10 @@ unchanged when the dashboard is upgraded.
 
 #### Stack plans and Git sync
 
+Use [per-environment overrides](ORCHESTRATION.md#deployment-controls-and-gitops) in a single manifest to set different replicas or resource limits for each destination. A plan is still reviewed and applied to one environment at a time.
+
+The ten most recent plans supply version history. For applied Swarm image plans, changed settings appear by field name. **Rebuild plan** stages a previous configuration for review. Disconnect Git before replacing a Git-managed configuration. **Plan promotion** stages an applied image Stack in a different environment. Supply a fresh manifest for stacks with environment values, domains or database templates. Review and apply each destination separately.
+
 Under **Stack plans**, select one environment, paste a manifest and generate
 a plan. Check the target, operations, images, replica counts and domains
 before applying. This workflow coexists with reusable single-service Stacks.
@@ -850,7 +954,17 @@ provision these dependencies or migrate an existing SQLite database.
    single active ingress for traffic-based decisions until metrics from all
    ingress nodes are aggregated.
 
+#### Connect another Swarm
+
+Run BumbleCD on each Swarm. On the remote installation, issue a `read` token restricted to the services you want to see. Mount it in a read-only file on the central dashboard. Set `BUMBLECD_SWARM_TARGETS` to JSON on the central control plane, for example `{"west":{"url":"https://west.example.org","token_file":"/run/secrets/west-token"}}`. For a private certificate authority, specify `ca_file` with its mounted PEM path.
+
+Owners can now open **Operations → Remote Swarms** and inspect the configured replica counts and latest deployment states. To permit deployment, grant the remote token `deploy` in addition to `read` and set `"deploy":true` on that connection. Confirm the service, environment and cluster. The central dashboard rechecks the displayed service details before queueing the remote deployment. Reviews expire after five minutes. This deploys the remote installation's current configuration. It does not copy settings across clusters.
+
 #### Optional Kubernetes target
+
+For multiple destinations, set `BUMBLECD_KUBE_TARGETS` to a JSON object on the control plane, for example `{"east":{"api":"https://k8s.example.org","namespace":"production","token_file":"/run/secrets/east-token","ca_file":"/run/secrets/east-ca"}}`. Mount the files read-only. The target list shows names only. Each plan pins the API and namespace. Use a new Stack name to move to a different destination.
+
+Set `user: 1001` on an image service in the YAML manifest to select its numeric UID. On Kubernetes, `restricted: true` also requires that UID, disables privilege escalation, drops Linux capabilities, sets a read-only root filesystem and selects the runtime default seccomp profile. Check that your image can start with these settings.
 
 Set `BUMBLECD_KUBE_API` to an HTTPS Kubernetes API endpoint and
 `BUMBLECD_KUBE_NAMESPACE` to a dedicated, existing namespace. Mount the
@@ -859,14 +973,41 @@ and `BUMBLECD_KUBE_CA_FILE`. The account needs get, create and patch for
 Secrets, Services and Deployments in that namespace. Configure pull access
 and namespace quotas on the cluster.
 
-Select **Kubernetes** when generating a new Stack plan. This initial target
+Select **Kubernetes** when generating a new Stack plan. This target
 supports internal image services, resource limits, probes and environment
 variables. It performs server-side dry runs, checks ownership and updates
 objects with a resource version precondition. Apply reports API acceptance.
 Check pod readiness in the target cluster. Kubernetes writes are sequential,
 so review any partial result before retrying. Removed entries are retained.
-Git sync, managed databases, volume management, public routes, autoscaling
-and service lifecycle controls remain Swarm features.
+Git sync, managed database templates and Swarm lifecycle controls remain specific to Swarm. For Kubernetes Ingress, batch jobs and pod operations, see the [Kubernetes guide](ORCHESTRATION.md#kubernetes).
+
+The following example deploys an API with a CPU target and a worker with durable storage. Review the resources listed under each service in the plan. Grant get, create and patch only on the extra resource types you use in that namespace.
+
+```yaml
+apiVersion: bumblecd.io/v1
+kind: Stack
+metadata: {name: internal-tools}
+services:
+  api:
+    image: nginx:alpine
+    port: 80
+    config: {LOG_LEVEL: info}
+    resources: {cpu: 250m, memory: 128Mi}
+    autoscaling: {minReplicas: 1, maxReplicas: 4, targetCPU: 70}
+    allowFrom: [worker]
+  worker:
+    image: alpine:3.22
+    command: ["sleep", "86400"]
+    storage: {path: /data, size: 5Gi}
+    allowFrom: []
+```
+
+- `config` delivers non-secret strings through a [ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/). Keep keys distinct from `environment`, which uses a Secret. Keep credentials out of source control.
+- `storage` selects a [StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) with a headless Service and one ReadWriteOnce claim per replica. Configure a default storage class. Scale manually, keep the claim size fixed and use a new service name to switch workload types. BumbleCD does not remove claims.
+- `autoscaling` on a Deployment uses a [HorizontalPodAutoscaler](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) and requires a working resource metrics API. CPU limits also set the CPU request. Set the initial replica count within the range. Subsequent updates leave the live replica count to the controller.
+- `allowFrom` creates an ingress [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/) for the declared TCP port. Use Stack service names or an empty list to grant no ingress through this policy. Other policies can also grant access. The cluster network plugin must enforce policies.
+
+Once enabled, keep `allowFrom` and `autoscaling` in later plans. Change their values in place. The planner rejects silent removal of either controller.
 
 ## Installation reference
 
@@ -1095,7 +1236,7 @@ BUMBLECD_TEST_FIREWALL_SWARM=1 python manage.py test tests.test_firewall_swarm
 | `npm run test:lab -- --replica-failure` | Placement and recovery across two workers |
 | `npm run test:lab -- --jobs-only` | Job output, failure, cancellation, scheduling and cleanup |
 | `npm run test:lab -- --workloads-only` | Dependency readiness, init, hooks, companion DNS, logs, restart and cleanup |
-| `npm run test:lab -- --scaling-only` | Metrics, scale-up, routing and stabilization |
+| `npm run test:lab -- --scaling-only` | Metrics, scale-up, routing, stabilization, sleep at zero and wake on external demand |
 | `npm run test:lab -- --ops-only` | Retained volumes, multi-service plans, shared files, staged traffic and global workloads |
 | `npm run test:lab -- --stateful-only` | Two ordered members pinned to the lab manager, disk usage, snapshot, isolated data and restart |
 | `npm run test:lab -- --sentinel-only` | Disposable Redis primary, replica and Sentinel, with failover and a health check after the election |

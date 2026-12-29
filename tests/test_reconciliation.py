@@ -242,6 +242,7 @@ class RecoveryTests(TestCase):
         with patch.object(self.engine, "service_tasks", return_value=[task]):
             self.inspect()
         self.assertEqual(self.runtime.state, "capacity")
+        self.assertIn("Node estimates", self.runtime.message)
         self.assertEqual(self.runtime.attempts, 0)
 
     def test_missing_service_requires_pinned_image_and_no_persistence(self):
@@ -445,3 +446,9 @@ class RecoveryMigration(TransactionTestCase):
         self.assertEqual(runtime.application.replicas, 5)
         self.assertEqual(runtime.application.probes, {})
         self.assertFalse(runtime.application.scope.private_network)
+        self.assertEqual(runtime.application.scope.admission, {})
+        self.assertEqual(runtime.application.scope.admission_revision, 0)
+        self.assertEqual(runtime.application.minimum_available, 0)
+        self.assertEqual(runtime.scaling, {})
+        self.assertEqual(runtime.application.deployments.count(), 3)
+        self.assertEqual(runtime.applied.spec["replicas"], 2)

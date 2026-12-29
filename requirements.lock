@@ -1,6 +1,8 @@
 # Fully pinned runtime dependencies for reproducible release images.
 # Update with: pip install -r requirements.txt && pip freeze --exclude-editable
 asgiref==3.13.0
+Authlib==1.10.0
+joserfc==1.8.0
 boto3==1.44.23
 botocore==1.44.23
 bcrypt==5.0.0
@@ -40,3 +42,12 @@ redis==8.2.1
 typing-extensions==4.16.0
 tzlocal==5.4.5
 PyYAML==6.0.3
+
+pyotp==2.12.5
+fido2==2.3.0
+ldap3==2.9.1
+python3-saml==1.16.0
+isodate==0.7.2
+lxml==6.2.1
+pyasn1==0.6.5
+xmlsec==1.3.18
