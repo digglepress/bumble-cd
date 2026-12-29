@@ -6,6 +6,12 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ## [Unreleased]
 
+## [1.3.0](https://github.com/digglepress/bumble-cd/releases/tag/v1.3.0) - 2026-12-29
+
+### Added
+
+- The Safe Upgrade Engine monitors manager resources, Swarm health and application routes during control-plane upgrades. It pauses under pressure, resumes after recovery and defers replacement if services remain unhealthy. Existing managers need a host file refresh.
+
 ## [1.2.0](https://github.com/digglepress/bumble-cd/releases/tag/v1.2.0) - 2026-12-29
 
 See the [orchestration guide](ORCHESTRATION.md) for configuration, permissions and rollout checks.

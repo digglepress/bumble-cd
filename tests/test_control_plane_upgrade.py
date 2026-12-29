@@ -100,6 +100,26 @@ class ControlPlaneUpgradeTests(TestCase):
         upgrades.latest_release.assert_called_with(refresh=True)
         self.assertFalse((self.bridge / "requests" / "pending").exists())
 
+    def test_safe_upgrade_wait_and_terminal_states(self):
+        self.client.force_login(self.owner)
+        panel = "/api/ui/v1/panels/upgrade/"
+        state = self.bridge / "status" / "state"
+        pending = self.bridge / "requests" / "pending"
+        state.write_text("paused v1.0.2\n")
+        pending.write_text("v1.0.2\n")
+        data = self.client.get(panel).json()
+        self.assertTrue(data["upgrade"]["busy"])
+        self.assertIn("paused", data["upgrade"]["message"])
+        self.assertIsNone(data["action"])
+        upgrades.latest_release.assert_not_called()
+        pending.unlink()
+        for phase, warning in (("deferred", "before replacement"), ("attention", "safety checks")):
+            state.write_text(f"{phase} v1.0.2\n")
+            data = self.client.get(panel).json()
+            self.assertFalse(data["upgrade"]["busy"])
+            self.assertIn(warning, data["upgrade"]["warning"])
+            self.assertIsNotNone(data["action"])
+
     def test_react_panel_keeps_dashboard_settings_visible_without_host_status(self):
         self.client.force_login(self.owner)
         response = self.client.get("/api/ui/v1/panels/upgrade/")

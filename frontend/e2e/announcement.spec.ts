@@ -190,7 +190,8 @@ test('capture release screenshots', async ({ page }) => {
     upgrades: async () => {
       await page.goto('/upgrade/');
       const updates = page.getByRole('region', { name: 'Control plane updates' });
-      await expect(updates.getByRole('button', { name: 'Upgrade', exact: true })).toBeVisible();
+      await expect(updates.getByText(/paused.*healthy services/i)).toBeVisible();
+      await expect(updates.getByRole('button', { name: 'Upgrade', exact: true })).toBeDisabled();
       return [updates];
     },
     dashboard: async () => {

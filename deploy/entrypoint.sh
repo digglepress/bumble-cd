@@ -7,12 +7,16 @@ if [ -z "${BUMBLECD_DATA_DIR:-}" ]; then
 fi
 
 if [ "${BUMBLECD_SKIP_MIGRATE:-${WAGGLE_SKIP_MIGRATE:-0}}" != "1" ]; then
+    # Lower the priority of startup work only. Gunicorn keeps normal priority.
+    startup() {
+        nice -n 15 ionice -t -c 2 -n 7 python manage.py "$@"
+    }
     echo "==> migrating"
-    python manage.py migrate --noinput
+    startup migrate --noinput
     echo "==> collecting static files"
-    python manage.py collectstatic --noinput
+    startup collectstatic --noinput
     echo "==> reconciling servers with the swarm"
-    python manage.py sync_cluster || true
+    startup sync_cluster || true
 fi
 
 exec "$@"
