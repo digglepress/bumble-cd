@@ -1,7 +1,7 @@
 """Environment admission, discovery and placement for every deployment path."""
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from django.conf import settings
 from django.db import connection
@@ -33,6 +33,51 @@ VALUE = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}")
 
 class PolicyError(ValueError):
     pass
+
+
+def capacity_explanation(engine, service_id, desired):
+    """Explain a pending Swarm task without exposing other services or changing placement."""
+    from orchestrator.errors import OrchestratorError
+
+    try:
+        nodes = engine.list_nodes()
+        tasks = engine.active_tasks()
+    except OrchestratorError:
+        return "No suitable node. Reservation and placement details are unavailable."
+    used = defaultdict(Counter)
+    replicas = Counter()
+    for task in tasks:
+        if task.node_id and task.desired_state == "running":
+            used[task.node_id].update(task.reservations)
+            if task.service_id == service_id:
+                replicas[task.node_id] += 1
+    rules = desired.placement
+    reasons = Counter()
+    for node in nodes:
+        if not node.is_ready or node.availability != "active":
+            reasons["not active or ready"] += 1
+            continue
+        values = {"node.id": node.id, "node.role": node.role, "node.hostname": node.hostname}
+        values.update({"node.labels." + k: v for k, v in node.labels.items()})
+        if any(
+            values.get(key.strip()) != value.strip()
+            for key, operator, value in (rule.partition("==") for rule in rules.constraints)
+            if operator and (key.strip() in values or key.strip().startswith("node.labels."))
+        ):
+            reasons["placement mismatch"] += 1
+            continue
+        if rules.max_per_node and replicas[node.id] >= rules.max_per_node:
+            reasons["replica cap reached"] += 1
+            continue
+        available = used[node.id]
+        if (desired.resources.reserve_cpus or 0) * 1e9 > node.cpu_cores * 1e9 - available["NanoCPUs"]:
+            reasons["insufficient CPU"] += 1
+        elif (desired.resources.reserve_memory_mb or 0) * 2**20 > node.memory_mb * 2**20 - available["MemoryBytes"]:
+            reasons["insufficient memory"] += 1
+        else:
+            reasons["no obvious constraint"] += 1
+    summary = ", ".join(f"{reasons[key]} {key}" for key in sorted(reasons))
+    return "No suitable node. Node estimates: " + (summary or "no nodes reported") + "."
 
 
 def network_name(scope):
@@ -159,8 +204,8 @@ def usage(scope, candidates=(), extra=None):
     ):
         if "replicas" in spec:
             rows[pk].append(_allocation(spec))
-            if job == applied and target:
-                rows[pk].append(_allocation({**spec, "replicas": max(target, previous or 0)}))
+            if job == applied and target is not None:
+                rows[pk].append(_allocation({**spec, "replicas": max(1, target, previous or 0)}))
     # A job runs separately from the web replicas. Keep its reservation until cleanup.
     active = ServiceJobRun.objects.filter(application__scope=scope, finished_at=None)
     for pk, spec in active.values_list("pk", "deployment__spec"):
@@ -203,10 +248,12 @@ def admit(app):
 
 
 def check_revision(app, spec):
+    from .guardrails import enforce
     from .workloads import validate
 
     validate(spec)
     scope = Environment.objects.get(pk=app.scope_id)
+    enforce(scope, app, spec)
     if spec.get("network", settings.PROXY_NETWORK) != network_name(scope):
         raise PolicyError(
             "The environment network changed. Deploy the current service configuration."

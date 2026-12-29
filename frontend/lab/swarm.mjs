@@ -452,8 +452,42 @@ async function scalingTest(env, registry) {
     const { events } = await api(path + 'scaling/');
     assert.equal(events.filter(e => e.code === 'scaling.automatic').length, 2);
     await route(hostname);
+    await verifyExternalDemand(id, path);
+    await route(hostname);
   } finally {
     await lifecycle(id, 'stop');
+  }
+}
+
+async function verifyExternalDemand(id, path) {
+  const { revision } = await api(path + 'scaling/');
+  await api(path + 'scaling/', { revision, automatic: true, minimum: 0, maximum: 2,
+    metric: 'redis', target: 100, stabilization: 60, interval: 30, step: 1 });
+  const web = engine('ps', '-q', '--filter', 'label=com.docker.compose.service=web');
+  const issue = engine('exec', web, 'python', 'manage.py', 'create_api_token',
+    '--name', 'lab-' + run, '--scope', 'signal', '--service', String(id));
+  const token = issue.match(/^token:\s+(\S+)/m)?.[1];
+  assert.ok(token, 'Lab token was not issued');
+  const send = async value => {
+    const response = await page.request.post('/api/v1/services/' + id + '/signal', {
+      headers: { Authorization: 'Bearer ' + token }, data: { metric: 'redis', value },
+    }).catch(() => { throw new Error('Could not submit lab metric'); });
+    assert.equal(response.status(), 202);
+  };
+  try {
+    let last = 0;
+    await until('idle queue reaches zero replicas', async () => {
+      if (Date.now() - last > 20000) {
+        await send(0);
+        last = Date.now();
+      }
+      const service = await api(path);
+      return service.runtime.state === 'sleeping' && service.live.running === 0;
+    }, 180000);
+    await send(25);
+    await until('queue wakes the sleeping service', async () => (await api(path)).live.running === 1);
+  } finally {
+    engine('exec', web, 'python', 'manage.py', 'create_api_token', '--revoke', token.split('_')[1]);
   }
 }
 

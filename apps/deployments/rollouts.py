@@ -69,6 +69,8 @@ def change(data):
             raise PolicyError("Choose an error threshold from 1 to 100 percent.")
         with transaction.atomic():
             scope = lock_scope(app.scope_id)
+            if any(scope.admission.get(key) for key in ("review", "scan", "signed", "hardened")):
+                raise PolicyError("Use a standard deployment for this environment's security policies.")
             app.refresh_from_db()
             validate(app, values)
             check_revision(app, values)
@@ -132,7 +134,10 @@ def route(row, addresses, weight):
 
 def prepare(engine, row, name):
     job = row.candidate
+    if any(job.application.scope.admission.get(key) for key in ("review", "scan", "signed", "hardened")):
+        raise PolicyError("Use a standard deployment for this environment's security policies.")
     values = job.spec
+    check_revision(job.application, values)
     connection = services._deployment_connection(job)
     if values["image"]:
         image = values["image"]

@@ -76,6 +76,15 @@ class BackupTests(SimpleTestCase):
             copy_database(self.source, self.backup)
         self.assertEqual(self.backup.read_bytes(), b"existing")
 
+    def test_restore_drill_leaves_the_archive_and_production_untouched(self):
+        from apps.core.backups import restore_drill
+
+        copy_database(self.source, self.backup)
+        before = self.backup.read_bytes()
+        self.assertEqual(restore_drill(self.backup)["kind"], "SQLite restore")
+        self.assertEqual(before, self.backup.read_bytes())
+        self.assertEqual(self.live.execute("SELECT state FROM deployments_deployment").fetchone(), ("running",))
+
     def test_restore_requires_a_bumblecd_database(self):
         source = self.folder / "other.db"
         with closing(sqlite3.connect(source)) as database:
@@ -83,3 +92,27 @@ class BackupTests(SimpleTestCase):
         with self.assertRaises(BackupError):
             copy_database(source, self.backup, restore=True)
         self.assertFalse(self.backup.exists())
+
+
+class PostgresDrillTests(SimpleTestCase):
+    def test_restores_only_into_a_preloaded_isolated_container(self):
+        from unittest.mock import patch
+
+        from apps.core.backups import restore_drill
+
+        with tempfile.TemporaryDirectory() as root, patch("apps.core.backups.subprocess.run") as run:
+            path = Path(root) / "archive"
+            path.write_bytes(b"PGDMP")
+            with self.settings(POSTGRES_DRILL_IMAGE="untrusted:latest"):
+                with self.assertRaises(BackupError):
+                    restore_drill(path)
+                run.assert_not_called()
+            with self.settings(POSTGRES_DRILL_IMAGE="postgres:17-alpine"):
+                self.assertEqual(restore_drill(path)["kind"], "PostgreSQL restore")
+                args = run.call_args.args[0]
+                for flag in ("--network=none", "--pull=never", "--read-only", "--user=postgres", "--cap-drop=ALL"):
+                    self.assertIn(flag, args)
+                self.assertNotIn(str(path), args)
+                run.side_effect = OSError
+                with self.assertRaises(BackupError):
+                    restore_drill(path)

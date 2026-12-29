@@ -9,7 +9,7 @@ from django.utils import timezone
 from huey import crontab
 
 from apps.core.backup_storage import BackupStorageError, upload_file
-from apps.core.backups import BackupError, dump_database
+from apps.core.backups import BackupError, dump_database, restore_drill
 from apps.core.models import ControlPlaneBackupSchedule
 from config.huey import huey
 
@@ -41,6 +41,10 @@ def schedule_control_plane_backup():
     try:
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         dump_database(destination)
+        drill = {}
+        if settings.RESTORE_DRILL:
+            drill = restore_drill(destination)
+            drill["at"] = timezone.now().isoformat()
         storage_key = ""
         if schedule.storage_connection_id:
             storage_key = upload_file(
@@ -57,5 +61,5 @@ def schedule_control_plane_backup():
         )
     else:
         ControlPlaneBackupSchedule.objects.filter(pk=1).update(
-            last_success_at=timezone.now(), last_error="", last_storage_key=storage_key,
+            last_success_at=timezone.now(), last_error="", last_storage_key=storage_key, last_drill=drill,
         )

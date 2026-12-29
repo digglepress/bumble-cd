@@ -412,6 +412,7 @@ class FakeOrchestrator(Orchestrator):
             id=record.get("id", ""),
             name=spec.name,
             image=spec.image,
+            hardened_user=spec.user if spec.hardened else "",
             mode="global" if spec.global_mode else "replicated",
             replicas_desired=self._desired(record),
             replicas_running=int(record["running"]),

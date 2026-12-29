@@ -67,6 +67,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: node --test ../cli/bumblecd.test.mjs
       - run: npm run lint
       - run: npm test
       - run: npm run build
@@ -94,6 +95,8 @@ jobs:
             npx playwright test announcement.spec.ts --workers=1
           python ../.github/scripts/announcement-pdf.py "$ANNOUNCEMENT_DIR/features" "$BUMBLECD_BUILD_VERSION"
           ANNOUNCEMENT_SCREENS=policies,routing,gateway ANNOUNCEMENT_DIR="$ANNOUNCEMENT_DIR/traffic" \
+            npx playwright test announcement.spec.ts --workers=1
+          ANNOUNCEMENT_SCREENS=autoscaling,admission,recovery ANNOUNCEMENT_DIR="$ANNOUNCEMENT_DIR/operations" \
             npx playwright test announcement.spec.ts --workers=1
 
   website:
@@ -149,7 +152,7 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Lint
-        run: ruff check apps config orchestrator tests manage.py
+        run: ruff check apps cli config integrations orchestrator tests manage.py
 
       - name: Check shell scripts
         run: |
@@ -193,7 +196,25 @@ jobs:
           npm run build
 
       - name: Tests
+        env:
+          BUMBLECD_TEST_K3S: ${{ needs.flow.outputs.stage == 'full' && matrix.python-version == '3.13' && '1' || '0' }}
         run: python manage.py test tests -v 2
+
+      - uses: actions/setup-go@v6
+        if: needs.flow.outputs.stage == 'full' && matrix.python-version == '3.13'
+        with:
+          go-version-file: integrations/terraform/go.mod
+          cache-dependency-path: integrations/terraform/go.sum
+
+      - name: Check the Terraform and Pulumi providers
+        if: needs.flow.outputs.stage == 'full' && matrix.python-version == '3.13'
+        run: |
+          go -C integrations/terraform test -mod=readonly ./...
+          go -C integrations/terraform vet -mod=readonly ./...
+          python -m venv "$RUNNER_TEMP/bumblecd-pulumi"
+          "$RUNNER_TEMP/bumblecd-pulumi/bin/python" -m pip install pulumi==3.283.0
+          "$RUNNER_TEMP/bumblecd-pulumi/bin/python" -m unittest integrations.pulumi.provider_test
+          BUMBLECD_TEST_PULUMI_PYTHON="$RUNNER_TEMP/bumblecd-pulumi/bin/python" python manage.py test tests.test_provider_live
 
   engines:
     name: managed engines and service images (py3.13)

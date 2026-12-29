@@ -7,6 +7,7 @@ import type { Bootstrap } from '@/lib/api/contracts';
 import { request } from '@/lib/api/client';
 import { BumbleCDMark, BumbleCDWordmark } from '@/ui/brand';
 import { AuthProductPanel } from './AuthProductPanel';
+import { Devices } from './Devices';
 import {
   BumbleCDAlert, BumbleCDButton, BumbleCDPasswordInput, BumbleCDText,
 } from '@/ui';
@@ -120,6 +121,7 @@ export function Account({
               </BumbleCDButton>
             </form>
 
+            <Devices csrf={bootstrap.csrf} />
             <div className="wg-auth-account-links">
               <Link className="wg-auth-back" to="/">Back to dashboard</Link>
             </div>

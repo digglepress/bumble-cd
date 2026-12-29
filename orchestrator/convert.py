@@ -40,6 +40,8 @@ def container_spec(spec: ServiceSpec) -> dict[str, Any]:
     }
     if spec.init:
         container["Init"] = True
+    if spec.hardened:
+        container.update(ReadOnly=True, CapabilityDrop=["ALL"])
     if spec.env:
         container["Env"] = [f"{key}={value}" for key, value in spec.env.items()]
     if spec.container_labels:

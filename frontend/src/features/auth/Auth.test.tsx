@@ -5,6 +5,14 @@ import { expect, it } from 'vitest';
 
 import { renderPage } from '@/test/render';
 
+it('posts federated login through a dedicated CSRF protected form', () => {
+  renderPage('/login/', { screen: 'login', identityProviders: [{ label: 'Google', url: '/login/google/start/' }] });
+  const form = screen.getByRole('button', { name: 'Continue with Google' }).closest('form')!;
+  expect(form).toHaveAttribute('method', 'post');
+  expect(form).toHaveAttribute('action', '/login/google/start/');
+  expect(new FormData(form).get('csrfmiddlewaretoken')).toBe('masked-token');
+});
+
 it('shows both editable credentials and a single submit action on load', () => {
   renderPage('/login/', { screen: 'login', next: '/apps/' });
   const username = screen.getByRole('textbox', { name: /Username/ });
