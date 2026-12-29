@@ -74,3 +74,19 @@ it('disables the old upgrade action when a status refresh fails', async () => {
   expect(await screen.findByRole('button', { name: 'Upgrade' })).toBeDisabled();
   expect(screen.getByText(/Could not refresh/)).toBeVisible();
 });
+
+it('keeps a paused upgrade locked until the host permits retry', async () => {
+  const message = 'Upgrade paused. Waiting for stable resources and healthy services.';
+  const user = openControlPlane({
+    ...panel, upgrade: { ...panel.upgrade, busy: true, warning: '', message },
+  });
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Upgrade' })).toBeDisabled();
+  const warning = 'Upgrade deferred before replacement.';
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    ...available, upgrade: { ...available.upgrade, warning },
+  }));
+  await user.click(screen.getByRole('button', { name: 'Refresh status' }));
+  expect(await screen.findByText(warning)).toBeVisible();
+  expect(screen.getByRole('button', { name: available.action.label })).toBeEnabled();
+});

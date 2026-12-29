@@ -139,6 +139,7 @@ jobs:
             deploy/network_agent.py \
             deploy/bumblecd-network-agent.service \
             deploy/upgrade.sh \
+            deploy/safe_upgrade.py \
             deploy/upgrade-agent.sh \
             deploy/control-plane-settings.sh \
             deploy/node-memory.sh \
