@@ -311,6 +311,8 @@ sudo bash /opt/bumblecd/deploy/upgrade.sh --version "$version"
 
 The **Safe Upgrade Engine** runs on the manager for both dashboard and command-line upgrades. It checks CPU headroom, memory, disk, Swarm nodes, replicas and local application routes before pulling the image, backing up, replacing the control plane and reporting success. Smaller hosts probe one route at a time. The upgrader gives startup and backup work lower priority.
 
+On small Linux managers using systemd, cgroup v2 and Docker’s containerd image store, BumbleCD automatically limits CPU use by the release image’s gzip decompressor. Brief resource pressure slows extraction so the current layer can finish. Application or replica failures still interrupt the pull. If BumbleCD cannot identify the exact decompressor, it keeps the monitored pull and retry behavior. Existing managers need a one-time refresh of the host scripts to enable this feature.
+
 Two consecutive healthy checks allow the next stage to start. If checks keep failing for two minutes before replacement, BumbleCD defers the upgrade and keeps the current installation. Check `sudo journalctl -u bumblecd-upgrade.service -n 80` and retry once the problem clears. The dashboard can still disconnect while `web` and `worker` restart. Only the control plane is replaced.
 
 If control-plane readiness fails the engine attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`. If only the final safety checks fail, the new control plane stays running and the status requests operator attention.

@@ -2,7 +2,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from deploy import safe_upgrade as safe
 
@@ -123,7 +123,7 @@ class UpgradeTests(TestCase):
 
     def test_sustained_degradation_defers_without_any_work(self):
         with patch.object(self.guard, "sample", return_value="overloaded"), patch.object(
-            safe.time, "monotonic", side_effect=[0, 1, 121]
+            safe.time, "monotonic", side_effect=[0, 0, 1, 121]
         ), patch.object(safe.time, "sleep"), patch.object(self.engine, "monitored") as work:
             self.assertEqual(self.engine.run(), safe.DEFERRED)
             work.assert_not_called()
@@ -138,6 +138,73 @@ class UpgradeTests(TestCase):
                 command.wait.side_effect = [subprocess.TimeoutExpired("docker", 4)] * 2 + [0]
                 self.assertEqual(self.engine.monitored(["docker"], pull=pull), not pull)
                 self.assertEqual(command.terminate.called, pull)
+
+    def test_pressure_only_when_replica_route_and_disk_checks_pass(self):
+        with patch.object(safe, "pressure", return_value="CPU"), patch.object(
+            self.guard, "membership", return_value=""
+        ), patch.object(self.guard, "workloads", side_effect=["", "HTTP 503", ""]), patch.object(
+            safe.shutil, "disk_usage", return_value=MagicMock(free=1024 * safe.MIB)
+        ) as disk:
+            self.assertEqual(self.guard.sample(), "CPU")
+            self.assertTrue(self.guard.resource_pressure)
+            self.assertEqual(self.guard.sample(), "HTTP 503")
+            self.assertFalse(self.guard.resource_pressure)
+            disk.return_value.free = 1
+            self.assertIn("disk", self.guard.sample())
+            self.assertFalse(self.guard.resource_pressure)
+
+    def test_pressure_slows_one_layer_until_two_consecutive_good_samples(self):
+        child, limiter = MagicMock(), MagicMock(scope="unpack.scope")
+        child.wait.side_effect = [subprocess.TimeoutExpired("docker", 6)] * 6 + [0]
+        self.guard.resource_pressure = True
+        with patch.object(self.guard, "sample", side_effect=["CPU", "memory", "", "io", "", ""]):
+            self.assertTrue(self.engine.watch_pull(child, limiter))
+        self.assertEqual(limiter.adjust.call_args_list, [
+            call("unpack.scope", True), call("unpack.scope", False),
+        ])
+        child.terminate.assert_not_called()
+        self.assertEqual(self.state.read_text(), "running v2.0.0\n")
+
+    def test_lost_quota_deadline_and_application_failure_keep_cancellation(self):
+        for case in ("lost", "deadline", "route", "unsupported"):
+            with self.subTest(case=case):
+                child, limiter = MagicMock(), MagicMock(scope="unpack.scope")
+                child.wait.side_effect = [subprocess.TimeoutExpired("docker", 6)] * 2 + [0]
+                self.guard.resource_pressure = case != "route"
+                limiter.limited.return_value = case != "lost"
+                limiter.adjust.return_value = case != "unsupported"
+                with patch.object(self.guard, "sample", return_value="bad"), patch.object(
+                    safe.time, "monotonic", side_effect=[0, 1, 121]
+                ):
+                    self.assertFalse(self.engine.watch_pull(child, limiter))
+                child.terminate.assert_called_once()
+                if case == "route":
+                    limiter.adjust.assert_not_called()
+
+    def test_limit_only_pulls_on_small_hosts(self):
+        with patch.object(safe.Extraction, "prepare") as prepare, patch.object(
+            subprocess, "Popen"
+        ) as popen:
+            popen.return_value.__enter__.return_value.wait.return_value = 0
+            self.engine.monitored(["backup"])
+            self.guard.small = False
+            self.engine.monitored(["pull"], pull=True)
+            prepare.assert_not_called()
+            self.guard.small = True
+            self.engine.monitored(["pull"], pull=True)
+            prepare.assert_called_once_with("new", 952)
+            prepare.return_value.__exit__.assert_called_once()
+
+    def test_pull_budget_defers_before_replacement(self):
+        with patch.object(self.engine, "checkpoint", return_value=True), patch.object(
+            safe.time, "monotonic", side_effect=[0, 1, 1201, 1202]
+        ), patch.object(subprocess, "Popen") as popen:
+            child = popen.return_value.__enter__.return_value
+            child.wait.side_effect = [subprocess.TimeoutExpired("docker", 6), 0]
+            self.assertEqual(self.engine.run(), safe.DEFERRED)
+            child.terminate.assert_called_once()
+            popen.assert_called_once()
+            self.assertEqual(self.env.read_bytes(), self.original)
 
     def test_never_replace_before_backup_and_final_gate(self):
         with patch.object(self.engine, "checkpoint", side_effect=[True, True, False]), patch.object(
