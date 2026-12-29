@@ -6,6 +6,12 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ## [Unreleased]
 
+## [1.3.1](https://github.com/digglepress/bumble-cd/releases/tag/v1.3.1) - 2026-12-29
+
+### Changed
+
+- Safe upgrades on small managers can now throttle the release image’s decompressor during resource pressure, reducing repeated layer downloads and extraction attempts. Refresh the host scripts once to enable automatic throttling.
+
 ## [1.3.0](https://github.com/digglepress/bumble-cd/releases/tag/v1.3.0) - 2026-12-29
 
 ### Added

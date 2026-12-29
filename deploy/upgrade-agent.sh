@@ -26,7 +26,7 @@ require_trusted_path() {
 
 trusted_deployment() {
     local file
-    for file in upgrade-agent.sh upgrade.sh safe_upgrade.py docker-compose.yml .env .env.example; do
+    for file in upgrade-agent.sh upgrade.sh safe_upgrade.py image_extraction.py docker-compose.yml .env .env.example; do
         require_trusted_path "$deploy_dir/$file" || return 1
     done
 }
