@@ -28,12 +28,22 @@ Before image download, backup, control-plane replacement and completion, the eng
 
 The engine sends HEAD requests through local ingress using the host and path from managed Traefik routes. It keeps TLS verification enabled and follows no redirects. An API whose root normally returns 404 can pass. This checks route consistency. Keep external monitors for public DNS, connectivity and business operations. Private services without a route receive replica checks only.
 
+## Automatic image extraction limits
+
+On a small manager, the upgrade agent watches for a new `unpigz` process while Docker pulls the pinned release. It verifies the image metadata, the active layer and the blob open in containerd. Only that decompressor gets a temporary systemd CPU limit. Docker, containerd and existing services retain their normal scheduling settings.
+
+- Managers below 1,536 MiB of RAM start at 1% of one CPU. Other small managers start at 3%.
+- During CPU, memory or I/O pressure, the engine lowers the limit to 0.2% and allows up to two minutes for recovery. Two consecutive healthy checks restore the initial limit. The temporary scope disappears when extraction finishes.
+- Route failures, lost replicas, unhealthy nodes and low disk space still trigger the usual pull cancellation after two failed checks. The next stage always requires two healthy checks.
+
+This optimization requires a local root-run upgrade, systemd with cgroup v2, `busctl`, `ctr` and Docker’s containerd image store in the default location. It applies to gzip layers extracted by a separate `unpigz` process. When these prerequisites are missing or concurrent extractions make ownership ambiguous, the engine uses its regular monitored pull. The host journal shows when a limit takes effect.
+
 ## When an upgrade pauses
 
 Use **Refresh status** on the control plane page. On a systemd manager, follow the reason in the host journal with `sudo journalctl -fu bumblecd-upgrade.service`. CLI upgrades print the reason directly.
 
 - **Paused** means checks continue automatically. A download interrupted after two bad samples can retry. A backup or migration already in progress finishes before the next safe stopping point.
-- **Deferred** means a pre-replacement check did not recover within the two-minute window or repeated downloads were interrupted. The old control plane stays in place. Retry once stable. The CLI exits with code 75.
+- **Deferred** means a pre-replacement check did not recover within two minutes, repeated downloads were interrupted or the shared 20-minute pull budget expired. The old control plane stays in place. Retry once stable. The CLI exits with code 75.
 - **Attention** means the new dashboard and worker started but the final safety checks did not recover. Inspect the affected service or host before retrying. The CLI exits with code 76.
 
 The engine recreates only `web` and `worker`. The dashboard can disconnect while they restart. If control-plane readiness fails, the engine attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`.
