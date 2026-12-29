@@ -29,6 +29,7 @@ from .models import ControlPlaneBackupSchedule, DeploymentPolicy
 from .version import BUILD_TAG, RELEASE_TAG
 
 BRIDGE = Path("/run/bumblecd-upgrade")
+BUSY_PHASES = {"queued", "running", "paused"}
 RELEASES = "https://github.com/digglepress/bumble-cd/releases"
 RELEASE_METADATA = RELEASES + "/latest/download/bumblecd-release.env"
 IMAGE = re.compile(r"ghcr\.io/digglepress/bumblecd@(sha256:[a-f0-9]{64})")
@@ -122,9 +123,9 @@ def upgrade_status():
     phase = fields[0] if fields else "unavailable"
     tag = fields[1].strip() if len(fields) == 2 else ""
     requests = BRIDGE / "requests"
-    if not requests.is_dir() or phase not in {"idle", "running", "succeeded", "failed"}:
+    if not requests.is_dir() or phase not in {"idle", "running", "paused", "deferred", "attention", "succeeded", "failed"}:
         return "unavailable", ""
-    if phase != "running" and (requests / "pending").exists():
+    if phase not in BUSY_PHASES and (requests / "pending").exists():
         return "queued", ""
     return phase, tag
 
@@ -133,6 +134,8 @@ def upgrade_info(phase, target, installed, available, newer):
     message = warning = ""
     if phase == "queued":
         message = "A control-plane change is queued. Refresh the status to check its progress."
+    elif phase == "paused":
+        message = f"Upgrade to {target} paused. Waiting for stable resources and healthy services. Checks resume automatically."
     elif phase == "running":
         message = (f"Upgrading to {target}. The dashboard may briefly disconnect." if release_order(target)
                    else "The manager is applying a control-plane change. Wait for it to finish before upgrading.")
@@ -150,11 +153,15 @@ def upgrade_info(phase, target, installed, available, newer):
         warning = (warning + " The upgrade agent is unavailable. Check the manager installation.").strip()
     elif phase == "failed":
         warning = (warning + " The last control-plane change failed. Check the upgrade service logs.").strip()
+    elif phase == "deferred":
+        warning = (warning + " Upgrade deferred before replacement. Check host resources and service health before retrying.").strip()
+    elif phase == "attention":
+        warning = (warning + " The new control plane started, but safety checks did not recover. Check service health and upgrade logs.").strip()
     return {
         "heading": f"Installed version {BUILD_TAG}" if installed else "Development build",
         "message": message,
         "warning": warning,
-        "busy": phase in {"queued", "running"},
+        "busy": phase in BUSY_PHASES,
         "can_check": bool(installed),
     }
 
@@ -179,7 +186,7 @@ def upgrade(request):
     if not has_permission(request.user, "control_plane.manage"):
         raise PermissionDenied
     phase, target = upgrade_status()
-    busy = phase in {"queued", "running"}
+    busy = phase in BUSY_PHASES
     current_settings = host_settings()
     settings_form = ControlPlaneSettingsForm(initial=current_settings or {
         "domain": "",

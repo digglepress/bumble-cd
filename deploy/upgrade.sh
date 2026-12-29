@@ -48,7 +48,6 @@ if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif command -v sudo >/dev/null 2>&1; the
 SCRIPT="${BASH_SOURCE[0]}"
 DEPLOY_DIR="$(cd "$(dirname "${SCRIPT}")" && pwd)"
 ENV_FILE="${BUMBLECD_ENV_FILE:-${DEPLOY_DIR}/.env}"
-ENV_EXAMPLE="${DEPLOY_DIR}/.env.example"
 [ -f "${ENV_FILE}" ] || die "cannot find ${ENV_FILE}."
 [ -f "${DEPLOY_DIR}/docker-compose.yml" ] || die "cannot find deploy/docker-compose.yml."
 if grep -q '^WAGGLE_SECRET_KEY=' "${ENV_FILE}" && ! grep -q '^BUMBLECD_SECRET_KEY=' "${ENV_FILE}"; then
@@ -98,48 +97,6 @@ esac
 
 compose() { ${SUDO} docker compose --env-file "${ENV_FILE}" -f "${DEPLOY_DIR}/docker-compose.yml" "$@"; }
 
-set_env_value() {
-    local key="$1" value="$2" temp
-    temp="$(mktemp "${ENV_FILE}.XXXXXX")"
-    KEY="${key}" VALUE="${value}" awk '
-        BEGIN { found = 0; k = ENVIRON["KEY"]; v = ENVIRON["VALUE"] }
-        index($0, k "=") == 1 { print k "=" v; found = 1; next }
-        { print }
-        END { if (!found) print k "=" v }
-    ' "${ENV_FILE}" >"${temp}"
-    chmod 600 "${temp}" 2>/dev/null || true
-    mv "${temp}" "${ENV_FILE}"
-}
-
-merge_missing_env_defaults() {
-    [ -f "${ENV_EXAMPLE}" ] || return 0
-    local line key
-    while IFS= read -r line; do
-        case "${line}" in
-            ""|\#*) continue ;;
-            *=*)
-                key="${line%%=*}"
-                if ! grep -q "^${key}=" "${ENV_FILE}"; then
-                    printf '%s\n' "${line}" >>"${ENV_FILE}"
-                fi
-                ;;
-        esac
-    done <"${ENV_EXAMPLE}"
-}
-
-pull_with_retry() {
-    local attempt=1 max_attempts=5 delay=5
-    until compose pull web worker; do
-        if [ "${attempt}" -ge "${max_attempts}" ]; then
-            return 1
-        fi
-        warn "Image pull failed (attempt ${attempt}/${max_attempts}); retrying in ${delay}s..."
-        sleep "${delay}"
-        attempt=$((attempt + 1))
-        delay=$((delay * 2))
-    done
-}
-
 verify_signature() {
     if [ -n "${BUMBLECD_IMAGE_DIGEST:-}" ]; then
         local actual="${IMAGE##*@}"
@@ -157,21 +114,6 @@ verify_signature() {
     else
         warn "signature verification skipped; set BUMBLECD_REQUIRE_SIGNATURE=1 in production."
     fi
-}
-
-wait_for_health() {
-    local deadline=$((SECONDS + ${BUMBLECD_HEALTH_TIMEOUT:-180})) port
-    port="$(sed -n 's/^BUMBLECD_HTTP_PORT=//p' "${ENV_FILE}" | tail -n 1)"
-    port="${port##*:}"
-    port="${port:-8000}"
-    while [ "${SECONDS}" -lt "${deadline}" ]; do
-        if curl -fsS --max-time 4 -H 'Host: localhost' -H 'X-Forwarded-Proto: https' \
-            "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 3
-    done
-    return 1
 }
 
 OLD_IMAGE="$(compose ps -q web 2>/dev/null | head -n 1 | xargs -r ${SUDO} docker inspect --format '{{.Config.Image}}' 2>/dev/null || true)"
@@ -194,39 +136,8 @@ if [ "${BUMBLECD_UPGRADE_MANAGED:-0}" = 1 ]; then
     fi
 fi
 
-BUMBLECD_IMAGE="${IMAGE}" pull_with_retry || die "failed to pull ${IMAGE} after multiple attempts."
-
-log "Backing up the database and environment before upgrading"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-${SUDO} cp -p "${ENV_FILE}" "${ENV_FILE}.bak-${STAMP}"
-${SUDO} chmod 600 "${ENV_FILE}.bak-${STAMP}"
-BACKUP_DIR=/var/lib/bumblecd/backups
-backup_vendor="$(compose exec -T web python manage.py shell -c 'from django.db import connection; print(connection.vendor)' | tail -n 1)"
-case "${backup_vendor}" in
-    sqlite) backup_suffix=sqlite3 ;;
-    postgresql) backup_suffix=pgdump ;;
-    *) die "Could not identify the database backend for backup." ;;
-esac
-compose exec -T web mkdir -p -m 700 "${BACKUP_DIR}" ||
-    die "could not create the backup directory in the BumbleCD data volume."
-compose exec -T web python manage.py backup_data "${BACKUP_DIR}/pre-upgrade-${STAMP}.${backup_suffix}" ||
-    die "the pre-upgrade backup failed; nothing was changed."
-
-log "Upgrading ${OLD_IMAGE} -> ${IMAGE}"
-merge_missing_env_defaults
-set_env_value BUMBLECD_IMAGE "${IMAGE}"
-
-if BUMBLECD_IMAGE="${IMAGE}" compose up -d --no-build --remove-orphans && wait_for_health; then
-    log "Upgrade healthy. Old image was ${OLD_IMAGE}."
-    exit 0
-fi
-
-warn "the new version did not become healthy; rolling back to ${OLD_IMAGE}"
-${SUDO} cp -p "${ENV_FILE}.bak-${STAMP}" "${ENV_FILE}"
-set_env_value BUMBLECD_IMAGE "${OLD_IMAGE}"
-BUMBLECD_IMAGE="${OLD_IMAGE}" compose pull web worker || true
-BUMBLECD_IMAGE="${OLD_IMAGE}" compose up -d --no-build --remove-orphans
-if wait_for_health; then
-    die "upgrade failed and was rolled back to ${OLD_IMAGE}."
-fi
-die "upgrade failed AND the rollback is unhealthy. Check: docker compose -f ${DEPLOY_DIR}/docker-compose.yml logs web"
+command -v python3 >/dev/null || die "Safe upgrades require Python 3 on the manager. Refresh the installer."
+python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 8))' || die "Safe upgrades require Python 3.8 or newer."
+command -v curl >/dev/null || die "Safe upgrades require curl."
+# Keep the exclusive lock on fd 9 through the entire monitored upgrade.
+exec python3 -I -u "${DEPLOY_DIR}/safe_upgrade.py" "${ENV_FILE}" "${OLD_IMAGE}" "${IMAGE}" "${VERSION}"

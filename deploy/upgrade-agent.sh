@@ -26,7 +26,7 @@ require_trusted_path() {
 
 trusted_deployment() {
     local file
-    for file in upgrade-agent.sh upgrade.sh docker-compose.yml .env .env.example; do
+    for file in upgrade-agent.sh upgrade.sh safe_upgrade.py docker-compose.yml .env .env.example; do
         require_trusted_path "$deploy_dir/$file" || return 1
     done
 }
@@ -70,7 +70,7 @@ Wants=network-online.target
 Type=oneshot
 UMask=0077
 Environment=BUMBLECD_REQUIRE_SIGNATURE=$require_signature
-TimeoutStartSec=20min
+TimeoutStartSec=40min
 ExecStart=/bin/bash $deploy_dir/upgrade-agent.sh run
 ExecStopPost=/bin/bash $deploy_dir/upgrade-agent.sh finish
 EOF
@@ -146,13 +146,18 @@ EOF
             rm -f -- "$pending"
             write_state succeeded "$tag"
         else
+            result=$?
             rm -f -- "$pending"
+            case "$result" in
+                75) write_state deferred "$tag"; exit 0 ;;
+                76) write_state attention "$tag"; exit 1 ;;
+            esac
             write_state failed "$tag"
             exit 1
         fi
         ;;
     finish)
-        if read -r phase tag <"$state" && [ "$phase" = running ]; then
+        if read -r phase tag <"$state" && [[ "$phase" = running || "$phase" = paused ]]; then
             rm -f -- "$pending"
             write_state failed "$tag"
         fi

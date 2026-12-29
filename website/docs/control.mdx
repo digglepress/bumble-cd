@@ -11,6 +11,31 @@ read -r -p "BumbleCD release tag: " version
 sudo bash /opt/bumblecd/deploy/upgrade.sh --version "$version"
 ```
 
-The upgrader pulls the image, backs up the database and environment, then recreates `web` and `worker`. If readiness fails it attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`.
+## Safe Upgrade Engine
+
+The dashboard and CLI use the same Linux host supervisor. It runs independently of the dashboard and requires Python 3.8 or newer, curl and Docker Compose. Existing installations need a host file refresh to enable it. An image update alone leaves the previous host script in place.
+
+Before image download, backup, control-plane replacement and completion, the engine waits for two consecutive healthy checks. It checks again while long operations run. Small managers (under 2 GiB RAM, fewer than three CPUs or under 512 MiB available memory) probe one route at a time at six-second intervals. Other managers probe up to three concurrently at four-second intervals. A sweep takes additional time to complete.
+
+| Check | When the engine waits |
+| --- | --- |
+| CPU | Less than 15% idle capacity, including time lost to the hypervisor as unavailable |
+| Memory | Available memory below one sixth of RAM, with a minimum threshold of 128 MiB and maximum of 512 MiB |
+| Linux pressure | Ten-second full-stall averages of at least 5% for memory or 15% for I/O, where available |
+| Disk | Less than 512 MiB free on the deployment filesystem or the default Docker directory |
+| Swarm | An active node is down, a previously active node disappears or a managed service loses expected replicas |
+| Application routes | A timeout, HTTP 408, 429 or 5xx, a status change, a response taking at least two seconds, or one slower than both one second and four times its baseline |
+
+The engine sends HEAD requests through local ingress using the host and path from managed Traefik routes. It keeps TLS verification enabled and follows no redirects. An API whose root normally returns 404 can pass. This checks route consistency. Keep external monitors for public DNS, connectivity and business operations. Private services without a route receive replica checks only.
+
+## When an upgrade pauses
+
+Use **Refresh status** on the control plane page. On a systemd manager, follow the reason in the host journal with `sudo journalctl -fu bumblecd-upgrade.service`. CLI upgrades print the reason directly.
+
+- **Paused** means checks continue automatically. A download interrupted after two bad samples can retry. A backup or migration already in progress finishes before the next safe stopping point.
+- **Deferred** means a pre-replacement check did not recover within the two-minute window or repeated downloads were interrupted. The old control plane stays in place. Retry once stable. The CLI exits with code 75.
+- **Attention** means the new dashboard and worker started but the final safety checks did not recover. Inspect the affected service or host before retrying. The CLI exits with code 76.
+
+The engine recreates only `web` and `worker`. The dashboard can disconnect while they restart. If control-plane readiness fails, the engine attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`.
 
 **Refreshing host files.** An image upgrade uses the installed Compose files. If the release requires new Compose definitions, Caddy integration or the host agent, rerun the [release installer](/docs/install/) during a maintenance window. Use the same installation directory, accept the saved hostname and review any custom Caddy rules. The installer keeps the configured database. Moving from SQLite to PostgreSQL requires a separate data migration.

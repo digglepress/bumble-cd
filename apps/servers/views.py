@@ -141,7 +141,7 @@ def server_memory(request, pk):
         return redirect(server.get_absolute_url())
     if server.is_local:
         try:
-            if upgrades.host_settings() is None or upgrades.upgrade_status()[0] in {"queued", "running", "unavailable"}:
+            if upgrades.host_settings() is None or upgrades.upgrade_status()[0] in upgrades.BUSY_PHASES | {"unavailable"}:
                 raise ValueError("The host service cannot apply a memory limit right now.")
             upgrades.queue_upgrade(f"memory {server.swarm_node_id} {limit}")
         except (OSError, ValueError) as exc:

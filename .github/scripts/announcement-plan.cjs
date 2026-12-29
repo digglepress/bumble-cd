@@ -26,7 +26,7 @@ const screenLabels = {
   companion: 'Redis companion container with independent CPU, memory and replica settings',
   networks: 'Networks showing the inventory database on its staging network',
   attachment: 'Attach network with only the storefront API selected',
-  upgrades: 'Control plane showing the installed version, update check and Upgrade button',
+  upgrades: 'Control plane showing an upgrade paused while BumbleCD waits for healthy services',
   dashboard: 'Dashboard showing cluster health and resource counts',
   monitoring: 'Service monitoring with response times and per-replica resource usage',
   jobs: 'Scheduled job and its run history',

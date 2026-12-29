@@ -398,6 +398,12 @@ compose() {
 preflight_checks() {
     step_start "Checking system prerequisites (${OS_TYPE} ${OS_VERSION})"
     install_packages curl ca-certificates openssl jq
+    if ! command -v python3 >/dev/null; then
+        case "$OS_TYPE" in
+            arch|archarm) install_packages python ;;
+            *) install_packages python3 ;;
+        esac
+    fi
 
     local avail_gb
     avail_gb="$(df -BG / 2>/dev/null | awk 'NR==2 {gsub(/G/, "", $4); print $4}' || true)"
