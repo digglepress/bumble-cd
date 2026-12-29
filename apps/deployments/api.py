@@ -68,18 +68,29 @@ def _services(request):
     services = Application.objects.select_related("scope__project").prefetch_related(
         "domains", "tags",
     )
+    services = request.api_token.services(services)
     project = request.GET.get("project", "").strip()
     environment = request.GET.get("environment", "").strip()
     if project:
         services = services.filter(scope__project__slug=project)
     if environment:
         services = services.filter(scope__slug=environment)
-    return JsonResponse({"services": [_service(app) for app in services[:200]]})
+    try:
+        after = int(request.GET.get("after", 0))
+        if not 0 <= after < 2**63:
+            raise ValueError
+    except ValueError:
+        return JsonResponse({"error": "Invalid service cursor."}, status=400)
+    page = list(services.filter(pk__gt=after).order_by("pk")[:201])
+    result = {"services": [_service(app) for app in page[:200]]}
+    if len(page) > 200:
+        result["after"] = page[199].pk
+    return JsonResponse(result)
 
 
 def _service_detail(request, pk):
     app = get_object_or_404(
-        Application.objects.select_related("scope__project"), pk=pk,
+        request.api_token.services(Application.objects.select_related("scope__project")), pk=pk,
     )
     jobs = app.deployments.defer("spec")[:20]
     return JsonResponse({
@@ -116,12 +127,12 @@ def _enqueue(request, app, operation, *, target=None):
 
 
 def _deploy(request, pk):
-    app = get_object_or_404(Application, pk=pk)
+    app = get_object_or_404(request.api_token.services(Application.objects.all()), pk=pk)
     return _enqueue(request, app, Deployment.Operation.DEPLOY)
 
 
 def _rollback(request, pk):
-    app = get_object_or_404(Application, pk=pk)
+    app = get_object_or_404(request.api_token.services(Application.objects.all()), pk=pk)
     target = None
     deployment_id = _body(request).get("deployment_id")
     if deployment_id is not None:
@@ -136,7 +147,7 @@ def _rollback(request, pk):
 
 def _deployment_detail(request, pk):
     job = get_object_or_404(
-        Deployment.objects.select_related("application__scope__project"), pk=pk,
+        request.api_token.services(Deployment.objects.select_related("application__scope__project"), "application_id"), pk=pk,
     )
     return JsonResponse({
         "deployment": _deployment(job),

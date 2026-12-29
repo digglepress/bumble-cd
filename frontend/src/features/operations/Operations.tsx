@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
+import { Reports } from './Reports';
+import { KubernetesStatus } from './KubernetesStatus';
 
 import { errorDescription, request, useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
@@ -14,7 +16,7 @@ import {
 const named = z.object({ id: z.number(), name: z.string() });
 const dated = z.object({ id: z.number(), created_at: z.string() });
 const setting = named.extend({
-  scope: z.string(), secret: z.boolean(), versions: dated.array(),
+  scope: z.string(), secret: z.boolean(), versions: dated.extend({ expires_at: z.string().nullish() }).array(),
   references: z.object({ id: z.number(), service_id: z.number(), target: z.string() }).array(),
 });
 const volume = named.extend({
@@ -34,9 +36,14 @@ const cluster = z.object({
   members: z.object({ name: z.string(), role: z.string(), healthy: z.boolean(), status: z.string(), lag: z.string(), action: z.string() }).array(),
 });
 const stack = named.extend({
+  drift: z.object({ name: z.string(), fields: z.string().array() }).array().default([]),
+  history: dated.extend({ applied_at: z.string().nullable(), revision: z.string() }).array().default([]),
   scope: z.number(), target: z.string(), plan: z.number().nullable(), applied: z.boolean(), message: z.string(),
   repository: z.string(), revision: z.string(), automatic: z.boolean(), checked: z.string().nullable(),
-  preview: z.object({ name: z.string(), image: z.string(), action: z.string(), replicas: z.number(), domains: z.string().array() }).array(),
+  preview: z.object({
+    name: z.string(), image: z.string(), action: z.string(), replicas: z.number(), domains: z.string().array(),
+    resources: z.string().array().default([]),
+  }).array(),
   deployments: z.object({ id: z.number(), application_id: z.number(), state: z.string() }).array(),
 });
 const rollout = z.object({
@@ -44,6 +51,8 @@ const rollout = z.object({
   state: z.string(), weight: z.number(), requested: z.number(), message: z.string(), finished: z.boolean(),
 });
 const listing = z.object({
+  destinations_kube: z.string().array().default([]),
+  remote_swarms: z.string().array().default([]),
   services: named.array(), projects: named.array(), environments: named.array(),
   connections: named.extend({ kind: z.string(), host: z.string() }).array(),
   nodes: z.object({ id: z.string(), name: z.string() }).array(), drivers: z.string().array(),
@@ -53,11 +62,16 @@ const listing = z.object({
   destinations: named.array().default([]), stateful: stateful.array().default([]), clusters: cluster.array().default([]),
 });
 const result = z.object({ message: z.string() });
-const tabs = { settings: 'Shared values', volumes: 'Volumes', stateful: 'Stateful', clusters: 'Database HA', stacks: 'Stack plans', rollouts: 'Staged deployments' };
+const tabs = {
+  settings: 'Shared values', volumes: 'Volumes', stateful: 'Stateful', clusters: 'Database HA',
+  stacks: 'Stack plans', rollouts: 'Staged deployments', policies: 'Policies',
+  recovery: 'Recovery', incidents: 'Incidents', logs: 'Cluster logs',
+  topology: 'Topology', remote: 'Remote Swarms',
+};
 type Tab = keyof typeof tabs;
 type Data = z.infer<typeof listing>;
 type Change = Record<string, unknown>;
-type Props = { data: Data; busy: boolean; send: (change: Change, confirm?: string) => void };
+export type Props = { data: Data; csrf: string; busy: boolean; send: (change: Change, confirm?: string) => void };
 type Choice = { id: number | string; name: string };
 
 function Select({ name, label, description, options, initial }: {
@@ -84,7 +98,7 @@ function Action({ send, busy, change, label, children, confirm }: Pick<Props, 's
   }}>
     <BumbleCDStack gap="md">
       {children}
-      <BumbleCDGroup><BumbleCDButton type="submit" variant={['create', 'start', 'apply', 'plan'].includes(String(change.action)) ? 'filled' : 'default'} disabled={busy}>{label}</BumbleCDButton></BumbleCDGroup>
+      <BumbleCDGroup><BumbleCDButton type="submit" variant={['create', 'start', 'apply', 'plan'].includes(String(change.action)) ? undefined : 'default'} disabled={busy}>{label}</BumbleCDButton></BumbleCDGroup>
     </BumbleCDStack>
   </form>;
 }
@@ -120,6 +134,7 @@ function Settings({ data, ...actions }: Props) {
       return <Section key={item.id} title={item.name} hint={(item.secret ? 'Secret' : 'Configuration') + ' · ' +
         scopes.find(s => s.id === item.scope)?.name + ' · Updated ' + new Date(current.created_at).toLocaleString()}>
         <BumbleCDCard><BumbleCDStack gap="lg">
+          {current.expires_at && <BumbleCDText size="sm">Expires {new Date(current.expires_at).toLocaleString()}</BumbleCDText>}
           {item.references.map(ref => <BumbleCDGroup key={ref.id} justify="space-between">
             <BumbleCDText size="sm">{data.services.find(a => a.id === ref.service_id)?.name} · {ref.target}</BumbleCDText>
             <Action {...actions} label="Disconnect" change={{ ...base, action: 'unbind', reference: ref.id }} confirm="Remove this reference on the next deployment?" />
@@ -329,15 +344,17 @@ function Volumes({ data, ...actions }: Props) {
 const example = 'apiVersion: bumblecd.io/v1\nkind: Stack\nmetadata:\n  name: storefront\nservices:\n  web:\n    image: nginx:alpine\n    port: 80\n    replicas: 2';
 
 function Stacks({ data, ...actions }: Props) {
+  const targets = [
+    { value: 'swarm', label: 'Docker Swarm' }, ...(data.kubernetes ? [{ value: 'kubernetes', label: 'Kubernetes' }] : []),
+    ...data.destinations_kube.map(value => ({ value, label: 'Kubernetes · ' + value.split(':')[1] })),
+  ];
   const environment = <Select label="Environment" name="scope" description="Destination for the whole Stack." options={data.environments} />;
   const registries = data.connections.filter(c => c.kind === 'registry').map(c => c.name + ' #' + c.id);
   return <>
     <Section title="Plan a Stack" hint="Review changes before deployment. Removing a service from the YAML retains it in BumbleCD.">
       <BumbleCDCard><Action {...actions} label="Generate plan" change={{ action: 'plan' }}>
         <FormFieldGrid>{environment}
-          <BumbleCDNativeSelect name="target" label="Target" description="Kubernetes supports internal image services." data={[
-            { value: 'swarm', label: 'Docker Swarm' }, ...(data.kubernetes ? [{ value: 'kubernetes', label: 'Kubernetes' }] : []),
-          ]} />
+          <BumbleCDNativeSelect name="target" label="Target" description="Choose a cluster for the Stack." data={targets} />
         </FormFieldGrid>
         <BumbleCDTextarea name="yaml" required label="bumblecd.yaml" autosize minRows={9} maxRows={24} defaultValue={example} spellCheck={false}
           description={registries.length ? 'Registry IDs · ' + registries.join(', ') : 'Add a container registry before deploying Swarm images.'} />
@@ -348,19 +365,49 @@ function Stacks({ data, ...actions }: Props) {
         <BumbleCDGroup>
           <StatusBadge state={s.applied ? 'applied' : s.plan ? 'pending' : 'waiting'} />
           <BumbleCDText size="sm" fw={600}>{s.message}</BumbleCDText>
+          {s.plan && <BumbleCDText size="sm">Plan #{s.plan}</BumbleCDText>}
         </BumbleCDGroup>
         {s.repository && <BumbleCDText size="sm">{s.repository} · {s.revision.slice(0, 8)} · {s.automatic ? 'Automatic' : 'Approval required'}</BumbleCDText>}
+        {s.drift.map(row => <BumbleCDAlert color="yellow" key={row.name} title={row.name + ' differs from the last applied plan'}>
+          Changed settings · {row.fields.join(', ')}
+        </BumbleCDAlert>)}
         {s.preview.map(row => <BumbleCDGroup key={row.name} justify="space-between">
           <BumbleCDText size="sm" fw={600}>{row.name}</BumbleCDText>
-          <BumbleCDText size="sm">{row.image} · {row.replicas} replicas {row.domains.join(', ')}</BumbleCDText>
+          <BumbleCDStack gap={2} miw={0}>
+            <BumbleCDText size="sm">{row.image} · {row.replicas} replicas {row.domains.join(', ')}</BumbleCDText>
+            {row.resources.length > 0 && <BumbleCDText size="xs">{row.resources.join(' · ')}</BumbleCDText>}
+          </BumbleCDStack>
           <StatusBadge state={row.action} />
         </BumbleCDGroup>)}
+        {s.applied && s.target !== 'swarm' && s.preview.map(row =>
+          <KubernetesStatus key={s.plan + '-' + row.name} fleet={s.id} service={row.name} csrf={actions.csrf} />)}
         <BumbleCDGroup>
           {s.deployments.map(job => <BumbleCDButton key={job.id} component="a" variant="default"
             href={'/apps/' + job.application_id + '/deployments/' + job.id + '/'}>#{job.id} · {job.state}</BumbleCDButton>)}
           {s.plan && !s.applied && <Action {...actions} label="Apply plan" change={{ action: 'apply', id: s.plan }} confirm="Deploy the services in this plan?" />}
           {s.repository && <Action {...actions} label="Disconnect Git" change={{ action: 'disconnect', id: s.id }} confirm="Stop watching this repository and retain all services?" />}
         </BumbleCDGroup>
+        {!s.repository && s.history.some(plan => plan.applied_at) && <Action {...actions} label="Rebuild plan" change={{ action: 'replan' }}
+          confirm="Replace the pending plan with this saved configuration for review?">
+          <FormFieldGrid>
+            <BumbleCDNativeSelect label="Configuration history" name="id" description="Review a previous configuration for this environment."
+              data={s.history.filter(plan => plan.applied_at).map(plan => ({
+                value: String(plan.id), label: '#' + plan.id + ' · ' + new Date(plan.created_at).toLocaleString(),
+              }))} />
+          </FormFieldGrid>
+        </Action>}
+        {s.history.some(plan => plan.applied_at) && <Action {...actions} label="Plan promotion" change={{ action: 'promote' }}
+          confirm="Create a reviewable plan in the selected environment? No services will deploy yet.">
+          <FormFieldGrid>
+            <BumbleCDNativeSelect label="Applied version" name="id" description="Choose a previous image Stack."
+              data={s.history.filter(plan => plan.applied_at).map(plan => ({
+                value: String(plan.id), label: '#' + plan.id + ' · ' + new Date(plan.created_at).toLocaleString(),
+              }))} />
+            <Select label="Destination environment" name="scope" description="Review destination-specific settings separately."
+              options={data.environments.filter(e => e.id !== s.scope)} />
+            <BumbleCDNativeSelect label="Destination cluster" name="target" description="The target stays fixed after planning." data={targets} />
+          </FormFieldGrid>
+        </Action>}
       </BumbleCDStack></BumbleCDCard>
     </Section>)}
     <Section title="Git sync" hint="BumbleCD checks bumblecd.yaml at the repository root every minute. Only connect trusted repositories.">
@@ -413,7 +460,7 @@ const pages = { settings: Settings, volumes: Volumes, stacks: Stacks, rollouts: 
 export default function Operations({ bootstrap }: { bootstrap: Bootstrap }) {
   const [params, setParams] = useSearchParams();
   const tab = (Object.keys(tabs) as Tab[]).find(key => key === params.get('tab')) ?? 'settings';
-  const Current = pages[tab];
+  const Current = tab in pages ? pages[tab as keyof typeof pages] : undefined;
   const { data, loading, error, reload, refreshing } = useResource('operations/', listing);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState({ error: false, text: '' });
@@ -450,13 +497,15 @@ export default function Operations({ bootstrap }: { bootstrap: Bootstrap }) {
   if (loading || !data) return <LoadingState />;
   return <BumbleCDStack gap="lg">
     <PageHeader title="Operations" eyebrow={data.ha ? 'High availability' : 'Control plane'}
-      actions={<BumbleCDButton variant="default" leftSection={<RefreshCw size={15} />} loading={refreshing} onClick={reload}>Refresh</BumbleCDButton>} />
-    <BumbleCDSimpleGrid cols={{ base: 2, sm: 3, lg: 6 }} spacing="xs">
-      {(Object.keys(tabs) as Tab[]).map(key => <BumbleCDButton key={key} px="xs" variant={key === tab ? 'outline' : 'default'}
+      actions={<BumbleCDButton variant="default" leftSection={<RefreshCw size={15} />} loading={refreshing}
+        onClick={() => { if (!Current) setReset(previous => previous + 1); reload(); }}>Refresh</BumbleCDButton>} />
+    <BumbleCDSimpleGrid cols={{ base: 2, sm: 3, lg: 5 }} spacing="xs">
+      {(Object.keys(tabs) as Tab[]).filter(key => key !== 'remote' || data.remote_swarms.length).map(key => <BumbleCDButton key={key} px="xs" variant={key === tab ? 'outline' : 'default'}
         aria-pressed={key === tab} disabled={busy} onClick={() => { setParams({ tab: key }); setNotice({ error: false, text: '' }); }}>{tabs[key]}</BumbleCDButton>)}
     </BumbleCDSimpleGrid>
     {notice.text && <BumbleCDAlert color={notice.error ? 'red' : 'green'}>{notice.text}</BumbleCDAlert>}
-    <Current key={reset} data={data} busy={busy} send={send} />
+    {Current ? <Current key={reset} data={data} busy={busy} send={send} csrf={bootstrap.csrf} /> :
+      <Reports key={tab + reset} tab={tab} data={data} busy={busy} send={send} csrf={bootstrap.csrf} />}
     {pending && <ConfirmDialog opened title="Confirm operation" description={pending.confirm} confirmLabel="Confirm"
       busy={busy} onClose={() => setPending(undefined)} onConfirm={() => send(pending.change)} />}
   </BumbleCDStack>;

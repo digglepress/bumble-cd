@@ -1,0 +1,37 @@
+name: bumblecd-observability
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.143.0
+    command: ["--config=/etc/otel.yaml"]
+    volumes:
+      - ./collector.yml:/etc/otel.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    mem_limit: 256m
+    restart: unless-stopped
+  loki:
+    image: grafana/loki:3.5.7
+    command: ["-config.file=/etc/bumblecd.yml", "-config.expand-env=true"]
+    environment:
+      LOG_RETENTION: ${BUMBLECD_LOG_RETENTION:-720h}
+    volumes:
+      - ./loki.yml:/etc/bumblecd.yml:ro
+      - logs:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    restart: unless-stopped
+  tempo:
+    image: grafana/tempo:2.9.0
+    command: ["-config.file=/etc/bumblecd.yml", "-config.expand-env=true"]
+    environment:
+      TRACE_RETENTION: ${BUMBLECD_TRACE_RETENTION:-168h}
+    volumes:
+      - ./tempo.yml:/etc/bumblecd.yml:ro
+      - traces:/var/tempo
+    ports:
+      - "127.0.0.1:3200:3200"
+    restart: unless-stopped
+volumes:
+  logs:
+  traces:

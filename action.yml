@@ -1,0 +1,27 @@
+name: BumbleCD service deployment
+description: Queue a deployment and wait for its outcome
+inputs:
+  url:
+    description: BumbleCD dashboard HTTPS origin
+    required: true
+  token:
+    description: Service token with read and deploy scopes
+    required: true
+  service:
+    description: Service ID
+    required: true
+  timeout:
+    description: Seconds to wait for the deployment
+    default: '300'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BUMBLECD_URL: ${{ inputs.url }}
+        BUMBLECD_TOKEN: ${{ inputs.token }}
+        SERVICE_ID: ${{ inputs.service }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        [[ "$SERVICE_ID" =~ ^[1-9][0-9]*$ && "$TIMEOUT" =~ ^[1-9][0-9]*$ ]] || exit 2
+        python3 "$GITHUB_ACTION_PATH/cli/bumblecd.py" deploy "$SERVICE_ID" --wait "$TIMEOUT"

@@ -100,6 +100,38 @@ def seed_metrics(scope, registry):
         })
 
 
+def start_https(directory):
+    """Separate loopback TLS endpoint for browser WebAuthn tests."""
+    import ssl
+    import threading
+    from datetime import UTC, datetime, timedelta
+    from pathlib import Path
+    from wsgiref.simple_server import make_server
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from django.core.wsgi import get_wsgi_application
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=1))
+            .not_valid_after(now + timedelta(hours=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+            .sign(key, hashes.SHA256()))
+    pem = Path(directory) / "test.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    server = make_server("127.0.0.1", 8770, get_wsgi_application())
+    server.base_environ["HTTPS"] = "on"
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
 def main():
     with TemporaryDirectory(prefix="bumblecd-browser-") as directory:
         os.environ.update(
@@ -125,10 +157,13 @@ def main():
             "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
         }}
         with override_settings(
+            ALLOWED_HOSTS=["localhost", "127.0.0.1"],
             DEBUG=False, STORAGES=storages, WEB_SETUP=setup, SETUP_TOKEN="test-install-token" if setup else "",
         ):
             call_command("collectstatic", verbosity=0, interactive=False)
             port = 8769 if setup else 8768
+            if not setup:
+                start_https(directory)
             call_command("runserver", f"127.0.0.1:{port}", use_reloader=False, use_static_handler=False)
 
 

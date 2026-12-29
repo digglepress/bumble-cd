@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Minus, Plus } from 'lucide-react';
+import { useState } from 'react';
+import { ReplicaInput } from './ReplicaInput';
 import { Link } from 'react-router-dom';
 import { z } from 'zod';
 
@@ -8,20 +8,30 @@ import { errorDescription, request, useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
 import { useUnsavedChanges } from '@/lib/hooks';
 import {
-  ErrorState, FormFieldGrid, LoadingState, PageHeader, Section, StatusBand, BumbleCDActionIcon, BumbleCDAlert, BumbleCDButton,
-  BumbleCDCard, BumbleCDGroup, BumbleCDNativeSelect, BumbleCDNumberInput, BumbleCDStack, BumbleCDText,
+  ErrorState, FormFieldGrid, LoadingState, PageHeader, Section, StatusBand, BumbleCDAlert, BumbleCDButton,
+  BumbleCDCard, BumbleCDGroup, BumbleCDNativeSelect, BumbleCDNumberInput, BumbleCDStack, BumbleCDText, BumbleCDTextInput,
 } from '@/ui';
 import { format, point } from './Monitoring';
 
 const count = z.number().int().min(1).max(100);
+const minimumCount = z.number().int().min(0).max(100);
+const metrics = [
+  { value: '', label: 'No event metric' }, { value: 'requests', label: 'HTTP requests per second' },
+  { value: 'latency', label: 'HTTP response time (ms)' }, { value: 'redis', label: 'Redis queue depth' },
+  { value: 'rabbitmq', label: 'RabbitMQ messages' }, { value: 'connections', label: 'Database connections' },
+  { value: 'custom', label: 'Custom gauge' },
+];
 const automatic = z.object({
-  automatic: z.literal(true), revision: z.number(), minimum: count, maximum: count,
+  automatic: z.literal(true), revision: z.number(), minimum: minimumCount, maximum: count,
+  metric: z.string().default(''), target: z.number().int().min(1).max(1e9).default(100),
+  schedule: z.string().regex(/^$|^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/).default(''),
+  scheduled: count.default(1),
   cpu: count.nullable(), memory: count.nullable(), interval: z.number().int().min(30).max(600),
   stabilization: z.number().int().min(60).max(1800), step: z.number().int().min(1).max(10),
 });
 const scaling = z.object({
   name: z.string(), can_manage: z.boolean(), blocked: z.string(), status: z.string(),
-  revision: z.number(), replicas: count, memory_limit: z.number().nullable(), cpu_limit: z.number().nullable(),
+  revision: z.number(), replicas: minimumCount, memory_limit: z.number().nullable(), cpu_limit: z.number().nullable(),
   policy: z.union([automatic.omit({ revision: true }), z.strictObject({})]),
   current: point.nullable(), events: eventsSchema,
 });
@@ -29,43 +39,21 @@ const scaling = z.object({
 const manual = z.object({ automatic: z.literal(false), revision: z.number(), replicas: count });
 const validate = z.discriminatedUnion('automatic', [manual, automatic])
   .refine(v => !v.automatic || v.minimum <= v.maximum, 'Minimum replicas cannot exceed maximum replicas.')
-  .refine(v => !v.automatic || v.cpu || v.memory, 'Enter at least one CPU or memory target.');
+  .refine(v => !v.automatic || v.cpu || v.memory || v.metric || v.schedule, 'Set a resource target, event metric or schedule.')
+  .refine(v => !v.automatic || v.minimum || (!v.cpu && !v.memory && !['requests', 'latency'].includes(v.metric)),
+    'To sleep at zero replicas, clear CPU, memory and HTTP targets. Use a schedule or an external gauge.');
 
 function initial(data: z.infer<typeof scaling>) {
   return {
-    revision: data.revision, replicas: data.replicas, automatic: false, minimum: 1,
+    revision: data.revision, replicas: data.replicas || 1, automatic: false, minimum: 1,
+    metric: '', target: 100, schedule: '', scheduled: 1,
     maximum: Math.max(5, data.replicas), interval: 30, stabilization: 300, step: 2,
     cpu: data.cpu_limit ? 70 : null, memory: data.memory_limit ? 80 : null, ...data.policy,
   };
 }
 
 type Draft = ReturnType<typeof initial>;
-type Setting = Exclude<keyof Draft, 'revision' | 'automatic'>;
-
-function ReplicaInput({ label, description, value, max, disabled, onChange }: {
-  label: string; description: string; value: number; max: number; disabled: boolean;
-  onChange: (value: number | string) => void;
-}) {
-  const handlers = useRef<BumbleCDNumberInput.Handlers>(undefined);
-  return (
-    <BumbleCDNumberInput label={label} description={description} placeholder="1" required
-      handlersRef={handlers} min={1} max={max} hideControls allowDecimal={false} disabled={disabled}
-      value={value ?? ''} onChange={onChange}
-      leftSectionPointerEvents="all" rightSectionPointerEvents="all"
-      leftSection={
-        <BumbleCDActionIcon type="button" aria-label={'Decrease ' + label} variant="default" size="sm"
-          disabled={disabled || value <= 1} onClick={() => handlers.current?.decrement()}>
-          <Minus size={14} />
-        </BumbleCDActionIcon>
-      }
-      rightSection={
-        <BumbleCDActionIcon type="button" aria-label={'Increase ' + label} variant="default" size="sm"
-          disabled={disabled || value >= max} onClick={() => handlers.current?.increment()}>
-          <Plus size={14} />
-        </BumbleCDActionIcon>
-      } />
-  );
-}
+type Setting = Exclude<keyof Draft, 'revision' | 'automatic' | 'metric' | 'schedule'>;
 
 function Editor({ data, path, csrf, reload }: {
   data: z.infer<typeof scaling>; path: string; csrf: string; reload: () => void;
@@ -102,8 +90,8 @@ function Editor({ data, path, csrf, reload }: {
     } finally { setSaving(false); }
   }
   function number(key: Setting, label: string, description: string, min = 1, max = 100) {
-    if (key === 'minimum' || key === 'maximum' || key === 'step' || key === 'replicas') {
-      return <ReplicaInput label={label} description={description} disabled={saving} max={max}
+    if (key === 'minimum' || key === 'maximum' || key === 'scheduled' || key === 'step' || key === 'replicas') {
+      return <ReplicaInput label={label} description={description} disabled={saving} min={min} max={max}
         value={values[key]} onChange={value => edit({ [key]: typeof value === 'number' ? value : null })} />;
     }
     const optional = key === 'cpu' || key === 'memory';
@@ -128,15 +116,25 @@ function Editor({ data, path, csrf, reload }: {
                     data={[{ value: 'manual', label: 'Manual' }, { value: 'automatic', label: 'Automatic' }]}
                     onChange={e => edit({ automatic: e.currentTarget.value === 'automatic' })} />
                   {values.automatic ? <>
-                    {number('minimum', 'Minimum replicas', 'Smallest number to keep running.')}
+                    {number('minimum', 'Minimum replicas', 'Use zero for scheduled or external wake-up.', 0)}
                     {number('maximum', 'Maximum replicas', 'Upper bound, subject to quotas.')}
                   </> : number('replicas', 'Replicas', 'Keep this count until the next deployment.')}
                 </FormFieldGrid>
                 {values.automatic && <>
-                  <Section title="Resource targets" hint="Set at least one target. BumbleCD follows whichever resource needs more replicas.">
+                  <Section title="Resource targets" hint="Clear a target to turn it off. The highest demand wins.">
                     <FormFieldGrid>
                       {number('cpu', 'CPU target (%)', 'Average share of the per-replica CPU limit.')}
                       {number('memory', 'Memory target (%)', 'Average share of the per-replica memory limit.')}
+                      <BumbleCDNativeSelect label="Event metric" description="HTTP uses edge readings. Other gauges need a collector."
+                        data={metrics} value={values.metric} disabled={saving} onChange={e => edit({ metric: e.currentTarget.value })} />
+                    </FormFieldGrid>
+                  </Section>
+                  <Section title="Events and schedule" hint="An external collector must report at least every 75 seconds. Sleeping services wake on a schedule or external demand.">
+                    <FormFieldGrid>
+                      {values.metric && number('target', 'Event target', values.metric === 'latency' ? 'Mean response time in milliseconds.' : 'Units of demand per replica.', 1, 1e9)}
+                      <BumbleCDTextInput label="Daily window (UTC)" description="Use HH:MM-HH:MM. Leave blank to disable."
+                        placeholder="08:00-18:00" value={values.schedule} disabled={saving} onChange={e => edit({ schedule: e.currentTarget.value })} />
+                      {values.schedule && number('scheduled', 'Scheduled minimum', 'Minimum replicas during this window.')}
                     </FormFieldGrid>
                   </Section>
                   <Section title="Scaling speed" hint="BumbleCD waits for a complete set of fresh readings before acting.">

@@ -187,6 +187,7 @@ class ServiceSpec:
     working_dir: str | None = None
     hostname: str | None = None
     init: bool = False
+    hardened: bool = False
     log_max_size: str = "10m"
     log_max_files: int = 3
     registry_auth: RegistryAuth | None = field(default=None, repr=False)

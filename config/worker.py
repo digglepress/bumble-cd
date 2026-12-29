@@ -21,10 +21,14 @@ django.setup()
 from django.conf import settings  # noqa: E402
 
 import apps.core.backup_tasks  # noqa: E402,F401
+import apps.deployments.alerts  # noqa: E402,F401
 import apps.deployments.database_backups  # noqa: E402,F401
 import apps.deployments.database_ha  # noqa: E402,F401
+import apps.deployments.external_secrets  # noqa: E402,F401
+import apps.deployments.recovery  # noqa: E402,F401
 import apps.deployments.storage  # noqa: E402,F401
 import apps.deployments.tasks  # noqa: E402,F401  (registers tasks)
+import apps.deployments.worker_pool  # noqa: E402,F401
 import apps.servers.tasks  # noqa: E402,F401
 from apps.core.locks import LockBusy  # noqa: E402
 from apps.core.orchestration import get_orchestrator  # noqa: E402
@@ -42,6 +46,8 @@ def _supervise():
         try:
             run_controller(_stop)
         except LockBusy:
+            from apps.core.ha import record
+            record("standby")
             _stop.wait(10)
         except Exception:
             logging.getLogger(__name__).exception("Restarting service controller")

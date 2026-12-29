@@ -8,6 +8,11 @@ const repo = { owner: 'digglepress', repo: 'bumble-cd' };
 const tag = 'v1.0.41';
 const url = 'https://github.com/digglepress/bumble-cd/releases/tag/' + tag;
 
+test('event-driven scaling shows the scaling policy, admission and archive checks', () => {
+  assert.equal(screens('Event-driven scaling'), 'autoscaling,admission,recovery');
+  assert.equal(screens('Screenshots: autoscaling,admission,recovery'), 'autoscaling,admission,recovery');
+});
+
 test('advanced networking shows policies, private routing and the gateway', () => {
   assert.equal(screens('Advanced networking'), 'policies,routing,gateway');
   assert.equal(screens('Screenshots: policies,routing,gateway'), 'policies,routing,gateway');

@@ -1,8 +1,10 @@
 import logging
 
+from django.conf import settings
 from django.db import close_old_connections, transaction
 from django.db.models import F
 from django.utils import timezone
+from huey import crontab
 
 from apps.core import notify
 from apps.core.locks import LockBusy, operation_lock
@@ -16,6 +18,17 @@ from config.huey import huey
 from orchestrator.errors import OrchestratorError
 
 logger = logging.getLogger("bumblecd.deployments")
+
+
+@huey.periodic_task(crontab(minute="*/15"))
+def rebalance_services():
+    from .maintenance import rebalance
+
+    if settings.REBALANCE_SERVICES:
+        try:
+            rebalance(services.get_orchestrator(), settings.REBALANCE_SERVICES)
+        except LockBusy:
+            return
 
 
 @huey.task()
@@ -42,8 +55,16 @@ def _run(pk):
 
 def _execute(pk):
     state = Deployment.State
-    queued = Deployment.objects.filter(pk=pk, state=state.QUEUED).select_related("application").first()
+    queued = Deployment.objects.filter(pk=pk, state=state.QUEUED).select_related("application__scope").first()
     if not queued:
+        return
+    if queued.approval == "pending":
+        return
+    if (queued.operation in ("deploy", "rollback", "no_cache") and not queued.approval
+            and queued.application.scope.admission.get("review")):
+        Deployment.objects.filter(pk=pk, state=state.QUEUED, approval="").update(
+            approval="pending", error="Awaiting Owner approval in Operations.", updated_at=timezone.now()
+        )
         return
     config = queued.spec.get("workload", {})
     if (queued.operation in (Deployment.Operation.DEPLOY, Deployment.Operation.NO_CACHE) or queued.rollback_target_id) and (
@@ -94,6 +115,12 @@ def _execute(pk):
 
     try:
         deployment_line(path, f"Starting {job.get_operation_display().lower()} for {job.application.slug}.")
+        if job.operation == Deployment.Operation.RESTART and job.spec.get("rebalance"):
+            from .maintenance import imbalance
+
+            if (str(job.application_id) not in settings.REBALANCE_SERVICES
+                    or imbalance(services.get_orchestrator(), job.application) != job.spec["rebalance"]):
+                raise DeploymentError("Rebalance cancelled because placement or availability changed.")
         if job.operation == Deployment.Operation.DELETE:
             delete_service(job, log=write_line, on_removed=mark_removed)
             return

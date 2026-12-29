@@ -7,12 +7,16 @@ import { Events, eventsSchema, useRuntimeRefresh } from '@/features/services/Run
 import { errorDescription, useResource } from '@/lib/api/client';
 import type { Bootstrap } from '@/lib/api/contracts';
 import { useUrlFilter } from '@/lib/hooks';
+import { RemotePanel } from '@/features/operations/RemotePanel';
+import { ClusterTools, targetSchema } from '@/features/operations/ClusterTools';
 import {
   EmptyState, ErrorState, FilterChips, LoadingState, PageHeader, PartialNotice, ProgressMeter,
   ReplicaGauge, SearchField, Section, StatusBadge, StatusBand, BumbleCDAlert, BumbleCDButton,
 } from '@/ui';
 
 const cluster = z.object({
+  peers: z.string().array().default([]),
+  kubernetes: targetSchema.array().default([]),
   events: eventsSchema.optional(),
   ready: z.boolean(),
   nodes: z.array(z.object({
@@ -22,7 +26,7 @@ const cluster = z.object({
 });
 const servers = z.array(z.object({ id: z.number(), name: z.string(), status: z.string(), is_local: z.boolean() }));
 
-export function Cluster() {
+export function Cluster({ bootstrap }: { bootstrap: Bootstrap }) {
   const { data, error, loading, refreshing, reload } = useResource('cluster/', cluster);
   useRuntimeRefresh(!!data?.events && !refreshing, reload);
   const readyNodes = data?.nodes.filter((node) => node.state === 'ready').length ?? 0;
@@ -59,6 +63,8 @@ export function Cluster() {
       {error && !data && <ErrorState title="Cluster state unavailable" description={errorDescription(error)} onRetry={reload} />}
       {error && data && <PartialNotice onRetry={reload}>Cluster state may be out of date.</PartialNotice>}
       {loading && <LoadingState label="Loading cluster" />}
+      {!!data?.peers.length && <RemotePanel targets={data.peers} csrf={bootstrap.csrf} />}
+      {!!data?.kubernetes.length && <ClusterTools targets={data.kubernetes} csrf={bootstrap.csrf} />}
 
       {data && (
         <>

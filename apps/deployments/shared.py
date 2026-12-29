@@ -132,7 +132,7 @@ def listing():
             name=item.name,
             scope=item.scope,
             secret=item.secret,
-            versions=list(item.versions.order_by("-pk").values("id", "created_at")),
+            versions=list(item.versions.order_by("-pk").values("id", "created_at", "expires_at")),
             references=list(item.bindings.values("id", "service_id", "target")),
         )
         for item in SharedSetting.objects.all().order_by("name")
@@ -163,11 +163,13 @@ def change(data):
             raise PolicyError("The shared value changed. Reload before continuing.")
     affected = []
     if action in ("create", "rotate", "restore"):
-        value = (
-            get_object_or_404(item.versions, pk=data["restore"]).value
-            if action == "restore"
-            else data["value"]
-        )
+        restored = get_object_or_404(item.versions, pk=data["restore"]) if action == "restore" else None
+        value = restored.value if restored else data["value"]
+        expires = restored.expires_at if restored else None
+        if expires:
+            from django.utils import timezone
+            if expires <= timezone.now():
+                raise PolicyError("Choose an unexpired version.")
         if (
             not isinstance(value, str)
             or not value
@@ -175,7 +177,7 @@ def change(data):
             or "\x00" in value
         ):
             raise PolicyError("Provide a value up to 64 KiB.")
-        item.versions.create(value=value)
+        item.versions.create(value=value, expires_at=expires)
         affected = list(Application.objects.filter(bindings__setting=item).distinct())
     elif action == "bind":
         service = get_object_or_404(

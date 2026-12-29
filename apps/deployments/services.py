@@ -256,6 +256,9 @@ def make_spec(deployment, image, registry_auth=None):
         args=arguments,
         working_dir=values.get("container_workdir") or None,
         user=values.get("container_user") or None,
+        hardened=values.get("hardened", False),
+        log_max_size=f"{min(1024, max(1, settings.LOG_FILE_MIB))}m",
+        log_max_files=min(100, max(1, settings.LOG_FILE_COUNT)),
         init=values.get("container_init", False),
         labels=labels, networks=(network, *(n.docker_name for n in networking.extras(app))),
         network_aliases={network: (discovery_alias(app.slug),)} if network != settings.PROXY_NETWORK else {},
@@ -316,7 +319,7 @@ def deploy(deployment, *, resolved_image=None, on_converge=None, on_progress=Non
     values = deployment.spec
     if values.get("storage", []) != shared.capture(deployment.application).get("storage", []):
         raise DeploymentError("Storage changed. Deploy a fresh revision.")
-    if create_only and replicas:
+    if create_only and replicas is not None:
         from copy import copy
         deployment = copy(deployment)
         deployment.spec = values = {**values, "replicas": replicas}
@@ -336,6 +339,11 @@ def deploy(deployment, *, resolved_image=None, on_converge=None, on_progress=Non
     else:
         image = resolved_image or build_image(deployment, connection)
         auth = _built_image_auth(values, image)
+    from .image_checks import check
+    try:
+        check(deployment.application.scope.admission, values, image)
+    except PolicyError as exc:
+        raise DeploymentError(str(exc)) from exc
     spec = make_spec(deployment, image, auth)
     # Recheck after a build; a domain may have been edited while it ran.
     if not values["image"] and domains:
@@ -547,6 +555,8 @@ def _applied_job(app, labels):
 
 
 def rollback(app, *, on_progress=None):
+    if any(app.scope.admission.get(key) for key in ("review", "signed", "scan", "hardened")):
+        raise DeploymentError("Select a recorded deployment for review and image checks.")
     orchestrator = get_orchestrator()
     service = owned_service(orchestrator, app)
     if not service:
@@ -573,7 +583,7 @@ def rollback(app, *, on_progress=None):
         validate_routing(orchestrator, app, sorted(previous_domains))
         if target:
             check_revision(app, target.spec)
-        elif app.scope.private_network or any(limit is not None for limit in (app.scope.max_cpu_millicores, app.scope.max_memory_mb, app.scope.max_volumes)):
+        elif app.scope.admission or app.scope.private_network or any(limit is not None for limit in (app.scope.max_cpu_millicores, app.scope.max_memory_mb, app.scope.max_volumes)):
             raise PolicyError("Select a recorded deployment to verify its environment policy.")
     except (DomainError, PolicyError) as exc:
         raise DeploymentError(str(exc)) from exc

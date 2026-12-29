@@ -254,7 +254,9 @@ def set_availability(server: Server, availability: str) -> Server:
     if not server.swarm_node_id:
         raise OrchestratorError("this server is not a registered swarm node yet")
 
-    get_orchestrator().update_node(server.swarm_node_id, availability=availability)
+    from apps.deployments.guardrails import update_availability
+
+    update_availability(get_orchestrator(), server.swarm_node_id, availability)
     server.availability = availability
     server.status = (
         Server.Status.DRAINING if availability == Server.Availability.DRAIN else Server.Status.READY
@@ -267,9 +269,9 @@ def remove_server(server: Server) -> None:
     if server.is_local:
         raise OrchestratorError("the control-plane host cannot be removed from BumbleCD")
     if server.swarm_node_id:
-        orchestrator = get_orchestrator()
-        orchestrator.update_node(server.swarm_node_id, availability="drain")
-        orchestrator.remove_node(server.swarm_node_id, force=True)
+        from apps.deployments.guardrails import update_availability
+
+        update_availability(get_orchestrator(), server.swarm_node_id, "drain", remove=True)
     server.delete()
 
 

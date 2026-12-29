@@ -72,9 +72,19 @@ def create_deployment(
             if operation == Deployment.Operation.DELETE:
                 if app.job_runs.filter(finished_at=None).exists():
                     raise DeploymentConflict("Wait for active jobs to finish or cancel them first.")
+            pending = False
             if operation in (Deployment.Operation.DEPLOY, Deployment.Operation.NO_CACHE, Deployment.Operation.ROLLBACK):
+                if scope.admission.get("hardened"):
+                    spec["hardened"] = True
+                if operation == Deployment.Operation.ROLLBACK and target is None and any(
+                    scope.admission.get(k) for k in ("hardened", "scan", "signed", "review")
+                ):
+                    raise PolicyError("Select a recorded deployment for policy checks.")
                 check_revision(app, spec)
+                pending = scope.admission.get("review", False)
             return Deployment.objects.create(
+                approval="pending" if pending else "",
+                error="Awaiting Owner approval in Operations." if pending else "",
                 application=app,
                 operation=operation,
                 spec=spec,
@@ -88,6 +98,8 @@ def create_deployment(
 
 
 def enqueue_deployment(job):
+    if job.approval == "pending":
+        return
     try:
         deploy_application(job.pk)
     except Exception as exc:  # noqa: BLE001 - surface a clean API/UI error
