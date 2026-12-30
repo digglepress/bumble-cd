@@ -39,12 +39,18 @@ On a small manager, the upgrade agent watches for a new `unpigz` process while D
 
 This optimization requires a local root-run upgrade, systemd with cgroup v2, `busctl`, `ctr` and Docker’s containerd image store in the default location. It applies to gzip layers extracted by a separate `unpigz` process. When these prerequisites are missing or concurrent extractions make ownership ambiguous, the engine uses its regular monitored pull. The host journal shows when a limit takes effect.
 
+## How long an image pull can take
+
+All pull attempts share an initial 20 minutes. When a verified, CPU-limited decompressor writes new data, BumbleCD extends the deadline as needed to leave five minutes from that observation. The pull can take up to 60 minutes in total. A stalled worker, a new process or a retry that repeats previously observed bytes earns no extra time. If BumbleCD cannot verify extraction progress, the current deadline stays in effect.
+
+The journal reports extensions while availability checks continue. The systemd agent allows 90 minutes for the whole upgrade, including backup, replacement and recovery. On existing installations, refresh the host scripts and reinstall the matching systemd upgrade unit once to pick up both timeouts.
+
 ## When an upgrade pauses
 
 Use **Refresh status** on the control plane page. On a systemd manager, follow the reason in the host journal with `sudo journalctl -fu bumblecd-upgrade.service`. CLI upgrades print the reason directly.
 
 - **Paused** means checks continue automatically. A download interrupted after two bad samples can retry. A backup or migration already in progress finishes before the next safe stopping point.
-- **Deferred** means a pre-replacement check did not recover within two minutes, repeated downloads were interrupted or the shared 20-minute pull budget expired. The old control plane stays in place. Retry once stable. The CLI exits with code 75.
+- **Deferred** means a pre-replacement check did not recover within two minutes, repeated downloads were interrupted or the image pull reached its deadline. The old control plane stays in place. Retry once stable. The CLI exits with code 75.
 - **Attention** means the new dashboard and worker started but the final safety checks did not recover. Inspect the affected service or host before retrying. The CLI exits with code 76.
 
 The engine recreates only `web` and `worker`. The dashboard can disconnect while they restart. If control-plane readiness fails, the engine attempts to restore the previous image and environment. **Database migrations are not automatically reversed.** The pre-upgrade database copy stays in the BumbleCD data volume under `/var/lib/bumblecd/backups`.
