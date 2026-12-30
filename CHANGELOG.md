@@ -6,6 +6,12 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ## [Unreleased]
 
+## [1.3.3](https://github.com/digglepress/bumble-cd/releases/tag/v1.3.3) - 2026-12-30
+
+### Fixed
+
+- Upgrades on small managers can now continue past 20 minutes while throttled image extraction makes progress. All pull attempts share a one-hour limit. Refresh the host scripts and systemd upgrade unit once on existing installations.
+
 ## [1.3.2](https://github.com/digglepress/bumble-cd/releases/tag/v1.3.2) - 2026-12-30
 
 ### Fixed

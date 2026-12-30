@@ -195,6 +195,61 @@ class UpgradeTests(TestCase):
             prepare.assert_called_once_with("new", 952)
             prepare.return_value.__exit__.assert_called_once()
 
+    def test_slow_layers_complete_in_one_pull_while_checks_continue(self):
+        child, limiter = MagicMock(), MagicMock()
+        samples = [(t, "a", "first", t * 1000) for t in range(0, 1020, 60)]
+        samples += [(t, "b", "second", (t - 1020) * 500) for t in range(1020, 2220, 60)]
+        limiter.progress.side_effect = [s[1:] for s in samples]
+        child.wait.side_effect = [subprocess.TimeoutExpired("docker", 6)] * len(samples) + [0]
+        with patch.object(self.guard, "sample", return_value="") as sample, patch.object(
+            safe.time, "monotonic", side_effect=[0, *(s[0] for s in samples)]
+        ):
+            self.engine.pull_budget = safe.PullBudget()
+            self.assertTrue(self.engine.watch_pull(child, limiter))
+            self.assertEqual(sample.call_count, len(samples))
+            self.assertGreater(self.engine.pull_budget.deadline, 37 * 60)
+            child.terminate.assert_not_called()
+
+    def test_retry_and_stalled_worker_cannot_renew_or_revive_deadline(self):
+        limiter = MagicMock()
+        with patch.object(safe.time, "monotonic") as clock:
+            clock.return_value = 0
+            budget = safe.PullBudget()
+            for now, scope, count in [(1050, "one", 1), (1100, "one", 100), (1150, "one", 100),
+                                      (1200, "retry", 5), (1300, "retry", 99)]:
+                clock.return_value = now
+                limiter.progress.return_value = (scope, "layer", count)
+                self.assertFalse(budget.expired(limiter))
+            self.assertEqual(budget.deadline, 1400)
+            clock.return_value = 1390
+            limiter.progress.return_value = None
+            self.assertFalse(budget.expired(limiter))
+            clock.return_value = 1400
+            limiter.progress.return_value = ("retry", "layer", 101)
+            self.assertTrue(budget.expired(limiter))
+            self.assertEqual(budget.deadline, 1400)
+
+    def test_progress_cannot_exceed_shared_hour_or_bypass_workload_checks(self):
+        for unhealthy in (False, True):
+            with self.subTest(unhealthy=unhealthy), patch.object(safe.time, "monotonic") as clock, patch.object(
+                self.guard, "sample", return_value="HTTP 503" if unhealthy else ""
+            ):
+                times = list(range(900, 1001 if unhealthy else 3601, 100))
+                clock.side_effect = [0, *times]
+                self.engine.pull_budget = safe.PullBudget()
+                child, limiter = MagicMock(), MagicMock()
+                limiter.progress.side_effect = [("scope", "layer", t) for t in times]
+                child.wait.side_effect = [subprocess.TimeoutExpired("docker", 6)] * len(times) + [-1]
+                self.assertFalse(self.engine.watch_pull(child, limiter))
+                child.terminate.assert_called_once()
+                self.assertEqual(clock.call_count, len(times) + 1)
+                self.assertEqual(self.engine.pull_budget.deadline, 1300 if unhealthy else 3600)
+
+    def test_agent_leaves_time_for_recovery_after_longest_pull(self):
+        agent = (Path(safe.__file__).parent / "upgrade-agent.sh").read_text()
+        minutes = int(agent.split("TimeoutStartSec=")[1].split("min")[0])
+        self.assertGreaterEqual(minutes * 60, safe.PullBudget.MAXIMUM + 20 * 60)
+
     def test_pull_budget_defers_before_replacement(self):
         with patch.object(self.engine, "checkpoint", return_value=True), patch.object(
             safe.time, "monotonic", side_effect=[0, 1, 1201, 1202]

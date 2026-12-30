@@ -70,7 +70,8 @@ Wants=network-online.target
 Type=oneshot
 UMask=0077
 Environment=BUMBLECD_REQUIRE_SIGNATURE=$require_signature
-TimeoutStartSec=40min
+# Leave time for backup, replacement and recovery after a slow image pull.
+TimeoutStartSec=90min
 ExecStart=/bin/bash $deploy_dir/upgrade-agent.sh run
 ExecStopPost=/bin/bash $deploy_dir/upgrade-agent.sh finish
 EOF

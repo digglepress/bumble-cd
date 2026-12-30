@@ -166,6 +166,37 @@ class ExtractionTests(TestCase):
                 "fail", "2", "PIDs", "au", "1", "34", "CPUQuotaPerSecUSec", "t", "10000", "0",
             )
 
+    def test_progress_requires_live_scoped_worker_and_output_counter(self):
+        self.assertIsNone(self.limiter.progress())
+        with patch.object(extraction, "workers", return_value=[("34", 1100)]), patch.object(
+            extraction, "extract_chain", return_value=self.chain
+        ), patch.object(os, "readlink", return_value=str(self.root / self.blob)), patch.object(
+            extraction, "systemd"
+        ):
+            self.limiter.attach()
+        task = self.root / "34"
+        task.mkdir()
+        scope = self.root / self.limiter.scope
+        scope.mkdir()
+        stat = "34 (unpigz) R 12 " + "0 " * 17 + "1100"
+        (task / "stat").write_text(stat)
+        (scope / "cpu.max").write_text("1000 500000")
+        (scope / "cgroup.procs").write_text("34\n")
+        self.assertIsNone(self.limiter.progress())
+        (task / "io").write_text("rchar: 88\nwchar: 4096\nwrite_bytes: 0\n")
+        self.assertEqual(self.limiter.progress(), (self.limiter.scope, self.chain, 4096))
+        for path, data in (
+            (task / "io", "wchar: invalid"),
+            (task / "stat", stat.replace("1100", "1200")),
+            (scope / "cpu.max", "max 100000"),
+            (scope / "cgroup.procs", "34\n56\n"),
+        ):
+            with self.subTest(path=path):
+                original = path.read_text()
+                path.write_text(data)
+                self.assertIsNone(self.limiter.progress())
+                path.write_text(original)
+
     def test_only_verified_live_quota_extends_pressure_window(self):
         scope = self.limiter.scope = "example.scope"
         setting = self.root / scope / "cpu.max"
