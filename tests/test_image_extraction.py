@@ -58,8 +58,10 @@ class ExtractionTests(TestCase):
         prepare = extraction.Extraction.prepare
         with patch.object(extraction, "command", side_effect=lambda cmd, *_: "default" if cmd == "docker" else "12"):
             self.assertIsNone(prepare("registry/image:tag", 1024))
-            self.assertEqual(prepare(self.image, 952).quota, 10000)
-            self.assertEqual(prepare(self.image, 1900).quota, 30000)
+            for total in (952, 1024, 1535):
+                self.assertEqual(prepare(self.image, total).quota, 2000)
+            for total in (1536, 1900):
+                self.assertEqual(prepare(self.image, total).quota, 30000)
             with patch.dict(os.environ, DOCKER_HOST="tcp://elsewhere"):
                 self.assertIsNone(prepare(self.image, 952))
             with patch.object(extraction.shutil, "which", return_value=None):
@@ -81,6 +83,46 @@ class ExtractionTests(TestCase):
             self.assertEqual(extraction.extract_chain(), self.chain)
             self.assertIsNone(extraction.extract_chain())
             self.assertIsNone(extraction.extract_chain())
+
+    def test_snapshot_timeout_retries_with_fresh_identity_and_fractional_quota(self):
+        row = f"extract-foo {self.chain} sha256:parent Active\n"
+        answers = ["default", "12", subprocess.TimeoutExpired("ctr", 12), row]
+        with patch.object(subprocess, "check_output", side_effect=answers) as command, patch.object(
+            extraction, "workers", side_effect=[[("34", 1100)], [("56", 1200)], [("56", 1200)]]
+        ), patch.object(os, "readlink", return_value=str(self.root / self.blob)), patch.object(
+            extraction, "systemd"
+        ) as systemd, patch("builtins.print") as log:
+            limiter = extraction.Extraction.prepare(self.image, 952)
+            with patch.object(limiter.stop, "wait", side_effect=[False, False, True]):
+                limiter.observe()
+            self.assertEqual([c.kwargs["timeout"] for c in command.call_args_list], [3, 3, 12, 12])
+            systemd.assert_called_once_with(
+                "StartTransientUnit", "ssa(sv)a(sa(sv))", "bumblecd-unpack-56-1200.scope",
+                "fail", "2", "PIDs", "au", "1", "56", "CPUQuotaPerSecUSec", "t", "2000", "0",
+            )
+            self.assertIn("0.2% of one CPU", log.call_args.args[0])
+
+    def test_layer_must_still_be_open_after_lookup(self):
+        with patch.object(extraction, "workers", return_value=[("34", 1100)]), patch.object(
+            extraction, "extract_chain", return_value=self.chain
+        ), patch.object(os, "readlink", side_effect=[str(self.root / self.blob), "other"]), patch.object(
+            extraction, "systemd"
+        ) as systemd:
+            self.limiter.attach()
+            systemd.assert_not_called()
+
+    def test_smallest_managers_keep_verified_quota_through_pressure_and_recovery(self):
+        limiter = extraction.Extraction(self.digest, "12", 2000)
+        scope = limiter.scope = "example.scope"
+        setting = self.root / scope / "cpu.max"
+        setting.parent.mkdir()
+        setting.write_text("1000 500000")
+        with patch.object(extraction, "systemd") as systemd:
+            self.assertTrue(limiter.adjust(scope, True))
+            self.assertTrue(limiter.adjust(scope, False))
+            setting.write_text("1000 100000")
+            self.assertFalse(limiter.adjust(scope, True))
+            systemd.assert_not_called()
 
     def test_worker_must_be_containerd_child_and_real_decompressor(self):
         task = self.root / "34"

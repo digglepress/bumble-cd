@@ -6,6 +6,12 @@ See the [README](README.md) for installation, upgrades and usage.
 
 ## [Unreleased]
 
+## [1.3.2](https://github.com/digglepress/bumble-cd/releases/tag/v1.3.2) - 2026-12-30
+
+### Fixed
+
+- Managers with less than 1,536 MiB of RAM now start image extraction at 0.2% of one CPU. Slow containerd snapshot lookups have 12 seconds to complete and retry automatically during the pull. Refresh existing host scripts once to apply the fix.
+
 ## [1.3.1](https://github.com/digglepress/bumble-cd/releases/tag/v1.3.1) - 2026-12-29
 
 ### Changed

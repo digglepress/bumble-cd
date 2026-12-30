@@ -285,7 +285,7 @@ class Upgrade:
             # window. Losing a route, disk space, a replica or a node never does.
             if reason and self.guard.resource_pressure and scope:
                 if slowed != scope and limiter.adjust(scope, True):
-                    print("Reducing extraction speed while resource pressure clears.")
+                    print("Keeping extraction at 0.2% of one CPU while resource pressure clears.")
                     self.status(True)
                     if not slowed:
                         deadline = time.monotonic() + 120

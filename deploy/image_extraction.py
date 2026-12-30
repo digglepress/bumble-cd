@@ -18,11 +18,12 @@ BLOBS = Path("/var/lib/containerd/io.containerd.content.v1.content/blobs/sha256"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError)
 SLOW_QUOTA = 2000  # microseconds per second, 0.2% of one CPU
+SNAPSHOT_TIMEOUT = 12
 
 
-def command(*args):
+def command(*args, timeout=3):
     return subprocess.check_output(
-        args, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=3
+        args, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=timeout
     ).strip()
 
 
@@ -69,7 +70,13 @@ def layer_chains(digest):
 
 
 def extract_chain():
-    rows = command("ctr", "--namespace", "moby", "snapshots", "ls").splitlines()
+    # Listing snapshots competes with layer writes on small managers. A timeout
+    # leaves ownership unknown, so rediscover the worker on the next poll.
+    try:
+        rows = command("ctr", "--namespace", "moby", "snapshots", "ls", timeout=SNAPSHOT_TIMEOUT).splitlines()
+    except subprocess.TimeoutExpired:
+        print("Containerd snapshot lookup timed out. Retrying while the pull is active.")
+        return None
     active = [row.split() for row in rows if row.startswith("extract-")]
     if len(active) == 1 and active[0][-1].lower() == "active":
         return active[0][1]
@@ -125,7 +132,7 @@ class Extraction:
             parent = command("systemctl", "show", "containerd.service", "--value", "-p", "MainPID")
             if not parent.isdecimal() or parent == "0" or (PROC / parent / "comm").read_text().strip() != "containerd":
                 return None
-            return cls(digest, parent, 10000 if total < 1536 else 30000)
+            return cls(digest, parent, SLOW_QUOTA if total < 1536 else 30000)
         except ERRORS:
             return None
 
@@ -148,17 +155,7 @@ class Extraction:
                 print(f"Extraction limiter unavailable ({type(error).__name__}). Keeping pull checks.")
                 return
 
-    def attach(self):
-        candidates = workers(self.parent)
-        if len(candidates) != 1:
-            return
-        pid, started = candidates[0]
-        if started < self.started:
-            return
-        if not self.chains:
-            self.chains = layer_chains(self.digest)
-        # A matching active snapshot alone isn't evidence of which process is
-        # decompressing it. Require containerd to have the exact layer open.
+    def open_chains(self):
         blobs = {str(BLOBS / blob): chain for chain, blob in self.chains.items()}
         opened = set()
         for fd in (PROC / self.parent / "fd").iterdir():
@@ -168,7 +165,23 @@ class Extraction:
                 continue
             if path in blobs:
                 opened.add(blobs[path])
-        if not opened or extract_chain() not in opened:
+        return opened
+
+    def attach(self):
+        candidates = workers(self.parent)
+        if len(candidates) != 1:
+            return
+        pid, started = candidates[0]
+        if started < self.started:
+            return
+        if not self.chains:
+            self.chains = layer_chains(self.digest)
+        opened = self.open_chains()
+        if not opened:
+            return
+        chain = extract_chain()
+        # The layer or worker may have changed during a slow snapshot lookup.
+        if self.stop.is_set() or chain not in opened or chain not in self.open_chains():
             return
         if workers(self.parent) != candidates or self.stop.is_set():
             return
@@ -176,7 +189,7 @@ class Extraction:
         systemd("StartTransientUnit", "ssa(sv)a(sa(sv))", scope, "fail", "2",
                 "PIDs", "au", "1", pid, "CPUQuotaPerSecUSec", "t", str(self.quota), "0")
         self.scope = scope
-        print(f"Limiting image extraction to {self.quota // 10000}% of one CPU ({scope}).")
+        print(f"Limiting image extraction to {self.quota / 10000:g}% of one CPU ({scope}).")
 
     def limited(self, scope, quota):
         if scope != self.scope:
@@ -190,6 +203,8 @@ class Extraction:
     def adjust(self, scope, slow):
         # Keep making bounded progress under resource pressure. A hard freeze
         # could strand containerd if the supervisor exits unexpectedly.
+        if self.quota == SLOW_QUOTA:
+            return self.limited(scope, SLOW_QUOTA)
         if not self.limited(scope, self.quota):
             return False
         quota = SLOW_QUOTA if slow else self.quota
