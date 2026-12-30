@@ -32,8 +32,9 @@ The engine sends HEAD requests through local ingress using the host and path fro
 
 On a small manager, the upgrade agent watches for a new `unpigz` process while Docker pulls the pinned release. It verifies the image metadata, the active layer and the blob open in containerd. Only that decompressor gets a temporary systemd CPU limit. Docker, containerd and existing services retain their normal scheduling settings.
 
-- Managers below 1,536 MiB of RAM start at 1% of one CPU. Other small managers start at 3%.
-- During CPU, memory or I/O pressure, the engine lowers the limit to 0.2% and allows up to two minutes for recovery. Two consecutive healthy checks restore the initial limit. The temporary scope disappears when extraction finishes.
+- Managers with less than 1,536 MiB of RAM, including 1 GB servers, start and stay at 0.2% of one CPU. Other small managers start at 3% and slow to 0.2% during CPU, memory or I/O pressure.
+- The engine allows up to two minutes for recovery while it can verify the reduced limit. Two consecutive healthy checks restore the initial limit. The temporary scope disappears when extraction finishes.
+- Each containerd snapshot lookup has a 12-second timeout. If a lookup times out, the agent retries during the same pull and rechecks the process and open layer before applying a limit. Availability checks continue independently.
 - Route failures, lost replicas, unhealthy nodes and low disk space still trigger the usual pull cancellation after two failed checks. The next stage always requires two healthy checks.
 
 This optimization requires a local root-run upgrade, systemd with cgroup v2, `busctl`, `ctr` and Docker’s containerd image store in the default location. It applies to gzip layers extracted by a separate `unpigz` process. When these prerequisites are missing or concurrent extractions make ownership ambiguous, the engine uses its regular monitored pull. The host journal shows when a limit takes effect.
