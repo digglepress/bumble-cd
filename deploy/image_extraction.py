@@ -112,6 +112,7 @@ class Extraction:
         self.started = int(float((PROC / "uptime").read_text().split()[0]) * os.sysconf("SC_CLK_TCK"))
         self.chains = {}
         self.scope = None
+        self.tracked = None
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.observe, daemon=True)
 
@@ -189,7 +190,27 @@ class Extraction:
         systemd("StartTransientUnit", "ssa(sv)a(sa(sv))", scope, "fail", "2",
                 "PIDs", "au", "1", pid, "CPUQuotaPerSecUSec", "t", str(self.quota), "0")
         self.scope = scope
+        self.tracked = (scope, pid, started, chain)
         print(f"Limiting image extraction to {self.quota / 10000:g}% of one CPU ({scope}).")
+
+    def progress(self):
+        """Sample bytes written to the extraction pipe by the verified worker."""
+        tracked = self.tracked
+        if not tracked:
+            return None
+        scope, pid, started, chain = tracked
+        task = PROC / pid
+        try:
+            # Check identity after reading the counter to reject exited or reused PIDs.
+            count = re.search(r"^wchar:\s*(\d+)$", (task / "io").read_text(), re.M)
+            stat = (task / "stat").read_text().split()
+            if (count and stat[1] == "(unpigz)" and stat[3] == self.parent and int(stat[21]) == started
+                    and (SLICE / scope / "cgroup.procs").read_text().split() == [pid]
+                    and self.limited(scope, self.quota)):
+                return scope, chain, int(count[1])
+        except (OSError, ValueError, IndexError):
+            pass
+        return None
 
     def limited(self, scope, quota):
         if scope != self.scope:

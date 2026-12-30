@@ -311,7 +311,9 @@ sudo bash /opt/bumblecd/deploy/upgrade.sh --version "$version"
 
 The **Safe Upgrade Engine** runs on the manager for both dashboard and command-line upgrades. It checks CPU headroom, memory, disk, Swarm nodes, replicas and local application routes before pulling the image, backing up, replacing the control plane and reporting success. Smaller hosts probe one route at a time. The upgrader gives startup and backup work lower priority.
 
-On small Linux managers using systemd, cgroup v2 and Docker’s containerd image store, BumbleCD limits CPU use by the release image’s gzip decompressor. Managers with less than 1,536 MiB of RAM, including 1 GB servers, start at 0.2% of one CPU. Other small managers start at 3% and slow to 0.2% under pressure. BumbleCD retries timed-out containerd snapshot lookups while monitoring application routes and replicas. Existing managers need a one-time refresh of the host scripts to pick up these limits.
+On small Linux managers using systemd, cgroup v2 and Docker’s containerd image store, BumbleCD limits CPU use by the release image’s gzip decompressor. Managers with less than 1,536 MiB of RAM, including 1 GB servers, start at 0.2% of one CPU. Other small managers start at 3% and slow to 0.2% under pressure. BumbleCD retries timed-out containerd snapshot lookups while monitoring application routes and replicas.
+
+The upgrade starts with 20 minutes to pull the image. As the throttled decompressor writes new data, BumbleCD keeps five minutes available from the latest verified progress, up to one hour across all attempts. Existing managers need a one-time refresh of the host scripts and the systemd upgrade unit to use the adaptive timeout.
 
 Two consecutive healthy checks allow the next stage to start. If checks keep failing for two minutes before replacement, BumbleCD defers the upgrade and keeps the current installation. Check `sudo journalctl -u bumblecd-upgrade.service -n 80` and retry once the problem clears. The dashboard can still disconnect while `web` and `worker` restart. Only the control plane is replaced.
 
