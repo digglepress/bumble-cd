@@ -219,6 +219,47 @@ class Guard:
             return f"availability check failed ({type(exc).__name__})"
 
 
+class PullBudget:
+    """One clock for the entire pull, including retries and recovery checks."""
+
+    INITIAL = 20 * 60
+    GRACE = 5 * 60
+    MAXIMUM = 60 * 60
+
+    def __init__(self):
+        self.started = time.monotonic()
+        self.deadline = self.started + self.INITIAL
+        self.last_scope = None
+        self.layer_bytes = {}
+        self.next_log = 0
+
+    def expired(self, limiter=None):
+        now = time.monotonic()
+        limit = self.started + self.MAXIMUM
+        if now >= self.deadline:
+            return True
+        if not limiter or self.deadline == limit:
+            return False
+        progress = limiter.progress()
+        if not progress:
+            return False
+
+        # A new worker establishes a baseline. Replaying the same bytes on a
+        # retry must not keep a stalled layer alive.
+        scope, chain, count = progress
+        previous = self.layer_bytes.get(chain, 0)
+        self.layer_bytes[chain] = max(previous, count)
+        advancing = scope == self.last_scope and count > previous
+        self.last_scope = scope
+        if advancing and now + self.GRACE > self.deadline:
+            self.deadline = min(limit, now + self.GRACE)
+            if now >= self.next_log:
+                print(f"Image extraction progressing ({count} bytes in current layer). "
+                      f"Extended pull budget to {self.deadline - self.started:.0f}s total.")
+                self.next_log = now + self.GRACE
+        return False
+
+
 class Upgrade:
     def __init__(self, env, old, image, version):
         self.env, self.old, self.image, self.version = env, old, image, version
@@ -229,7 +270,7 @@ class Upgrade:
         self.guard = Guard(config.get("BUMBLECD_CADDY_EDGE") == "1")
         self.compose = [*DOCKER, "compose", "--env-file", str(env), "-f", str(DEPLOY / "docker-compose.yml")]
         self.paused = False
-        self.pull_deadline = None
+        self.pull_budget = None
 
     def status(self, paused):
         if self.paused == paused:
@@ -267,7 +308,7 @@ class Upgrade:
                 return child.wait(timeout=self.guard.interval) == 0
             except subprocess.TimeoutExpired:
                 pass
-            if self.pull_deadline and time.monotonic() >= self.pull_deadline:
+            if self.pull_budget and self.pull_budget.expired(limiter):
                 print("Image pull exceeded its time budget.")
                 break
             reason = self.guard.sample()
@@ -348,17 +389,15 @@ class Upgrade:
         return False
 
     def run(self):
-        # Keep time for backup, replacement and recovery within the agent's
-        # 40-minute limit. All pull attempts share this budget.
-        self.pull_deadline = time.monotonic() + 1200
+        self.pull_budget = PullBudget()
         for attempt in range(5):
             if not self.checkpoint("image pull"):
                 return DEFERRED
-            if time.monotonic() >= self.pull_deadline:
+            if self.pull_budget.expired():
                 return DEFERRED
             if self.monitored([*DOCKER, "pull", "--quiet", self.image], pull=True):
                 break
-            if time.monotonic() >= self.pull_deadline:
+            if self.pull_budget.expired():
                 return DEFERRED
             if attempt < 4:
                 time.sleep(5 * 2**attempt)
